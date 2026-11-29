@@ -151,15 +151,6 @@ if (!manifest.includes('PataSupportMessagingService')) {
   ].join('\n');
   manifest = manifest.replace('</application>', customMessagingService + '\n    </application>');
 }
-if (!manifest.includes('com.pata.app.SUPPORT_NOTIFICATION_REPLY')) {
-  const quickCaptureReceiverMatch = manifest.match(/<receiver\b[^>]*android:name="com\.pata\.app\.PataQuickCaptureReceiver"[^>]*>[\s\S]*?<\/receiver>/);
-  if (!quickCaptureReceiverMatch) throw new Error('Récepteur Android des réponses Pata introuvable.');
-  const updatedReceiver = quickCaptureReceiverMatch[0].replace(
-    '</receiver>',
-    '            <intent-filter><action android:name="com.pata.app.SUPPORT_NOTIFICATION_REPLY" /></intent-filter>\n        </receiver>'
-  );
-  manifest = manifest.replace(quickCaptureReceiverMatch[0], updatedReceiver);
-}
 const permissions = [
   'android.permission.RECEIVE_SMS',
   'android.permission.POST_NOTIFICATIONS',
@@ -194,6 +185,22 @@ if (!manifest.includes('PataQuickCaptureReceiver')) {
     '        </receiver>',
   ].join('\n');
   manifest = manifest.replace('</application>', quickCaptureReceiver + '\n    </application>');
+}
+if (!manifest.includes('com.pata.app.SUPPORT_NOTIFICATION_REPLY')) {
+  const receiverName = 'android:name="com.pata.app.PataQuickCaptureReceiver"';
+  const receiverNameIndex = manifest.indexOf(receiverName);
+  const receiverStart = receiverNameIndex >= 0 ? manifest.lastIndexOf('<receiver', receiverNameIndex) : -1;
+  const receiverEnd = receiverNameIndex >= 0 ? manifest.indexOf('</receiver>', receiverNameIndex) : -1;
+  if (receiverStart < 0 || receiverEnd < 0) {
+    throw new Error('Récepteur Android des réponses Pata introuvable après sa création.');
+  }
+  const closingIndex = receiverEnd;
+  const receiverBlock = manifest.slice(receiverStart, closingIndex + '</receiver>'.length);
+  const updatedReceiver = receiverBlock.replace(
+    '</receiver>',
+    '            <intent-filter><action android:name="com.pata.app.SUPPORT_NOTIFICATION_REPLY" /></intent-filter>\n        </receiver>'
+  );
+  manifest = manifest.slice(0, receiverStart) + updatedReceiver + manifest.slice(closingIndex + '</receiver>'.length);
 }
 if (!manifest.includes('PataQuickCaptureWidgetProvider')) {
   const widgetReceiver = [

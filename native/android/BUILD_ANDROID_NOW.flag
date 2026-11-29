@@ -3,3 +3,4 @@ Version cible : Pata Android 1.2.6 (versionCode 27), APK release signée.
 Validation : service FCM personnalisé, action RemoteInput, jeton HMAC par conversation, reprise réseau idempotente.
 Publication demandée : [PUBLISH_ANDROID_RELEASE]
 Vérification complémentaire : synchronisation du jeton Android RemoteInput et compilation du manifeste après cap sync.
+Correction du placement du filtre RemoteInput dans le manifeste généré après la création du récepteur Android.

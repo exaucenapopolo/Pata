@@ -38,6 +38,11 @@ test('la préparation Capacitor copie les workers et installe le service FCM per
   assert.match(prepare, /PataSupportMessagingService/);
   assert.match(prepare, /tools:node="remove"/);
   assert.match(prepare, /SUPPORT_NOTIFICATION_REPLY/);
+  assert.ok(
+    prepare.indexOf("if (!manifest.includes('com.pata.app.SUPPORT_NOTIFICATION_REPLY'))")
+      > prepare.indexOf("if (!manifest.includes('PataQuickCaptureReceiver'))"),
+    'Le filtre RemoteInput doit être ajouté après la création du récepteur Android.'
+  );
 });
 
 test('le manifeste Android généré déclare le service natif et le récepteur RemoteInput', () => {
