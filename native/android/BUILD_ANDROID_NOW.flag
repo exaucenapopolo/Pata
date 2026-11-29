@@ -1,3 +1,4 @@
-Compilation Android requise : intégration du chat client Pata avec réponses directes depuis les notifications Android.
+Compilation Android requise : réponse directe sécurisée au service client depuis les notifications Android.
 Version cible : Pata Android 1.2.6 (versionCode 27), APK signée.
+Les réponses administrateur utilisent un jeton HMAC limité au compte et à la conversation.
 Publication demandée : [PUBLISH_ANDROID_RELEASE]

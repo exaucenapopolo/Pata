@@ -14,13 +14,17 @@ test('la notification Android du support utilise RemoteInput sans remplacer le s
   assert.match(service, /extends MessagingService/);
   assert.match(service, /super\.onMessageReceived\(remoteMessage\)/);
   assert.match(service, /"support_chat"/);
+  assert.match(service, /supportReplyToken/);
   assert.match(plugin, /showSupportReplyNotification/);
   assert.match(plugin, /new RemoteInput\.Builder\(PataQuickCaptureReceiver\.SUPPORT_REMOTE_KEY\)/);
   assert.match(plugin, /\.addRemoteInput\(remoteInput\)/);
+  assert.match(plugin, /pata_support_reply_token/);
   assert.match(receiver, /ACTION_SUPPORT_REPLY\.equals\(action\)/);
   assert.match(receiver, /PataSupportReplyWorker\.enqueue/);
+  assert.match(receiver, /pata_support_reply_token/);
   assert.match(worker, /\/api\/support\/messages/);
   assert.match(worker, /"clientMessageId"/);
+  assert.match(worker, /"supportReplyToken"/);
   assert.match(worker, /ExistingWorkPolicy\.APPEND_OR_REPLACE/);
 });
 
@@ -61,6 +65,9 @@ test('les réponses natives utilisent le stockage Firestore et évitent les doub
   assert.match(api, /body\.clientMessageId/);
   assert.match(api, /createHash\('sha256'\)\.update\(decoded\.uid \+ ':' \+ clientMessageId\)/);
   assert.match(api, /if \(conversationData\.duplicate\)/);
+  assert.match(api, /function createSupportNotificationReplyToken/);
+  assert.match(api, /verifySupportNotificationReplyToken\(body\.supportReplyToken, decoded\.uid, conversationIdInput\)/);
+  assert.match(api, /if \(adminMode && !notificationReplyAuthorized\) await requireSupportAdmin\(request\)/);
   assert.match(api, /existingMessageSnap\?\.exists/);
 });
 

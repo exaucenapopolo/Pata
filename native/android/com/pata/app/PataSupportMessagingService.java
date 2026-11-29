@@ -20,11 +20,13 @@ public class PataSupportMessagingService extends MessagingService {
         if (conversationId == null || !conversationId.matches("[A-Za-z0-9_-]{1,150}")) return;
         String title = data.get("title");
         String body = data.get("body");
+        String replyToken = data.get("supportReplyToken");
         PataQuickCapturePlugin.showSupportReplyNotification(
             getApplicationContext(),
             title == null || title.trim().isEmpty() ? "Service client Pata" : title,
             body == null ? "Nous avons un message pour toi." : body,
-            conversationId
+            conversationId,
+            replyToken == null ? "" : replyToken
         );
     }
 }

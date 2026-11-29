@@ -55,8 +55,9 @@ public class PataQuickCaptureReceiver extends BroadcastReceiver {
             String conversationId = intent.getStringExtra("pata_support_conversation_id");
             if (text.isEmpty() || conversationId == null || conversationId.trim().isEmpty()) return;
             PataQuickCaptureAuthStore.Session session = PataQuickCaptureAuthStore.read(context);
+            String replyToken = intent.getStringExtra("pata_support_reply_token");
             PataSupportReplyWorker.enqueue(context, text, conversationId,
-                session == null ? "" : session.uid);
+                replyToken == null ? "" : replyToken, session == null ? "" : session.uid);
             return;
         }
         if (ACTION_AI_REPLY.equals(action)) {

@@ -99,9 +99,10 @@ async function sendPataPushToUser(userRef,notification,appUrl,knownUserData=null
  if(knownCount>0||profile.notificationsEnabled===true){subscriptionsSnapshot=await userRef.collection('webPushSubscriptions').get();for(const doc of subscriptionsSnapshot.docs){const d=doc.data()||{};if(d.endpoint&&d.keys?.p256dh&&d.keys?.auth)webPushTargets.push({id:doc.id,ref:doc.ref,subscription:{endpoint:d.endpoint,expirationTime:d.expirationTime??null,keys:d.keys}});}}
  const path=String(copy.url||copy.target||'/dashboard'),imageUrl=getSafeNotificationImageUrl(copy.imageUrl),tag=String(copy.tag||'pata-automatic').replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,32);
  const supportConversationId=String(copy.conversationId||'').trim().slice(0,150);
+ const nativeReplyToken=String(copy.nativeReplyToken||'').trim().slice(0,4096);
  const supportActions=supportConversationId&&path.startsWith('/support')?[{action:'reply',title:'Répondre'}]:[];
  const result=await dispatchPushNotification({tokens,subscriptions:webPushTargets,
-  sendFcm:token=>{const nativeSupportReply=supportConversationId&&supportRemoteInputTokens.has(token);return adminMessaging.send({token,...(!nativeSupportReply?{notification:{title:copy.title,body:copy.body,...(imageUrl?{imageUrl}:{})}}:{}),data:{title:copy.title,body:copy.body,url:path,tag,source:String(copy.source||'automatic'),...(supportConversationId?{conversationId:supportConversationId}:{}),...(imageUrl?{imageUrl}:{})},android:{priority:'high',...(!nativeSupportReply?{notification:{channelId:'pata_general',icon:'ic_stat_pata',color:'#0b5c46',...(imageUrl?{imageUrl}:{})}}:{})},webpush:{headers:{TTL:'86400',Urgency:'high'},notification:{title:copy.title,body:copy.body,icon:appUrl+'/pata-notification.svg',badge:appUrl+'/pata-notification-badge.svg',tag,renotify:false,...(imageUrl?{image:imageUrl}:{}),...(supportActions.length?{actions:supportActions}:{})},fcmOptions:{link:new URL(path,appUrl).toString()}})});},
+  sendFcm:token=>{const nativeSupportReply=supportConversationId&&supportRemoteInputTokens.has(token);return adminMessaging.send({token,...(!nativeSupportReply?{notification:{title:copy.title,body:copy.body,...(imageUrl?{imageUrl}:{})}}:{}),data:{title:copy.title,body:copy.body,url:path,tag,source:String(copy.source||'automatic'),...(supportConversationId?{conversationId:supportConversationId}:{}),...(nativeSupportReply&&nativeReplyToken?{supportReplyToken:nativeReplyToken}:{}),...(imageUrl?{imageUrl}:{})},android:{priority:'high',...(!nativeSupportReply?{notification:{channelId:'pata_general',icon:'ic_stat_pata',color:'#0b5c46',...(imageUrl?{imageUrl}:{})}}:{})},webpush:{headers:{TTL:'86400',Urgency:'high'},notification:{title:copy.title,body:copy.body,icon:appUrl+'/pata-notification.svg',badge:appUrl+'/pata-notification-badge.svg',tag,renotify:false,...(imageUrl?{image:imageUrl}:{}),...(supportActions.length?{actions:supportActions}:{})},fcmOptions:{link:new URL(path,appUrl).toString()}})});},
   sendWebPush:entry=>sendPataWebPush(entry.subscription,{title:copy.title,body:copy.body,url:path,tag,imageUrl,conversationId:supportConversationId,actions:supportActions,source:copy.source})});
  if(result.invalidTokens.length)await userRef.set({pushTokens:FieldValue.arrayRemove(...result.invalidTokens),supportRemoteInputTokens:FieldValue.arrayRemove(...result.invalidTokens)},{merge:true}).catch(()=>{});
  if(result.expiredSubscriptions.length)await Promise.all(result.expiredSubscriptions.map(x=>x.ref.delete().catch(()=>{})));
@@ -11417,6 +11418,38 @@ async function handleCotisationsWidget(request) {
 
 /* ═══════════════════ SUPPORT CLIENT PATA ═══════════════════ */
 
+function createSupportNotificationReplyToken(uid, conversationId) {
+  const secret = String(process.env.CODE_ADMIN || '');
+  if (secret.length < 16) return '';
+  const payload = Buffer.from(JSON.stringify({
+    uid: String(uid || ''),
+    conversationId: String(conversationId || ''),
+    expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+  })).toString('base64url');
+  const signature = createHmac('sha256', secret).update(payload).digest('base64url');
+  return payload + '.' + signature;
+}
+
+function verifySupportNotificationReplyToken(value, uid, conversationId) {
+  const secret = String(process.env.CODE_ADMIN || '');
+  const token = String(value || '').trim().slice(0, 4096);
+  if (secret.length < 16 || !token || token.includes(' ') || token.includes('\\n')) return false;
+  const parts = token.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  const expected = createHmac('sha256', secret).update(parts[0]).digest('base64url');
+  if (!safeStringEqual(parts[1], expected)) return false;
+  try {
+    const claims = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    const expiresAt = Number(claims.expiresAt);
+    return claims.uid === String(uid || '')
+      && claims.conversationId === String(conversationId || '')
+      && Number.isFinite(expiresAt)
+      && expiresAt > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 async function requireSupportAdmin(request) {
   const decoded = await requireAdmin(request);
   const account = await adminAuth.getUser(decoded.uid);
@@ -11457,7 +11490,7 @@ function serializeSupportConversation(document) {
   };
 }
 
-async function persistSupportNotification(recipientRef, recipientProfile, { title, body, conversationId, messageId }, request) {
+async function persistSupportNotification(recipientRef, recipientProfile, { title, body, conversationId, messageId, nativeReplyToken = '' }, request) {
   const target = '/support?conversation=' + encodeURIComponent(conversationId) + '&reply=1';
   const notificationId = 'support-' + String(messageId || conversationId).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 130);
   await recipientRef.collection('notifications').doc(notificationId).set({
@@ -11479,6 +11512,7 @@ async function persistSupportNotification(recipientRef, recipientProfile, { titl
       source: 'support_chat',
       personalize: false,
       conversationId,
+      nativeReplyToken,
       actions: [{ action: 'reply', title: 'Répondre' }],
     }, getPataAppUrl(request), recipientProfile || {});
     return (Number(result?.fcmSent) || 0) + (Number(result?.webPushSent) || 0) > 0;
@@ -11616,9 +11650,11 @@ async function handleSupportSend(request) {
   try {
     const decoded = await authenticate(request);
     const adminMode = isSupportAdminEmail(decoded.email);
-    if (adminMode) await requireSupportAdmin(request);
     const body = await request.json();
     const conversationIdInput = String(body.conversationId || '').trim();
+    const notificationReplyAuthorized = adminMode
+      && verifySupportNotificationReplyToken(body.supportReplyToken, decoded.uid, conversationIdInput);
+    if (adminMode && !notificationReplyAuthorized) await requireSupportAdmin(request);
     if (adminMode && !conversationIdInput) return errorResponse('Sélectionne une conversation avant de répondre.', 400);
     const text = sanitizeSupportText(body.text);
     const attachments = sanitizeSupportAttachments(body.attachments);
@@ -11754,6 +11790,7 @@ async function handleSupportSend(request) {
         body: String(senderName + ' : ' + bodyPreview).slice(0, 220),
         conversationId: conversationRef.id,
         messageId: messageRef.id,
+        nativeReplyToken: createSupportNotificationReplyToken(recipientRef.id, conversationRef.id),
       }, request);
       if (!conversationIdInput) {
         try {

@@ -273,7 +273,7 @@ public class PataQuickCapturePlugin extends Plugin {
         call.resolve(new JSObject().put("shown", true));
     }
 
-    static void showSupportReplyNotification(Context context, String title, String message, String conversationId) {
+    static void showSupportReplyNotification(Context context, String title, String message, String conversationId, String replyToken) {
         showSupportNotification(context, title, message, conversationId, true);
     }
 
@@ -320,7 +320,8 @@ public class PataQuickCapturePlugin extends Plugin {
             int mutableFlag = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
             Intent replyIntent = new Intent(context, PataQuickCaptureReceiver.class)
                 .setAction(PataQuickCaptureReceiver.ACTION_SUPPORT_REPLY)
-                .putExtra("pata_support_conversation_id", cleanId);
+                .putExtra("pata_support_conversation_id", cleanId)
+                .putExtra("pata_support_reply_token", replyToken == null ? "" : replyToken);
             PendingIntent replyPending = PendingIntent.getBroadcast(context, requestCode + 100000,
                 replyIntent, PendingIntent.FLAG_UPDATE_CURRENT | mutableFlag);
             RemoteInput remoteInput = new RemoteInput.Builder(PataQuickCaptureReceiver.SUPPORT_REMOTE_KEY)

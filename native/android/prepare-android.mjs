@@ -354,8 +354,8 @@ if (fs.existsSync(gradlePath)) {
     if (depth !== 0) throw new Error('Bloc dependencies Gradle mal formé.');
     gradle = gradle.slice(0, close - 1) + '\n' + dependency + '\n' + gradle.slice(close - 1);
   }
-  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 26');
-  gradle = gradle.replace(/versionName\s+["'][^"']+["']/, 'versionName "1.2.5"');
+  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 27');
+  gradle = gradle.replace(/versionName\s+["'][^"']+["']/, 'versionName "1.2.6"');
   fs.writeFileSync(gradlePath, gradle);
 }
-console.log('Pata Android 1.2.5 : gestion d’entreprise renforcée, salaires et commissions liés à l’équipe, réserve protégée et prévision de trésorerie.');
+console.log('Pata Android 1.2.6 : service client avec réponses directes depuis les notifications.');
