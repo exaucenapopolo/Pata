@@ -19,6 +19,9 @@ test('la notification Android du support utilise RemoteInput sans remplacer le s
   assert.match(plugin, /new RemoteInput\.Builder\(PataQuickCaptureReceiver\.SUPPORT_REMOTE_KEY\)/);
   assert.match(plugin, /\.addRemoteInput\(remoteInput\)/);
   assert.match(plugin, /pata_support_reply_token/);
+  assert.match(plugin, /showSupportNotification\(context, title, message, conversationId, true, replyToken\)/);
+  assert.equal((worker.match(/String replyToken = getInputData\(\)\.getString\("support_reply_token"\)/g) || []).length, 1);
+  assert.equal((worker.match(/payload\.put\("supportReplyToken"/g) || []).length, 1);
   assert.match(receiver, /ACTION_SUPPORT_REPLY\.equals\(action\)/);
   assert.match(receiver, /PataSupportReplyWorker\.enqueue/);
   assert.match(receiver, /pata_support_reply_token/);
@@ -50,13 +53,17 @@ test('le manifeste Android généré déclare le service natif et le récepteur 
 test('les jetons FCM ne passent en data-only qu’après inscription depuis la nouvelle APK Android', () => {
   const api = read('src/app/api/[...path]/route.js');
   const settings = read('src/components/NotificationSettings.jsx');
-  assert.match(settings, /supportRemoteInput: Capacitor\.isNativePlatform\(\) && Capacitor\.getPlatform\(\) === 'android'/);
+  assert.match(settings, /async function postNativeToken\(path, user, token, supportRemoteInput = false\)/);
+  assert.match(settings, /supportRemoteInput \? \{ supportRemoteInput: true \} : \{\}/);
+  assert.match(settings, /postNativeToken\('\/api\/notifications\/subscribe', user, value, true\)/);
   assert.match(api, /supportRemoteInputTokens: FieldValue\.arrayUnion\(token\)/);
   assert.match(api, /supportRemoteInputTokens: FieldValue\.arrayRemove\(token\)/);
   assert.match(api, /Array\.isArray\(profile\.supportRemoteInputTokens\)\s*\?\s*profile\.supportRemoteInputTokens/);
   assert.match(api, /const nativeSupportReply = Boolean\(/);
-  assert.match(api, /supportConversationId && supportRemoteInputTokens\.has\(token\)/);
-  assert.match(api, /!\(nativeSupportReply \? \{\s*notification:/);
+  assert.match(api, /supportConversationId\s*&&\s*supportRemoteInputTokens\.has\(token\)/);
+  assert.match(api, /\.\.\.\(!nativeSupportReply \? \{\s*notification:/);
+  assert.match(api, /copy\.nativeReplyTokenRequired !== true \|\| nativeReplyToken/);
+  assert.match(api, /nativeReplyTokenRequired: true/);
 });
 
 test('les réponses natives utilisent le stockage Firestore et évitent les doublons en cas de reprise réseau', () => {
@@ -73,11 +80,16 @@ test('les réponses natives utilisent le stockage Firestore et évitent les doub
   assert.match(api, /existingMessageSnap\?\.exists/);
 });
 
-test('la session native est chiffrée aussi pour les comptes gratuits sans activer leur notification persistante', () => {
+test('la session native des comptes gratuits est chiffrée sans démarrer les tâches Premium', () => {
   const coordinator = read('src/components/QuickCaptureCoordinator.jsx');
-  assert.match(coordinator, /premium: premium === true/);
-  assert.match(coordinator, /await PataQuickCapture\.setAuthSession/);
+  const plugin = read('native/android/com/pata/app/PataQuickCapturePlugin.java');
+  const supportSession = plugin.slice(plugin.indexOf('public void setSupportAuthSession'), plugin.indexOf('public void setAuthSession'));
+  assert.match(coordinator, /await PataQuickCapture\.setSupportAuthSession\(nativeSession\)/);
+  assert.match(coordinator, /await PataQuickCapture\.setAuthSession\(\{ \.\.\.nativeSession, premium: true \}\)/);
   assert.match(coordinator, /if \(!premium\)\s*\{[\s\S]*?setPersistentNotification\(\{ enabled: false/);
+  assert.match(supportSession, /PataQuickCaptureAuthStore\.save/);
+  assert.match(supportSession, /PataQuickCaptureReceiver\.schedulePending\(getContext\(\), uid\)/);
+  assert.doesNotMatch(supportSession, /schedulePendingAI|PataFinanceWidgetWorker/);
 });
 
 test('la nouvelle version Android est supérieure à la version déjà distribuée', () => {

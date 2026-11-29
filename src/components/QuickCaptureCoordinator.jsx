@@ -311,17 +311,19 @@ export function QuickCaptureCoordinator() {
         // pour autant les notifications persistantes réservées à Premium.
         await user.getIdToken(true);
         if (!active) return;
-        await PataQuickCapture.setAuthSession({
+        const nativeSession = {
           uid: user.uid,
           refreshToken: user.refreshToken,
           apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-          premium: premium === true,
-        });
+        };
         if (!premium) {
+          // Support can answer from Android without starting Premium-only queues.
+          await PataQuickCapture.setSupportAuthSession(nativeSession);
           await PataQuickCapture.setPersistentNotification({ enabled: false, uid: user.uid });
           await PataQuickCapture.clearFinanceWidget().catch(() => {});
           return;
         }
+        await PataQuickCapture.setAuthSession({ ...nativeSession, premium: true });
         const state = await PataQuickCapture.getPersistentNotificationStatus();
         if (state?.userDisabled) return;
         if (state?.enabled) {

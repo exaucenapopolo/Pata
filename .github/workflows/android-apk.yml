@@ -110,6 +110,7 @@ jobs:
           npx cap add android
           npx cap sync android
           node native/android/prepare-android.mjs
+          PATA_ANDROID_PROJECT_DIR=android npm run test:android-support-notification
           PATA_ANDROID_PROJECT_DIR=android npm run test:android-shortcuts
           npm run test:android-widgets
           npm run test:android-ai-notification

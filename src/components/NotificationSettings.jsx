@@ -92,10 +92,7 @@ async function removeLegacyFcmRegistration(user) {
         await fetch('/api/notifications/unsubscribe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + idToken },
-          body: JSON.stringify({
-      token,
-      supportRemoteInput: Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android',
-    }),
+          body: JSON.stringify({ token }),
         }).catch(() => {});
       }
       await deleteToken(messaging).catch(() => false);
@@ -350,12 +347,12 @@ async function preparePataNativePushChannel() {
   });
 }
 
-async function postNativeToken(path, user, token) {
+async function postNativeToken(path, user, token, supportRemoteInput = false) {
   const idToken = await user.getIdToken();
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + idToken },
-    body: JSON.stringify({ token }),
+    body: JSON.stringify({ token, ...(supportRemoteInput ? { supportRemoteInput: true } : {}) }),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.success) throw new Error('Impossible d’activer les notifications sur cet appareil.');
@@ -444,7 +441,7 @@ export function NativePushManager() {
         if (!active || typeof value !== 'string' || value.length < 40) return;
         try {
           localStorage.setItem(NATIVE_PUSH_TOKEN_KEY(user.uid), value);
-          await postNativeToken('/api/notifications/subscribe', user, value);
+          await postNativeToken('/api/notifications/subscribe', user, value, true);
           window.dispatchEvent(new CustomEvent('pata:native-push-token', { detail: value }));
         } catch (error) {
           console.error('[PATA NATIVE PUSH SYNC]', error?.message || error);

@@ -78,6 +78,22 @@ public class PataQuickCapturePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setSupportAuthSession(PluginCall call) {
+        String uid = call.getString("uid", "");
+        String refreshToken = call.getString("refreshToken", "");
+        String apiKey = call.getString("apiKey", "");
+        try {
+            // Store only the encrypted Firebase session needed by support replies.
+            // Do not schedule Quick Capture / Mč Premium queues or widget workers.
+            PataQuickCaptureAuthStore.save(getContext(), uid, refreshToken, apiKey);
+            PataQuickCaptureReceiver.schedulePending(getContext(), uid);
+            call.resolve(new JSObject().put("saved", true));
+        } catch (Exception error) {
+            call.reject(error.getMessage() == null ? "Impossible de sécuriser la session Pata." : error.getMessage(), error);
+        }
+    }
+
+    @PluginMethod
     public void setAuthSession(PluginCall call) {
         String uid = call.getString("uid", "");
         String refreshToken = call.getString("refreshToken", "");
@@ -274,15 +290,15 @@ public class PataQuickCapturePlugin extends Plugin {
     }
 
     static void showSupportReplyNotification(Context context, String title, String message, String conversationId, String replyToken) {
-        showSupportNotification(context, title, message, conversationId, true);
+        showSupportNotification(context, title, message, conversationId, true, replyToken);
     }
 
     static void showSupportReplyStatusNotification(Context context, String conversationId, String message) {
-        showSupportNotification(context, "Service client Pata", message, conversationId, false);
+        showSupportNotification(context, "Service client Pata", message, conversationId, false, "");
     }
 
     private static void showSupportNotification(Context context, String title, String message,
-                                                String conversationId, boolean allowReply) {
+                                                String conversationId, boolean allowReply, String replyToken) {
         if (!notificationsAllowed(context) || conversationId == null || conversationId.trim().isEmpty()) return;
         String cleanId = conversationId.trim();
         if (!cleanId.matches("[A-Za-z0-9_-]{1,150}")) return;

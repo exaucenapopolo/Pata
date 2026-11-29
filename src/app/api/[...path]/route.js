@@ -143,7 +143,9 @@ async function sendPataPushToUser(userRef, notification, appUrl, knownUserData =
     subscriptions: webPushTargets,
     sendFcm: (token) => {
       const nativeSupportReply = Boolean(
-        supportConversationId && supportRemoteInputTokens.has(token)
+        supportConversationId
+          && supportRemoteInputTokens.has(token)
+          && (copy.nativeReplyTokenRequired !== true || nativeReplyToken)
       );
       return adminMessaging.send({
         token,
@@ -11553,8 +11555,18 @@ async function handleCotisationsWidget(request) {
 
 /* ═══════════════════ SUPPORT CLIENT PATA ═══════════════════ */
 
+function getSupportNotificationReplySecret() {
+  const secret = String(
+    process.env.SUPPORT_REPLY_TOKEN_SECRET
+    || process.env.FIREBASE_SERVICE_ACCOUNT_KEY
+    || process.env.RESEND_API_KEY
+    || ''
+  ).trim();
+  return secret.length >= 32 ? secret : '';
+}
+
 function createSupportNotificationReplyToken(uid, conversationId) {
-  const secret = String(process.env.CODE_ADMIN || '');
+  const secret = getSupportNotificationReplySecret();
   if (secret.length < 16) return '';
   const payload = Buffer.from(JSON.stringify({
     uid: String(uid || ''),
@@ -11566,9 +11578,9 @@ function createSupportNotificationReplyToken(uid, conversationId) {
 }
 
 function verifySupportNotificationReplyToken(value, uid, conversationId) {
-  const secret = String(process.env.CODE_ADMIN || '');
+  const secret = getSupportNotificationReplySecret();
   const token = String(value || '').trim().slice(0, 4096);
-  if (secret.length < 16 || !token || token.includes(' ') || token.includes('\\n')) return false;
+  if (secret.length < 16 || !token || token.includes(' ') || token.includes('\n')) return false;
   const parts = token.split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
   const expected = createHmac('sha256', secret).update(parts[0]).digest('base64url');
@@ -11625,7 +11637,7 @@ function serializeSupportConversation(document) {
   };
 }
 
-async function persistSupportNotification(recipientRef, recipientProfile, { title, body, conversationId, messageId, nativeReplyToken = '' }, request) {
+async function persistSupportNotification(recipientRef, recipientProfile, { title, body, conversationId, messageId, nativeReplyToken = '', nativeReplyTokenRequired = false }, request) {
   const target = '/support?conversation=' + encodeURIComponent(conversationId) + '&reply=1';
   const notificationId = 'support-' + String(messageId || conversationId).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 130);
   await recipientRef.collection('notifications').doc(notificationId).set({
@@ -11648,6 +11660,7 @@ async function persistSupportNotification(recipientRef, recipientProfile, { titl
       personalize: false,
       conversationId,
       nativeReplyToken,
+      nativeReplyTokenRequired,
       actions: [{ action: 'reply', title: 'Répondre' }],
     }, getPataAppUrl(request), recipientProfile || {});
     return (Number(result?.fcmSent) || 0) + (Number(result?.webPushSent) || 0) > 0;
@@ -11931,6 +11944,7 @@ async function handleSupportSend(request) {
         conversationId: conversationRef.id,
         messageId: messageRef.id,
         nativeReplyToken: createSupportNotificationReplyToken(recipientRef.id, conversationRef.id),
+        nativeReplyTokenRequired: true,
       }, request);
       if (!conversationIdInput) {
         try {

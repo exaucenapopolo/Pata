@@ -72,7 +72,6 @@ public class PataSupportReplyWorker extends Worker {
         String conversationId = getInputData().getString("support_reply_conversation_id");
         String ownerUid = getInputData().getString("support_reply_owner_uid");
         String replyToken = getInputData().getString("support_reply_token");
-        String replyToken = getInputData().getString("support_reply_token");
         String clientMessageId = getInputData().getString("support_reply_client_message_id");
 
         if (text == null || text.trim().isEmpty() || conversationId == null || conversationId.trim().isEmpty()
@@ -93,7 +92,6 @@ public class PataSupportReplyWorker extends Worker {
             payload.put("conversationId", conversationId);
             payload.put("text", text.trim());
             payload.put("clientMessageId", clientMessageId);
-            payload.put("supportReplyToken", replyToken == null ? "" : replyToken);
             payload.put("supportReplyToken", replyToken == null ? "" : replyToken);
 
             HttpResult response = postJson(API_URL, payload, idToken);
