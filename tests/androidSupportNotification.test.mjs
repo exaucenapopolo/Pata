@@ -53,7 +53,7 @@ test('les jetons FCM ne passent en data-only qu’après inscription depuis la n
   assert.match(settings, /supportRemoteInput: Capacitor\.isNativePlatform\(\) && Capacitor\.getPlatform\(\) === 'android'/);
   assert.match(api, /supportRemoteInputTokens: FieldValue\.arrayUnion\(token\)/);
   assert.match(api, /supportRemoteInputTokens: FieldValue\.arrayRemove\(token\)/);
-  assert.match(api, /supportRemoteInputTokens\)\?\s*profile\.supportRemoteInputTokens/);
+  assert.match(api, /Array\.isArray\(profile\.supportRemoteInputTokens\)\s*\?\s*profile\.supportRemoteInputTokens/);
   assert.match(api, /const nativeSupportReply = Boolean\(/);
   assert.match(api, /supportConversationId && supportRemoteInputTokens\.has\(token\)/);
   assert.match(api, /!\(nativeSupportReply \? \{\s*notification:/);
