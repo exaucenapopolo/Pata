@@ -58,6 +58,7 @@ public class PataQuickCapturePlugin extends Plugin {
     private static final String EVENT_CHANNEL = "pata_quick_capture_events";
     private static final String AI_CHANNEL = "pata_ai_notification_chat";
     private static final int AI_NOTIFICATION_ID = 74221;
+    private static final String SUPPORT_CHANNEL = "pata_support_chat";
     private static final String QUEUE = "pending_quick_captures";
 
     @PluginMethod
@@ -270,6 +271,69 @@ public class PataQuickCapturePlugin extends Plugin {
         }
         showAIConversationReplyNotification(getContext(), title, message, "/dashboard", conversationId);
         call.resolve(new JSObject().put("shown", true));
+    }
+
+    static void showSupportReplyNotification(Context context, String title, String message, String conversationId) {
+        showSupportNotification(context, title, message, conversationId, true);
+    }
+
+    static void showSupportReplyStatusNotification(Context context, String conversationId, String message) {
+        showSupportNotification(context, "Service client Pata", message, conversationId, false);
+    }
+
+    private static void showSupportNotification(Context context, String title, String message,
+                                                String conversationId, boolean allowReply) {
+        if (!notificationsAllowed(context) || conversationId == null || conversationId.trim().isEmpty()) return;
+        String cleanId = conversationId.trim();
+        if (!cleanId.matches("[A-Za-z0-9_-]{1,150}")) return;
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(
+                SUPPORT_CHANNEL, "Service client Pata", NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("Messages et réponses de tes conversations avec le service client.");
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+            channel.setShowBadge(true);
+            manager.createNotificationChannel(channel);
+        }
+
+        String target = "/support?conversation=" + android.net.Uri.encode(cleanId) + "&reply=1";
+        int requestCode = 78000 + Math.abs(cleanId.hashCode() % 100000);
+        Intent open = new Intent(context, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("pata_notification_target", target);
+        PendingIntent content = PendingIntent.getActivity(context, requestCode, open,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, SUPPORT_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_pata)
+            .setContentTitle(title == null || title.trim().isEmpty() ? "Service client Pata" : title.trim())
+            .setContentText(message == null ? "" : message.trim())
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(message == null ? "" : message.trim()))
+            .setContentIntent(content)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true);
+
+        if (allowReply) {
+            int mutableFlag = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
+            Intent replyIntent = new Intent(context, PataQuickCaptureReceiver.class)
+                .setAction(PataQuickCaptureReceiver.ACTION_SUPPORT_REPLY)
+                .putExtra("pata_support_conversation_id", cleanId);
+            PendingIntent replyPending = PendingIntent.getBroadcast(context, requestCode + 100000,
+                replyIntent, PendingIntent.FLAG_UPDATE_CURRENT | mutableFlag);
+            RemoteInput remoteInput = new RemoteInput.Builder(PataQuickCaptureReceiver.SUPPORT_REMOTE_KEY)
+                .setLabel("Écris ta réponse au support…")
+                .build();
+            builder.addAction(new NotificationCompat.Action.Builder(
+                R.drawable.ic_stat_pata, "Répondre", replyPending)
+                .addRemoteInput(remoteInput)
+                .setAllowGeneratedReplies(true)
+                .build());
+        }
+
+        manager.notify(requestCode, builder.build());
     }
 
     static void showAIConversationReplyNotification(Context context, String message) {

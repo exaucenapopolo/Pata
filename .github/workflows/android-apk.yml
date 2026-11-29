@@ -59,6 +59,8 @@ jobs:
         run: npm run test:app-tour
       - name: Vérifier la conversation Mč depuis les notifications Android
         run: npm run test:android-ai-notification
+      - name: Vérifier les réponses directes du service client depuis les notifications Android
+        run: npm run test:android-support-notification
       - name: Vérifier le format court des réponses Mč dans les notifications
         run: npm run test:notification-format
       - name: Vérifier la conservation et la synchronisation hors connexion
@@ -111,6 +113,7 @@ jobs:
           PATA_ANDROID_PROJECT_DIR=android npm run test:android-shortcuts
           npm run test:android-widgets
           npm run test:android-ai-notification
+          PATA_ANDROID_PROJECT_DIR=android npm run test:android-support-notification
           npm run test:notification-format
           npm run test:ai-spending-guidance
 
@@ -282,8 +285,8 @@ jobs:
         if: ${{ (inputs.publish_release == 'true' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[PUBLISH_ANDROID_RELEASE]'))) && env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-v1.2.5
-          name: Pata Android 1.2.5
+          tag_name: android-v1.2.6
+          name: Pata Android 1.2.6
           target_commitish: main
           generate_release_notes: true
           overwrite_files: true

@@ -25,6 +25,8 @@ public class PataQuickCaptureReceiver extends BroadcastReceiver {
     static final String ACTION_REPLY = "com.pata.app.QUICK_CAPTURE_REPLY";
     static final String ACTION_AI_REPLY = "com.pata.app.AI_NOTIFICATION_REPLY";
     static final String AI_REMOTE_KEY = "pata_ai_notification_reply";
+    static final String ACTION_SUPPORT_REPLY = "com.pata.app.SUPPORT_NOTIFICATION_REPLY";
+    static final String SUPPORT_REMOTE_KEY = "pata_support_notification_reply";
     static final String AI_QUEUE = "pending_ai_notification_replies";
     static final String AI_ACTIVE_CONVERSATION = "active_ai_notification_conversation_id";
     static final String AI_ACTIVE_CONVERSATION_OWNER = "active_ai_notification_conversation_owner_uid";
@@ -43,6 +45,18 @@ public class PataQuickCaptureReceiver extends BroadcastReceiver {
                 PataQuickCaptureAuthStore.Session session = PataQuickCaptureAuthStore.read(context);
                 if (session != null) schedulePendingAI(context, session.uid);
             }
+            return;
+        }
+        if (ACTION_SUPPORT_REPLY.equals(action)) {
+            Bundle results = RemoteInput.getResultsFromIntent(intent);
+            if (results == null) return;
+            CharSequence reply = results.getCharSequence(SUPPORT_REMOTE_KEY);
+            String text = reply == null ? "" : reply.toString().trim();
+            String conversationId = intent.getStringExtra("pata_support_conversation_id");
+            if (text.isEmpty() || conversationId == null || conversationId.trim().isEmpty()) return;
+            PataQuickCaptureAuthStore.Session session = PataQuickCaptureAuthStore.read(context);
+            PataSupportReplyWorker.enqueue(context, text, conversationId,
+                session == null ? "" : session.uid);
             return;
         }
         if (ACTION_AI_REPLY.equals(action)) {

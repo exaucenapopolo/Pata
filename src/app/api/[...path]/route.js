@@ -94,15 +94,16 @@ async function sendPataPushToUser(userRef,notification,appUrl,knownUserData=null
  const snap=knownUserData?null:await userRef.get();const profile=knownUserData||(snap?.exists?snap.data():{})||{};
  const copy=notification.personalize===false?{...notification,title:String(notification.title||'Information Pata').trim().slice(0,80),body:String(notification.body||'Ouvre Pata pour consulter cette information.').trim().slice(0,220)}:personalizeNotification(notification,profile);
  const tokens=Array.isArray(profile.pushTokens)?[...new Set(profile.pushTokens.filter(t=>typeof t==='string'&&t.length>20))]:[];
+ const supportRemoteInputTokens=new Set(Array.isArray(profile.supportRemoteInputTokens)?profile.supportRemoteInputTokens:[]);
  const webPushTargets=[];let subscriptionsSnapshot=null;const knownCount=Math.max(0,Number(profile.webPushDeviceCount)||0);
  if(knownCount>0||profile.notificationsEnabled===true){subscriptionsSnapshot=await userRef.collection('webPushSubscriptions').get();for(const doc of subscriptionsSnapshot.docs){const d=doc.data()||{};if(d.endpoint&&d.keys?.p256dh&&d.keys?.auth)webPushTargets.push({id:doc.id,ref:doc.ref,subscription:{endpoint:d.endpoint,expirationTime:d.expirationTime??null,keys:d.keys}});}}
  const path=String(copy.url||copy.target||'/dashboard'),imageUrl=getSafeNotificationImageUrl(copy.imageUrl),tag=String(copy.tag||'pata-automatic').replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,32);
  const supportConversationId=String(copy.conversationId||'').trim().slice(0,150);
  const supportActions=supportConversationId&&path.startsWith('/support')?[{action:'reply',title:'Répondre'}]:[];
  const result=await dispatchPushNotification({tokens,subscriptions:webPushTargets,
-  sendFcm:token=>adminMessaging.send({token,notification:{title:copy.title,body:copy.body,...(imageUrl?{imageUrl}:{})},data:{title:copy.title,body:copy.body,url:path,tag,source:String(copy.source||'automatic'),...(supportConversationId?{conversationId:supportConversationId}:{}),...(imageUrl?{imageUrl}:{})},android:{priority:'high',notification:{channelId:'pata_general',icon:'ic_stat_pata',color:'#0b5c46',...(imageUrl?{imageUrl}:{})}},webpush:{headers:{TTL:'86400',Urgency:'high'},notification:{title:copy.title,body:copy.body,icon:appUrl+'/pata-notification.svg',badge:appUrl+'/pata-notification-badge.svg',tag,renotify:false,...(imageUrl?{image:imageUrl}:{}),...(supportActions.length?{actions:supportActions}:{})},fcmOptions:{link:new URL(path,appUrl).toString()}}}),
+  sendFcm:token=>{const nativeSupportReply=supportConversationId&&supportRemoteInputTokens.has(token);return adminMessaging.send({token,...(!nativeSupportReply?{notification:{title:copy.title,body:copy.body,...(imageUrl?{imageUrl}:{})}}:{}),data:{title:copy.title,body:copy.body,url:path,tag,source:String(copy.source||'automatic'),...(supportConversationId?{conversationId:supportConversationId}:{}),...(imageUrl?{imageUrl}:{})},android:{priority:'high',...(!nativeSupportReply?{notification:{channelId:'pata_general',icon:'ic_stat_pata',color:'#0b5c46',...(imageUrl?{imageUrl}:{})}}:{})},webpush:{headers:{TTL:'86400',Urgency:'high'},notification:{title:copy.title,body:copy.body,icon:appUrl+'/pata-notification.svg',badge:appUrl+'/pata-notification-badge.svg',tag,renotify:false,...(imageUrl?{image:imageUrl}:{}),...(supportActions.length?{actions:supportActions}:{})},fcmOptions:{link:new URL(path,appUrl).toString()}})});},
   sendWebPush:entry=>sendPataWebPush(entry.subscription,{title:copy.title,body:copy.body,url:path,tag,imageUrl,conversationId:supportConversationId,actions:supportActions,source:copy.source})});
- if(result.invalidTokens.length)await userRef.set({pushTokens:FieldValue.arrayRemove(...result.invalidTokens)},{merge:true}).catch(()=>{});
+ if(result.invalidTokens.length)await userRef.set({pushTokens:FieldValue.arrayRemove(...result.invalidTokens),supportRemoteInputTokens:FieldValue.arrayRemove(...result.invalidTokens)},{merge:true}).catch(()=>{});
  if(result.expiredSubscriptions.length)await Promise.all(result.expiredSubscriptions.map(x=>x.ref.delete().catch(()=>{})));
  if(result.invalidTokens.length||result.expiredSubscriptions.length){const [fresh,count]=await Promise.all([userRef.get().catch(()=>null),userRef.collection('webPushSubscriptions').count().get().catch(()=>null)]);const remainingTokens=Array.isArray(fresh?.data()?.pushTokens)?fresh.data().pushTokens.filter(t=>typeof t==='string'&&t.length>20):[];const countValue=Number(count?.data()?.count);const webCount=Number.isFinite(countValue)?countValue:Math.max(0,(subscriptionsSnapshot?.size||knownCount)-result.expiredSubscriptions.length);await userRef.set({webPushDeviceCount:webCount,notificationsEnabled:remainingTokens.length+webCount>0,notificationsUpdatedAt:FieldValue.serverTimestamp()},{merge:true}).catch(()=>{});}
  if(result.fcmSent+result.webPushSent>0)await userRef.set({lastPushAcceptedAt:FieldValue.serverTimestamp(),lastPushErrorCode:FieldValue.delete(),lastPushErrorAt:FieldValue.delete()},{merge:true}).catch(()=>{});
@@ -1597,12 +1598,14 @@ async function handleNotificationSubscription(request, remove = false) {
     if (remove) {
       await userRef.set({
         pushTokens: FieldValue.arrayRemove(token),
+        supportRemoteInputTokens: FieldValue.arrayRemove(token),
         notificationsUpdatedAt: FieldValue.serverTimestamp(),
         lastPushTokenRemovedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
     } else {
       await userRef.set({
         pushTokens: FieldValue.arrayUnion(token),
+        ...(body.supportRemoteInput === true ? { supportRemoteInputTokens: FieldValue.arrayUnion(token) } : {}),
         notificationsEnabled: true,
         notificationsUpdatedAt: FieldValue.serverTimestamp(),
         lastPushTokenSyncedAt: FieldValue.serverTimestamp(),
@@ -11624,10 +11627,18 @@ async function handleSupportSend(request) {
     const profileRef = adminDb.collection('users').doc(decoded.uid);
     const profileSnap = await profileRef.get();
     const profile = profileSnap.exists ? profileSnap.data() || {} : {};
+    const clientMessageId = String(body.clientMessageId || '').trim().slice(0, 100);
+    if (clientMessageId && !/^[A-Za-z0-9_-]{8,100}$/.test(clientMessageId)) {
+      return errorResponse('Identifiant de message invalide.', 400);
+    }
     const conversationRef = conversationIdInput
       ? adminDb.collection('supportConversations').doc(supportConversationId(conversationIdInput))
       : adminDb.collection('supportConversations').doc();
-    const messageRef = conversationRef.collection('messages').doc();
+    const messagesRef = conversationRef.collection('messages');
+    const messageDocumentId = clientMessageId
+      ? createHash('sha256').update(decoded.uid + ':' + clientMessageId).digest('hex')
+      : '';
+    const messageRef = messageDocumentId ? messagesRef.doc(messageDocumentId) : messagesRef.doc();
     const now = Timestamp.now();
     const role = adminMode ? 'admin' : 'user';
     const senderName = adminMode ? 'NAPOPOLO EXAUCE' : String(profile.displayName || decoded.name || 'Utilisateur Pata').trim().slice(0, 100);
@@ -11637,6 +11648,19 @@ async function handleSupportSend(request) {
       const currentSnap = conversationIdInput ? await transaction.get(conversationRef) : null;
       if (conversationIdInput && !currentSnap?.exists) throw new Error('Cette conversation n’existe plus.');
       const current = currentSnap?.exists ? currentSnap.data() || {} : {};
+      const existingMessageSnap = clientMessageId ? await transaction.get(messageRef) : null;
+      if (existingMessageSnap?.exists) {
+        const existingMessage = existingMessageSnap.data() || {};
+        if (existingMessage.senderUid !== decoded.uid || existingMessage.senderRole !== role) {
+          throw new Error('Cet identifiant de message a déjà été utilisé.');
+        }
+        return {
+          ...current,
+          id: conversationRef.id,
+          duplicate: true,
+          existingMessage,
+        };
+      }
       if (conversationIdInput && !adminMode && current.userId !== decoded.uid) {
         throw new Error('Tu n’as pas accès à cette conversation.');
       }
@@ -11682,6 +11706,29 @@ async function handleSupportSend(request) {
         userEmail: next.userEmail,
       };
     });
+
+    if (conversationData.duplicate) {
+      const existing = conversationData.existingMessage || {};
+      const createdAt = existing.createdAt;
+      return NextResponse.json({
+        success: true,
+        duplicate: true,
+        conversation: serializeSupportConversation({ id: conversationRef.id, data: () => conversationData }),
+        message: {
+          id: messageRef.id,
+          senderUid: String(existing.senderUid || decoded.uid),
+          senderRole: existing.senderRole === 'admin' ? 'admin' : 'user',
+          senderName: String(existing.senderName || senderName),
+          text: String(existing.text || ''),
+          attachments: Array.isArray(existing.attachments) ? existing.attachments : [],
+          createdAt: supportTimestamp(createdAt),
+          deliveredAt: supportTimestamp(existing.deliveredAt),
+          readAt: supportTimestamp(existing.readAt),
+          cursor: createdAt?.seconds != null && createdAt?.nanoseconds != null
+            ? String(createdAt.seconds) + ':' + String(createdAt.nanoseconds) : '',
+        },
+      });
+    }
 
     const recipientUid = adminMode ? conversationData.userId : '';
     let recipientRef = adminMode

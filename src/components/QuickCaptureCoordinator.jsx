@@ -306,19 +306,22 @@ export function QuickCaptureCoordinator() {
     let active = true;
     const configurePersistentCapture = async () => {
       try {
-        if (!premium) {
-          await PataQuickCapture.setPersistentNotification({ enabled: false, uid: user.uid });
-          await PataQuickCapture.clearFinanceWidget().catch(() => {});
-          return;
-        }
+        // La réponse rapide du service client doit aussi fonctionner pour les
+        // comptes gratuits : on conserve la session chiffrée sans activer
+        // pour autant les notifications persistantes réservées à Premium.
         await user.getIdToken(true);
         if (!active) return;
         await PataQuickCapture.setAuthSession({
           uid: user.uid,
           refreshToken: user.refreshToken,
           apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-          premium: true,
+          premium: premium === true,
         });
+        if (!premium) {
+          await PataQuickCapture.setPersistentNotification({ enabled: false, uid: user.uid });
+          await PataQuickCapture.clearFinanceWidget().catch(() => {});
+          return;
+        }
         const state = await PataQuickCapture.getPersistentNotificationStatus();
         if (state?.userDisabled) return;
         if (state?.enabled) {

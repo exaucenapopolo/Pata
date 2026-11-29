@@ -92,7 +92,10 @@ async function removeLegacyFcmRegistration(user) {
         await fetch('/api/notifications/unsubscribe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + idToken },
-          body: JSON.stringify({ token }),
+          body: JSON.stringify({
+      token,
+      supportRemoteInput: Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android',
+    }),
         }).catch(() => {});
       }
       await deleteToken(messaging).catch(() => false);

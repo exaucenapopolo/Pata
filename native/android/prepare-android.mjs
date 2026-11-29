@@ -60,6 +60,8 @@ for (const file of [
   'PataQuickCaptureActivity.java',
   'PataQuickCaptureWorker.java',
   'PataAIConversationWorker.java',
+  'PataSupportReplyWorker.java',
+  'PataSupportMessagingService.java',
   'PataQuickCaptureReceiver.java',
   'PataQuickCaptureWidgetProvider.java',
   'PataQuickActionsWidgetProvider.java',
@@ -135,6 +137,29 @@ for (const [source, destination] of [
 
 const manifestPath = path.join(root, 'android/app/src/main/AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf8');
+const manifestRootTag = manifest.match(/<manifest\b[^>]*>/);
+if (!manifestRootTag) throw new Error('Balise manifest Android introuvable.');
+if (!manifestRootTag[0].includes('xmlns:tools=')) {
+  manifest = manifest.replace(manifestRootTag[0], manifestRootTag[0].replace('>', ' xmlns:tools="http://schemas.android.com/tools">'));
+}
+if (!manifest.includes('PataSupportMessagingService')) {
+  const customMessagingService = [
+    '        <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />',
+    '        <service android:name="com.pata.app.PataSupportMessagingService" android:enabled="true" android:exported="false">',
+    '            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>',
+    '        </service>',
+  ].join('\n');
+  manifest = manifest.replace('</application>', customMessagingService + '\n    </application>');
+}
+if (!manifest.includes('com.pata.app.SUPPORT_NOTIFICATION_REPLY')) {
+  const quickCaptureReceiverMatch = manifest.match(/<receiver\b[^>]*android:name="com\.pata\.app\.PataQuickCaptureReceiver"[^>]*>[\s\S]*?<\/receiver>/);
+  if (!quickCaptureReceiverMatch) throw new Error('Récepteur Android des réponses Pata introuvable.');
+  const updatedReceiver = quickCaptureReceiverMatch[0].replace(
+    '</receiver>',
+    '            <intent-filter><action android:name="com.pata.app.SUPPORT_NOTIFICATION_REPLY" /></intent-filter>\n        </receiver>'
+  );
+  manifest = manifest.replace(quickCaptureReceiverMatch[0], updatedReceiver);
+}
 const permissions = [
   'android.permission.RECEIVE_SMS',
   'android.permission.POST_NOTIFICATIONS',
@@ -163,6 +188,7 @@ if (!manifest.includes('PataQuickCaptureReceiver')) {
   const quickCaptureReceiver = [
     '        <receiver android:name="com.pata.app.PataQuickCaptureReceiver" android:enabled="true" android:exported="false">',
     '            <intent-filter><action android:name="com.pata.app.QUICK_CAPTURE_REPLY" /></intent-filter>',
+    '            <intent-filter><action android:name="com.pata.app.SUPPORT_NOTIFICATION_REPLY" /></intent-filter>',
     '            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>',
     '            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>',
     '        </receiver>',
