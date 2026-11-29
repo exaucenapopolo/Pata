@@ -1,4 +1,4 @@
-Compilation Android requise : service client Pata avec réponse native sécurisée et envoi idempotent.
-Version cible : Pata Android 1.2.6 (versionCode 27), APK signée.
-Le jeton de réponse est lié au compte administrateur et à une seule conversation, avec expiration.
+Compilation Android requise : réponses directes et sécurisées du service client Pata depuis les notifications.
+Version cible : Pata Android 1.2.6 (versionCode 27), APK release signée.
+Validation : service FCM personnalisé, action RemoteInput, jeton HMAC par conversation, reprise réseau idempotente.
 Publication demandée : [PUBLISH_ANDROID_RELEASE]
