@@ -38,6 +38,8 @@ test('la préparation Capacitor copie les workers et installe le service FCM per
   assert.match(prepare, /PataSupportMessagingService/);
   assert.match(prepare, /tools:node="remove"/);
   assert.match(prepare, /SUPPORT_NOTIFICATION_REPLY/);
+  assert.match(prepare, /firebaseMessagingVersion\s*=\s*'24\.0\.0'/);
+  assert.match(prepare, /implementation "com\.google\.firebase:firebase-messaging:\$firebaseMessagingVersion"/);
   assert.ok(
     prepare.indexOf("if (!manifest.includes('com.pata.app.SUPPORT_NOTIFICATION_REPLY'))")
       > prepare.indexOf("if (!manifest.includes('PataQuickCaptureReceiver'))"),

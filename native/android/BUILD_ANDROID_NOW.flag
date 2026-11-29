@@ -4,3 +4,4 @@ Validation : service FCM personnalisé, action RemoteInput, jeton HMAC par conve
 Publication demandée : [PUBLISH_ANDROID_RELEASE]
 Vérification complémentaire : synchronisation du jeton Android RemoteInput et compilation du manifeste après cap sync.
 Correction du placement du filtre RemoteInput dans le manifeste généré après la création du récepteur Android.
+Dépendance Firebase Messaging exposée au classpath app Gradle pour compiler le service FCM natif.

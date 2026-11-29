@@ -17,6 +17,16 @@ if (!/\brgcfaIncludeGoogle\s*=/.test(variablesGradle)) {
   variablesGradle = variablesGradle.slice(0, insertAt) + '\n    rgcfaIncludeGoogle = true' + variablesGradle.slice(insertAt);
   fs.writeFileSync(variablesGradlePath, variablesGradle);
 }
+if (!/\bfirebaseMessagingVersion\s*=/.test(variablesGradle)) {
+  const extBlock = variablesGradle.match(/\bext\s*\{/);
+  if (!extBlock) throw new Error('Le bloc ext de firebaseMessagingVersion est introuvable.');
+  const insertAt = extBlock.index + extBlock[0].length;
+  variablesGradle = variablesGradle.slice(0, insertAt)
+    + "\n    firebaseMessagingVersion = '24.0.0'"
+    + variablesGradle.slice(insertAt);
+  fs.writeFileSync(variablesGradlePath, variablesGradle);
+}
+
 const javaSource = path.join(root, 'native/android/com/pata/app');
 const javaTarget = path.join(root, 'android/app/src/main/java/com/pata/app');
 fs.mkdirSync(javaTarget, { recursive: true });
@@ -342,12 +352,24 @@ if (
   throw new Error('Les raccourcis Pata doivent être déclarés une seule fois dans l’activité MAIN/LAUNCHER.');
 }
 
-// WorkManager permet de synchroniser les SMS hors ligne puis de reprendre seul.
+// WorkManager et Firebase Messaging doivent être exposés au classpath de l'app.
 const gradlePath = path.join(root, 'android/app/build.gradle');
 if (fs.existsSync(gradlePath)) {
   let gradle = fs.readFileSync(gradlePath, 'utf8');
-  const dependency = '    implementation "androidx.work:work-runtime:2.9.1"';
-  if (!gradle.includes('androidx.work:work-runtime')) {
+  const requiredDependencies = [
+    {
+      marker: 'androidx.work:work-runtime',
+      declaration: '    implementation "androidx.work:work-runtime:2.9.1"',
+    },
+    {
+      marker: 'com.google.firebase:firebase-messaging',
+      declaration: '    implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"',
+    },
+  ];
+  const missingDependencies = requiredDependencies
+    .filter((item) => !gradle.includes(item.marker))
+    .map((item) => item.declaration);
+  if (missingDependencies.length) {
     const match = gradle.match(/dependencies\s*\{/);
     if (!match) throw new Error('Bloc dependencies introuvable dans android/app/build.gradle');
     const open = gradle.indexOf('{', match.index);
@@ -359,7 +381,7 @@ if (fs.existsSync(gradlePath)) {
       close += 1;
     }
     if (depth !== 0) throw new Error('Bloc dependencies Gradle mal formé.');
-    gradle = gradle.slice(0, close - 1) + '\n' + dependency + '\n' + gradle.slice(close - 1);
+    gradle = gradle.slice(0, close - 1) + '\n' + missingDependencies.join('\n') + '\n' + gradle.slice(close - 1);
   }
   gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 27');
   gradle = gradle.replace(/versionName\s+["'][^"']+["']/, 'versionName "1.2.6"');
