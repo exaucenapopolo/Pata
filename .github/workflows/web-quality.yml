@@ -26,8 +26,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Tester les règles de gestion financière des entreprises
-        run: node --test tests/businessFinance.test.mjs
+      - name: Tester les règles de gestion financière et la réserve des entreprises
+        run: npm run test:business-finance
       - name: Tester les formulaires professionnels sur mobile
         run: node --test tests/businessMobileForms.test.mjs
       - name: Tester la validation des formats et tailles de photos
