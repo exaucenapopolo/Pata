@@ -54,8 +54,9 @@ test('les jetons FCM ne passent en data-only qu’après inscription depuis la n
   assert.match(api, /supportRemoteInputTokens: FieldValue\.arrayUnion\(token\)/);
   assert.match(api, /supportRemoteInputTokens: FieldValue\.arrayRemove\(token\)/);
   assert.match(api, /supportRemoteInputTokens\)\?\s*profile\.supportRemoteInputTokens/);
-  assert.match(api, /nativeSupportReply=supportConversationId&&supportRemoteInputTokens\.has\(token\)/);
-  assert.match(api, /!nativeSupportReply\?\{notification:/);
+  assert.match(api, /const nativeSupportReply = Boolean\(/);
+  assert.match(api, /supportConversationId && supportRemoteInputTokens\.has\(token\)/);
+  assert.match(api, /!\(nativeSupportReply \? \{\s*notification:/);
 });
 
 test('les réponses natives utilisent le stockage Firestore et évitent les doublons en cas de reprise réseau', () => {
@@ -65,6 +66,7 @@ test('les réponses natives utilisent le stockage Firestore et évitent les doub
   assert.match(api, /body\.clientMessageId/);
   assert.match(api, /createHash\('sha256'\)\.update\(decoded\.uid \+ ':' \+ clientMessageId\)/);
   assert.match(api, /if \(conversationData\.duplicate\)/);
+  assert.match(api, /support-conversation:/);
   assert.match(api, /function createSupportNotificationReplyToken/);
   assert.match(api, /verifySupportNotificationReplyToken\(body\.supportReplyToken, decoded\.uid, conversationIdInput\)/);
   assert.match(api, /if \(adminMode && !notificationReplyAuthorized\) await requireSupportAdmin\(request\)/);

@@ -62,6 +62,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const [cursor, setCursor] = useState({ id: '', timestamp: '' });
   const fileRef = useRef(null);
   const messageInputRef = useRef(null);
+  const pendingMessageIdRef = useRef('');
   const scrollRef = useRef(null);
   const conversationKey = conversationId || 'new';
 
@@ -118,6 +119,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
 
   useEffect(() => {
     setMessages([]);
+    pendingMessageIdRef.current = '';
     setCursor({ id: '', timestamp: '' });
     setError('');
     setLoading(Boolean(conversationId));
@@ -181,11 +183,18 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     setSending(true);
     setError('');
     try {
+      if (!pendingMessageIdRef.current) {
+        const randomId = window.crypto?.randomUUID?.()
+          || ('support' + Date.now().toString(36) + Math.random().toString(36).slice(2));
+        pendingMessageIdRef.current = String(randomId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 100);
+      }
       const result = await api('support/messages', 'POST', {
         conversationId: conversationId || undefined,
+        clientMessageId: pendingMessageIdRef.current,
         text: cleanText,
         attachments,
       });
+      pendingMessageIdRef.current = '';
       setText('');
       setAttachments([]);
       if (!conversationId && result.conversation?.id) onConversationCreated?.(result.conversation);

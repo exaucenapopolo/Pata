@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   SUPPORT_ADMIN_EMAIL,
   sanitizeSupportText,
@@ -61,4 +62,14 @@ test('crée un aperçu lisible pour un message texte ou un document seul', () =>
   assert.equal(buildSupportPreview('  Mon application affiche une erreur  '), 'Mon application affiche une erreur');
   assert.equal(buildSupportPreview('', [{ name: 'capture.png' }]), 'A envoyé une pièce jointe');
   assert.equal(buildSupportPreview('', [{}, {}]), 'A envoyé 2 pièces jointes');
+});
+
+test('réutilise le même identifiant pour éviter les doubles conversations après une coupure réseau', () => {
+  const thread = fs.readFileSync('src/components/support/SupportThread.jsx', 'utf8');
+  const api = fs.readFileSync('src/app/api/[...path]/route.js', 'utf8');
+  assert.match(thread, /pendingMessageIdRef/);
+  assert.match(thread, /clientMessageId: pendingMessageIdRef\.current/);
+  assert.match(api, /support-conversation:/);
+  assert.match(api, /const currentSnap = await transaction\.get\(conversationRef\)/);
+  assert.match(api, /if \(conversationData\.duplicate\)/);
 });

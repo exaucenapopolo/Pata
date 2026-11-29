@@ -90,27 +90,162 @@ function getSafeNotificationImageUrl(value) {
  if(!value)return '';
  try{const u=new URL(String(value).trim());if(u.protocol!=='https:'||u.username||u.password||String(value).length>2048)return '';return u.toString();}catch{return '';}
 }
-async function sendPataPushToUser(userRef,notification,appUrl,knownUserData=null) {
- const snap=knownUserData?null:await userRef.get();const profile=knownUserData||(snap?.exists?snap.data():{})||{};
- const copy=notification.personalize===false?{...notification,title:String(notification.title||'Information Pata').trim().slice(0,80),body:String(notification.body||'Ouvre Pata pour consulter cette information.').trim().slice(0,220)}:personalizeNotification(notification,profile);
- const tokens=Array.isArray(profile.pushTokens)?[...new Set(profile.pushTokens.filter(t=>typeof t==='string'&&t.length>20))]:[];
- const supportRemoteInputTokens=new Set(Array.isArray(profile.supportRemoteInputTokens)?profile.supportRemoteInputTokens:[]);
- const webPushTargets=[];let subscriptionsSnapshot=null;const knownCount=Math.max(0,Number(profile.webPushDeviceCount)||0);
- if(knownCount>0||profile.notificationsEnabled===true){subscriptionsSnapshot=await userRef.collection('webPushSubscriptions').get();for(const doc of subscriptionsSnapshot.docs){const d=doc.data()||{};if(d.endpoint&&d.keys?.p256dh&&d.keys?.auth)webPushTargets.push({id:doc.id,ref:doc.ref,subscription:{endpoint:d.endpoint,expirationTime:d.expirationTime??null,keys:d.keys}});}}
- const path=String(copy.url||copy.target||'/dashboard'),imageUrl=getSafeNotificationImageUrl(copy.imageUrl),tag=String(copy.tag||'pata-automatic').replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,32);
- const supportConversationId=String(copy.conversationId||'').trim().slice(0,150);
- const nativeReplyToken=String(copy.nativeReplyToken||'').trim().slice(0,4096);
- const supportActions=supportConversationId&&path.startsWith('/support')?[{action:'reply',title:'Répondre'}]:[];
- const result=await dispatchPushNotification({tokens,subscriptions:webPushTargets,
-  sendFcm:token=>{const nativeSupportReply=supportConversationId&&supportRemoteInputTokens.has(token);return adminMessaging.send({token,...(!nativeSupportReply?{notification:{title:copy.title,body:copy.body,...(imageUrl?{imageUrl}:{})}}:{}),data:{title:copy.title,body:copy.body,url:path,tag,source:String(copy.source||'automatic'),...(supportConversationId?{conversationId:supportConversationId}:{}),...(nativeSupportReply&&nativeReplyToken?{supportReplyToken:nativeReplyToken}:{}),...(imageUrl?{imageUrl}:{})},android:{priority:'high',...(!nativeSupportReply?{notification:{channelId:'pata_general',icon:'ic_stat_pata',color:'#0b5c46',...(imageUrl?{imageUrl}:{})}}:{})},webpush:{headers:{TTL:'86400',Urgency:'high'},notification:{title:copy.title,body:copy.body,icon:appUrl+'/pata-notification.svg',badge:appUrl+'/pata-notification-badge.svg',tag,renotify:false,...(imageUrl?{image:imageUrl}:{}),...(supportActions.length?{actions:supportActions}:{})},fcmOptions:{link:new URL(path,appUrl).toString()}})});},
-  sendWebPush:entry=>sendPataWebPush(entry.subscription,{title:copy.title,body:copy.body,url:path,tag,imageUrl,conversationId:supportConversationId,actions:supportActions,source:copy.source})});
- if(result.invalidTokens.length)await userRef.set({pushTokens:FieldValue.arrayRemove(...result.invalidTokens),supportRemoteInputTokens:FieldValue.arrayRemove(...result.invalidTokens)},{merge:true}).catch(()=>{});
- if(result.expiredSubscriptions.length)await Promise.all(result.expiredSubscriptions.map(x=>x.ref.delete().catch(()=>{})));
- if(result.invalidTokens.length||result.expiredSubscriptions.length){const [fresh,count]=await Promise.all([userRef.get().catch(()=>null),userRef.collection('webPushSubscriptions').count().get().catch(()=>null)]);const remainingTokens=Array.isArray(fresh?.data()?.pushTokens)?fresh.data().pushTokens.filter(t=>typeof t==='string'&&t.length>20):[];const countValue=Number(count?.data()?.count);const webCount=Number.isFinite(countValue)?countValue:Math.max(0,(subscriptionsSnapshot?.size||knownCount)-result.expiredSubscriptions.length);await userRef.set({webPushDeviceCount:webCount,notificationsEnabled:remainingTokens.length+webCount>0,notificationsUpdatedAt:FieldValue.serverTimestamp()},{merge:true}).catch(()=>{});}
- if(result.fcmSent+result.webPushSent>0)await userRef.set({lastPushAcceptedAt:FieldValue.serverTimestamp(),lastPushErrorCode:FieldValue.delete(),lastPushErrorAt:FieldValue.delete()},{merge:true}).catch(()=>{});
- else if(result.attempted>0&&result.failed>0)await userRef.set({lastPushErrorCode:'push/delivery-failed',lastPushErrorAt:FieldValue.serverTimestamp()},{merge:true}).catch(()=>{});
- for(const e of result.errors)console.warn('[PATA AUTOMATIC PUSH]',userRef.id,e.channel,e.code);
- return result;
+async function sendPataPushToUser(userRef, notification, appUrl, knownUserData = null) {
+  const snap = knownUserData ? null : await userRef.get();
+  const profile = knownUserData || (snap?.exists ? snap.data() : {}) || {};
+  const copy = notification.personalize === false
+    ? {
+        ...notification,
+        title: String(notification.title || 'Information Pata').trim().slice(0, 80),
+        body: String(notification.body || 'Ouvre Pata pour consulter cette information.').trim().slice(0, 220),
+      }
+    : personalizeNotification(notification, profile);
+
+  const tokens = Array.isArray(profile.pushTokens)
+    ? [...new Set(profile.pushTokens.filter((token) => typeof token === 'string' && token.length > 20))]
+    : [];
+  const supportRemoteInputTokens = new Set(
+    Array.isArray(profile.supportRemoteInputTokens) ? profile.supportRemoteInputTokens : []
+  );
+  const webPushTargets = [];
+  let subscriptionsSnapshot = null;
+  const knownCount = Math.max(0, Number(profile.webPushDeviceCount) || 0);
+
+  if (knownCount > 0 || profile.notificationsEnabled === true) {
+    subscriptionsSnapshot = await userRef.collection('webPushSubscriptions').get();
+    for (const document of subscriptionsSnapshot.docs) {
+      const data = document.data() || {};
+      if (data.endpoint && data.keys?.p256dh && data.keys?.auth) {
+        webPushTargets.push({
+          id: document.id,
+          ref: document.ref,
+          subscription: {
+            endpoint: data.endpoint,
+            expirationTime: data.expirationTime ?? null,
+            keys: data.keys,
+          },
+        });
+      }
+    }
+  }
+
+  const path = String(copy.url || copy.target || '/dashboard');
+  const imageUrl = getSafeNotificationImageUrl(copy.imageUrl);
+  const tag = String(copy.tag || 'pata-automatic').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 32);
+  const supportConversationId = String(copy.conversationId || '').trim().slice(0, 150);
+  const nativeReplyToken = String(copy.nativeReplyToken || '').trim().slice(0, 4096);
+  const supportActions = supportConversationId && path.startsWith('/support')
+    ? [{ action: 'reply', title: 'Répondre' }]
+    : [];
+
+  const result = await dispatchPushNotification({
+    tokens,
+    subscriptions: webPushTargets,
+    sendFcm: (token) => {
+      const nativeSupportReply = Boolean(
+        supportConversationId && supportRemoteInputTokens.has(token)
+      );
+      return adminMessaging.send({
+        token,
+        ...(!nativeSupportReply ? {
+          notification: {
+            title: copy.title,
+            body: copy.body,
+            ...(imageUrl ? { imageUrl } : {}),
+          },
+        } : {}),
+        data: {
+          title: copy.title,
+          body: copy.body,
+          url: path,
+          tag,
+          source: String(copy.source || 'automatic'),
+          ...(supportConversationId ? { conversationId: supportConversationId } : {}),
+          ...(nativeSupportReply && nativeReplyToken ? { supportReplyToken: nativeReplyToken } : {}),
+          ...(imageUrl ? { imageUrl } : {}),
+        },
+        android: {
+          priority: 'high',
+          ...(!nativeSupportReply ? {
+            notification: {
+              channelId: 'pata_general',
+              icon: 'ic_stat_pata',
+              color: '#0b5c46',
+              ...(imageUrl ? { imageUrl } : {}),
+            },
+          } : {}),
+        },
+        webpush: {
+          headers: { TTL: '86400', Urgency: 'high' },
+          notification: {
+            title: copy.title,
+            body: copy.body,
+            icon: appUrl + '/pata-notification.svg',
+            badge: appUrl + '/pata-notification-badge.svg',
+            tag,
+            renotify: false,
+            ...(imageUrl ? { image: imageUrl } : {}),
+            ...(supportActions.length ? { actions: supportActions } : {}),
+          },
+          fcmOptions: { link: new URL(path, appUrl).toString() },
+        },
+      });
+    },
+    sendWebPush: (entry) => sendPataWebPush(entry.subscription, {
+      title: copy.title,
+      body: copy.body,
+      url: path,
+      tag,
+      imageUrl,
+      conversationId: supportConversationId,
+      actions: supportActions,
+      source: copy.source,
+    }),
+  });
+
+  if (result.invalidTokens.length) {
+    await userRef.set({
+      pushTokens: FieldValue.arrayRemove(...result.invalidTokens),
+      supportRemoteInputTokens: FieldValue.arrayRemove(...result.invalidTokens),
+    }, { merge: true }).catch(() => {});
+  }
+  if (result.expiredSubscriptions.length) {
+    await Promise.all(result.expiredSubscriptions.map((entry) => entry.ref.delete().catch(() => {})));
+  }
+  if (result.invalidTokens.length || result.expiredSubscriptions.length) {
+    const [fresh, count] = await Promise.all([
+      userRef.get().catch(() => null),
+      userRef.collection('webPushSubscriptions').count().get().catch(() => null),
+    ]);
+    const remainingTokens = Array.isArray(fresh?.data()?.pushTokens)
+      ? fresh.data().pushTokens.filter((token) => typeof token === 'string' && token.length > 20)
+      : [];
+    const countValue = Number(count?.data()?.count);
+    const webCount = Number.isFinite(countValue)
+      ? countValue
+      : Math.max(0, (subscriptionsSnapshot?.size || knownCount) - result.expiredSubscriptions.length);
+    await userRef.set({
+      webPushDeviceCount: webCount,
+      notificationsEnabled: remainingTokens.length + webCount > 0,
+      notificationsUpdatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true }).catch(() => {});
+  }
+  if (result.fcmSent + result.webPushSent > 0) {
+    await userRef.set({
+      lastPushAcceptedAt: FieldValue.serverTimestamp(),
+      lastPushErrorCode: FieldValue.delete(),
+      lastPushErrorAt: FieldValue.delete(),
+    }, { merge: true }).catch(() => {});
+  } else if (result.attempted > 0 && result.failed > 0) {
+    await userRef.set({
+      lastPushErrorCode: 'push/delivery-failed',
+      lastPushErrorAt: FieldValue.serverTimestamp(),
+    }, { merge: true }).catch(() => {});
+  }
+  for (const error of result.errors) {
+    console.warn('[PATA AUTOMATIC PUSH]', userRef.id, error.channel, error.code);
+  }
+  return result;
 }
 
 
@@ -11667,9 +11802,14 @@ async function handleSupportSend(request) {
     if (clientMessageId && !/^[A-Za-z0-9_-]{8,100}$/.test(clientMessageId)) {
       return errorResponse('Identifiant de message invalide.', 400);
     }
+    const generatedConversationId = !conversationIdInput && clientMessageId
+      ? createHash('sha256').update(decoded.uid + ':support-conversation:' + clientMessageId).digest('hex')
+      : '';
     const conversationRef = conversationIdInput
       ? adminDb.collection('supportConversations').doc(supportConversationId(conversationIdInput))
-      : adminDb.collection('supportConversations').doc();
+      : generatedConversationId
+        ? adminDb.collection('supportConversations').doc(generatedConversationId)
+        : adminDb.collection('supportConversations').doc();
     const messagesRef = conversationRef.collection('messages');
     const messageDocumentId = clientMessageId
       ? createHash('sha256').update(decoded.uid + ':' + clientMessageId).digest('hex')
@@ -11681,9 +11821,9 @@ async function handleSupportSend(request) {
     const actorEmail = String(decoded.email || profile.email || '').trim().toLowerCase();
     const preview = buildSupportPreview(text, attachments);
     const conversationData = await adminDb.runTransaction(async (transaction) => {
-      const currentSnap = conversationIdInput ? await transaction.get(conversationRef) : null;
-      if (conversationIdInput && !currentSnap?.exists) throw new Error('Cette conversation n’existe plus.');
-      const current = currentSnap?.exists ? currentSnap.data() || {} : {};
+      const currentSnap = await transaction.get(conversationRef);
+      if (conversationIdInput && !currentSnap.exists) throw new Error('Cette conversation n’existe plus.');
+      const current = currentSnap.exists ? currentSnap.data() || {} : {};
       const existingMessageSnap = clientMessageId ? await transaction.get(messageRef) : null;
       if (existingMessageSnap?.exists) {
         const existingMessage = existingMessageSnap.data() || {};
