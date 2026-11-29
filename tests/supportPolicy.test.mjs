@@ -9,6 +9,8 @@ import {
   isSupportAdminEmail,
 } from '../src/lib/support/policy.mjs';
 
+const read = (file) => fs.readFileSync(file, 'utf8');
+
 test('normalise les messages et retire les caractères nuls', () => {
   assert.equal(sanitizeSupportText('  Bonjour\u0000\r\nPata  '), 'Bonjour\nPata');
 });
