@@ -73,3 +73,24 @@ test('réutilise le même identifiant pour éviter les doubles conversations apr
   assert.match(api, /const currentSnap = await transaction\.get\(conversationRef\)/);
   assert.match(api, /if \(conversationData\.duplicate\)/);
 });
+
+
+test('distingue l’envoi du push de la lecture effective du message', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  const thread = read('src/components/support/SupportThread.jsx');
+  assert.match(api, /notificationSentAt: FieldValue\.serverTimestamp\(\)/);
+  assert.match(api, /notificationSentAt: supportTimestamp\(data\.notificationSentAt\)/);
+  assert.match(api, /notificationSentAt: supportTimestamp\(existing\.notificationSentAt\)/);
+  assert.match(api, /readAt: now/);
+  assert.doesNotMatch(api, /messageRef\.set\(\{ deliveredAt: FieldValue\.serverTimestamp\(\)/);
+  assert.match(thread, /Notification envoyée/);
+  assert.match(thread, /Lu par le client/);
+  assert.match(thread, /Lu par Pata/);
+});
+
+test('un changement du brouillon après un échec réseau obtient un nouvel identifiant idempotent', () => {
+  const thread = read('src/components/support/SupportThread.jsx');
+  assert.match(thread, /pendingMessageSignatureRef/);
+  assert.match(thread, /JSON\.stringify\(\[cleanText, attachments\.map/);
+  assert.match(thread, /pendingMessageSignatureRef\.current !== signature/);
+});

@@ -11767,6 +11767,7 @@ async function handleSupportMessages(request) {
         attachments: Array.isArray(data.attachments) ? data.attachments.slice(0, 5) : [],
         createdAt: supportTimestamp(createdAt),
         deliveredAt: supportTimestamp(data.deliveredAt),
+        notificationSentAt: supportTimestamp(data.notificationSentAt),
         readAt: supportTimestamp(data.readAt),
         cursor: createdAt?.seconds != null && createdAt?.nanoseconds != null
           ? String(createdAt.seconds) + ':' + String(createdAt.nanoseconds) : '',
@@ -11912,6 +11913,7 @@ async function handleSupportSend(request) {
           attachments: Array.isArray(existing.attachments) ? existing.attachments : [],
           createdAt: supportTimestamp(createdAt),
           deliveredAt: supportTimestamp(existing.deliveredAt),
+          notificationSentAt: supportTimestamp(existing.notificationSentAt),
           readAt: supportTimestamp(existing.readAt),
           cursor: createdAt?.seconds != null && createdAt?.nanoseconds != null
             ? String(createdAt.seconds) + ':' + String(createdAt.nanoseconds) : '',
@@ -11971,7 +11973,8 @@ async function handleSupportSend(request) {
     }
 
     if (notificationDelivered) {
-      await messageRef.set({ deliveredAt: FieldValue.serverTimestamp() }, { merge: true }).catch((error) => console.warn('[PATA SUPPORT DELIVERY RECEIPT]', error?.message || error));
+      // Provider acceptance is not proof that the recipient's device received the push.
+      await messageRef.set({ notificationSentAt: FieldValue.serverTimestamp() }, { merge: true }).catch((error) => console.warn('[PATA SUPPORT NOTIFICATION SENT]', error?.message || error));
     }
 
     return NextResponse.json({
@@ -11985,7 +11988,8 @@ async function handleSupportSend(request) {
         text,
         attachments,
         createdAt: now.toDate().toISOString(),
-        deliveredAt: notificationDelivered ? now.toDate().toISOString() : null,
+        deliveredAt: null,
+        notificationSentAt: notificationDelivered ? now.toDate().toISOString() : null,
         readAt: null,
         cursor: String(now.seconds) + ':' + String(now.nanoseconds),
       },

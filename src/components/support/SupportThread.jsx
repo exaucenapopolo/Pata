@@ -11,6 +11,13 @@ const formatTime = (value) => {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
 
+const messageReceipt = (message, adminMode) => {
+  if (message.readAt) return { label: (adminMode ? 'Lu par le client' : 'Lu par Pata') + ' · ' + formatTime(message.readAt), read: true };
+  // Older messages used deliveredAt for provider acceptance, not device delivery.
+  if (message.notificationSentAt || message.deliveredAt) return { label: 'Notification envoyée', read: false };
+  return { label: 'Envoyé', read: false };
+};
+
 async function uploadSupportFile(file) {
   if (!file || file.size < 1 || file.size > SUPPORT_ATTACHMENT_MAX_BYTES) {
     throw new Error('Chaque fichier doit peser 8 Mo maximum.');
@@ -63,6 +70,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const fileRef = useRef(null);
   const messageInputRef = useRef(null);
   const pendingMessageIdRef = useRef('');
+  const pendingMessageSignatureRef = useRef('');
   const scrollRef = useRef(null);
   const conversationKey = conversationId || 'new';
 
@@ -120,6 +128,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   useEffect(() => {
     setMessages([]);
     pendingMessageIdRef.current = '';
+    pendingMessageSignatureRef.current = '';
     setCursor({ id: '', timestamp: '' });
     setError('');
     setLoading(Boolean(conversationId));
@@ -183,10 +192,12 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     setSending(true);
     setError('');
     try {
-      if (!pendingMessageIdRef.current) {
+      const signature = JSON.stringify([cleanText, attachments.map((file) => [file.name, file.mimeType, file.bytes, file.url])]);
+      if (!pendingMessageIdRef.current || pendingMessageSignatureRef.current !== signature) {
         const randomId = window.crypto?.randomUUID?.()
           || ('support' + Date.now().toString(36) + Math.random().toString(36).slice(2));
         pendingMessageIdRef.current = String(randomId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 100);
+        pendingMessageSignatureRef.current = signature;
       }
       const result = await api('support/messages', 'POST', {
         conversationId: conversationId || undefined,
@@ -195,6 +206,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
         attachments,
       });
       pendingMessageIdRef.current = '';
+      pendingMessageSignatureRef.current = '';
       setText('');
       setAttachments([]);
       if (!conversationId && result.conversation?.id) onConversationCreated?.(result.conversation);
@@ -263,9 +275,10 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
                 )}
                 <div className="mt-1 flex items-center justify-end gap-1.5 text-[9px] text-slate-400">
                   <span>{formatTime(message.createdAt)}</span>
-                  {own && !adminMode && (message.deliveredAt || message.readAt
-                    ? <CheckCheck size={13} className={message.readAt ? 'text-[#0b8f61]' : 'text-slate-500'}/>
-                    : <Check size={13} className="text-slate-400"/>)}
+                  {own && (() => {
+                    const status = messageReceipt(message, adminMode);
+                    return <><span title={message.notificationSentAt ? 'Le service de notification a accepté l’envoi, mais cela ne confirme pas la réception sur l’appareil.' : undefined}>{status.label}</span>{status.read ? <CheckCheck size={13} className="text-[#0b8f61]"/> : <Check size={13} className="text-slate-400"/>}</>;
+                  })()}
                 </div>
               </article>
             </div>
