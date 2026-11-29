@@ -44,7 +44,7 @@
     "test:available-income-sources": "node --test tests/availableIncomeSources.test.mjs tests/quickCaptureAvailableIncomeSources.test.mjs",
     "test:expense-app-experience": "node --test tests/expenseOperations.test.mjs tests/expenseAppExperience.test.mjs",
     "test:native-scroll-actions": "node --test tests/nativeAndScrollActions.test.mjs",
-    "test:business-finance": "node --test tests/businessFinance.test.mjs",
+    "test:business-finance": "node --test tests/businessFinance.test.mjs tests/businessReserveServer.test.mjs",
     "test:support": "node --test tests/supportPolicy.test.mjs tests/webPush.test.mjs",
     "test:android-support-notification": "node --test tests/androidSupportNotification.test.mjs"
   },

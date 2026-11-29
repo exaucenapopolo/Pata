@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { sendBusinessEmail, escapeEmailHtml } from '@/lib/email/resend';
 import { adminDb, adminAuth } from '@/lib/firebase/admin';
 import { isValidCloudinaryAvatarUrl } from '@/lib/profile/cloudinaryAvatar.mjs';
-import { calculateBusinessCommitments, calculateBusinessLiquidity, calculateBusinessCashflowForecast, allocateBusinessReceipt } from '@/lib/business/finance.mjs';
+import { calculateBusinessCommitments, calculateBusinessLiquidity, calculateBusinessCashflowForecast, calculateBusinessReservePosition, allocateBusinessReceipt } from '@/lib/business/finance.mjs';
 
 const MAX_AMOUNT = 1_000_000_000;
 const RESOURCE_NAMES = new Set(['clients', 'suppliers', 'partners', 'contracts', 'obligations', 'invoices', 'budgets']);
@@ -197,6 +197,12 @@ export async function getBusinessOverview(uid, businessId) {
   ]);
   const accounts = accountsSnap.docs.map(serializeDocument);
   const accountBalance = accounts.reduce((sum, account) => sum + (Number(account.balance) || 0), 0);
+  const reservePosition = calculateBusinessReservePosition({
+    cashBalance: accountBalance,
+    reserveBalance: context.business.reserveBalance,
+    targetAmount: context.business.reserveTarget,
+  });
+  const reservePercent = Math.min(100, Math.max(0, Number(context.business.reservePercent) || 0));
   const monthly = monthSnap.exists ? monthSnap.data() || {} : {};
   const recentTransactions = recentSnap.docs.map(serializeDocument);
   const monthlyHistory = historySnap.docs.map((document) => serializeDocument(document)).reverse();
@@ -241,6 +247,13 @@ export async function getBusinessOverview(uid, businessId) {
     })),
     totals: {
       cashBalance: accountBalance,
+      reserveBalance: reservePosition.reserveBalance,
+      reserveTarget: reservePosition.targetAmount,
+      reservePercent,
+      availableOutsideReserve: reservePosition.availableOutsideReserve,
+      reserveTargetGap: reservePosition.targetGap,
+      reserveTargetReached: reservePosition.targetReached,
+      reserveShareOfCash: reservePosition.reserveShareOfCash,
       income: Math.max(0, Number(monthly.income) || 0),
       expense: Math.max(0, Number(monthly.expense) || 0),
       ownerContributions: Math.max(0, Number(monthly.ownerContributions) || 0),
@@ -403,6 +416,169 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
     }
   });
   return { id: transactionRef.id, success: true, duplicate, transaction: { ...normalized, accountId, flowType: 'normal', direction: normalized.type, ...(receiptAllocation ? { allocationSummary: { percentAssigned: receiptAllocation.percentAssigned, assignedAmount: receiptAllocation.assignedAmount, unassignedAmount: receiptAllocation.unassignedAmount }, allocations: receiptAllocation.allocations.map((row) => ({ ...row, status: 'earmarked' })) } : {}) } };
+}
+
+
+/**
+ * Affecte de la trésorerie à la réserve protégée sans créer une dépense ni
+ * modifier les comptes bancaires/caisse. La réserve reste une partie du cash.
+ */
+export async function manageBusinessReserve(uid, businessId, input = {}) {
+  const context = await getBusinessContext(uid, businessId);
+  requireWritable(context);
+
+  const action = cleanText(input.action || 'configure', 20);
+  if (!['configure', 'allocate', 'release'].includes(action)) {
+    throw new BusinessError('Action de réserve invalide.');
+  }
+
+  const rawTarget = input.targetAmount === '' || input.targetAmount == null ? 0 : Number(input.targetAmount);
+  if (!Number.isSafeInteger(rawTarget) || rawTarget < 0 || rawTarget > MAX_AMOUNT) {
+    throw new BusinessError('L’objectif de réserve doit être un montant entier positif ou nul.');
+  }
+  const reserveTarget = rawTarget;
+  const rawPercent = input.reservePercent === '' || input.reservePercent == null ? 0 : Number(input.reservePercent);
+  if (!Number.isFinite(rawPercent) || rawPercent < 0 || rawPercent > 100) {
+    throw new BusinessError('Le pourcentage cible doit être compris entre 0 et 100.');
+  }
+  const reservePercent = Math.round(rawPercent * 100) / 100;
+
+  const businessRef = context.businessRef;
+  let cashBalance = Math.max(0, Number(context.business.cashBalance) || 0);
+  let reserveBalance = Math.max(0, Number(context.business.reserveBalance) || 0);
+  let duplicate = false;
+
+  if (action === 'configure') {
+    await adminDb.runTransaction(async (transaction) => {
+      const [profileSnap, memberSnap, businessSnap] = await Promise.all([
+        transaction.get(context.userRef),
+        transaction.get(context.memberRef),
+        transaction.get(businessRef),
+      ]);
+      if (!profileSnap.exists || !isPremium(profileSnap.data() || {})) premiumRequired();
+      if (!memberSnap.exists || !['owner', 'admin', 'finance', 'manager'].includes(memberSnap.data()?.role || '')) {
+        throw new BusinessError('Tu ne disposes pas des droits nécessaires pour gérer la réserve.', 403, 'READ_ONLY');
+      }
+      if (!businessSnap.exists || businessSnap.data()?.status === 'archived') {
+        throw new BusinessError('Entreprise indisponible.', 404, 'BUSINESS_NOT_FOUND');
+      }
+      const business = businessSnap.data() || {};
+      cashBalance = Math.max(0, Number(business.cashBalance) || 0);
+      reserveBalance = Math.max(0, Number(business.reserveBalance) || 0);
+      transaction.set(businessRef, {
+        reserveTarget,
+        reservePercent,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    });
+    const position = calculateBusinessReservePosition({
+      cashBalance,
+      reserveBalance,
+      targetAmount: reserveTarget,
+    });
+    return {
+      success: true,
+      duplicate: false,
+      action,
+      reserveTarget,
+      reservePercent,
+      reserveBalance: position.reserveBalance,
+      availableOutsideReserve: position.availableOutsideReserve,
+      targetGap: position.targetGap,
+      targetReached: position.targetReached,
+    };
+  }
+
+  const amount = parseAmount(input.amount, action === 'allocate' ? 'Montant à affecter à la réserve' : 'Montant à libérer');
+  const date = parseDate(input.date);
+  const note = cleanText(input.note, 250);
+  const requestId = cleanText(input.requestId, 100).replace(/[^A-Za-z0-9_-]/g, '_');
+  if (requestId.length < 8) throw new BusinessError('Identifiant de mouvement de réserve invalide. Réessaie depuis le formulaire Pata.');
+
+  const movementRef = businessRef.collection('reserveMovements').doc('reserve_' + requestId);
+  let nextReserveBalance = reserveBalance;
+  await adminDb.runTransaction(async (transaction) => {
+    const [profileSnap, memberSnap, businessSnap, existingSnap] = await Promise.all([
+      transaction.get(context.userRef),
+      transaction.get(context.memberRef),
+      transaction.get(businessRef),
+      transaction.get(movementRef),
+    ]);
+    if (!profileSnap.exists || !isPremium(profileSnap.data() || {})) premiumRequired();
+    if (!memberSnap.exists || !['owner', 'admin', 'finance', 'manager'].includes(memberSnap.data()?.role || '')) {
+      throw new BusinessError('Tu ne disposes pas des droits nécessaires pour gérer la réserve.', 403, 'READ_ONLY');
+    }
+    if (!businessSnap.exists || businessSnap.data()?.status === 'archived') {
+      throw new BusinessError('Entreprise indisponible.', 404, 'BUSINESS_NOT_FOUND');
+    }
+    const business = businessSnap.data() || {};
+    cashBalance = Math.max(0, Number(business.cashBalance) || 0);
+    reserveBalance = Math.max(0, Number(business.reserveBalance) || 0);
+
+    if (existingSnap.exists) {
+      duplicate = true;
+      nextReserveBalance = reserveBalance;
+      return;
+    }
+
+    if (action === 'allocate') {
+      const availableOutsideReserve = cashBalance - reserveBalance;
+      if (amount > availableOutsideReserve) {
+        throw new BusinessError(
+          'Le montant dépasse la trésorerie disponible hors réserve : '
+          + Math.max(0, availableOutsideReserve).toLocaleString('fr-FR') + ' FCFA.'
+        );
+      }
+      nextReserveBalance = reserveBalance + amount;
+    } else {
+      if (amount > reserveBalance) {
+        throw new BusinessError(
+          'Le montant à libérer dépasse la réserve constituée : '
+          + reserveBalance.toLocaleString('fr-FR') + ' FCFA.'
+        );
+      }
+      nextReserveBalance = reserveBalance - amount;
+    }
+
+    transaction.create(movementRef, {
+      action,
+      amount,
+      date,
+      month: date.slice(0, 7),
+      note,
+      cashBalanceAtMovement: cashBalance,
+      reserveBalanceBefore: reserveBalance,
+      reserveBalanceAfter: nextReserveBalance,
+      createdBy: uid,
+      status: 'posted',
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    transaction.update(businessRef, {
+      reserveBalance: FieldValue.increment(action === 'allocate' ? amount : -amount),
+      updatedAt: FieldValue.serverTimestamp(),
+      lastActivityAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  const position = calculateBusinessReservePosition({
+    cashBalance,
+    reserveBalance: nextReserveBalance,
+    targetAmount: Number(context.business.reserveTarget) || 0,
+  });
+  return {
+    success: true,
+    duplicate,
+    action,
+    amount,
+    movementId: movementRef.id,
+    reserveBalance: position.reserveBalance,
+    reserveTarget: position.targetAmount,
+    reservePercent: Math.min(100, Math.max(0, Number(context.business.reservePercent) || 0)),
+    availableOutsideReserve: position.availableOutsideReserve,
+    targetGap: position.targetGap,
+    targetReached: position.targetReached,
+  };
 }
 
 export async function transferPersonalIncomeToBusiness(uid, businessId, input = {}) {
