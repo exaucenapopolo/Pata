@@ -3,6 +3,7 @@ import './theme-overrides.css';
 import { AppProviders } from './providers';
 import { PWARegister } from '@/components/PWARegister';
 import { PWAInstallButton } from '@/components/PWAInstallButton';
+import { SupportLauncher } from '@/components/support/SupportLauncher';
 
 const SITE_URL = 'https://www.pata-yam.site';
 const SITE_DESCRIPTION = 'Application de gestion de budget au Cameroun : suis tes revenus, dépenses, budgets, dettes, factures, épargne et cotisations avec Pata.';
@@ -90,6 +91,7 @@ export default function RootLayout({ children }) {
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />
         <AppProviders>
           {children}
+          <SupportLauncher />
           <PWARegister />
           <div className="pointer-events-none fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[90] flex justify-end px-4 sm:px-6 md:bottom-5">
             <div className="pointer-events-auto"><PWAInstallButton /></div>

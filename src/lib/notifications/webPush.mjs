@@ -62,6 +62,10 @@ export function buildPataWebPushPayload(notification = {}) {
   } catch { /* conserver /dashboard */ }
   const tag = String(notification.tag || 'pata-notification').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 32);
   const image = getSafeImageUrl(notification.imageUrl);
+  const conversationId = String(notification.conversationId || '').trim().slice(0, 150);
+  const supportActions = conversationId && safeUrl.startsWith('/support')
+    ? [{ action: 'reply', title: 'Répondre' }]
+    : [];
   return {
     source: 'pata-webpush',
     title: String(notification.title || 'Pata').slice(0, 80),
@@ -71,6 +75,8 @@ export function buildPataWebPushPayload(notification = {}) {
     icon: APP_URL + '/pata-notification.svg',
     badge: APP_URL + '/pata-notification-badge.svg',
     ...(image ? { image } : {}),
+    ...(conversationId ? { conversationId } : {}),
+    ...(supportActions.length ? { actions: supportActions } : {}),
   };
 }
 

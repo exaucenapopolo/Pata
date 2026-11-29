@@ -1,75 +1,188 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
-import { ArrowLeft, MessageCircle } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { ArrowLeft, LifeBuoy, Loader2, MessageSquarePlus, ShieldCheck } from 'lucide-react';
+import { useAuth } from '@/hooks/useAuth';
+import { SupportThread } from '@/components/support/SupportThread';
+import { isSupportAdminEmail } from '@/lib/support/policy.mjs';
 
-const SUPPORT_WHATSAPP = '14236752034';
+const dateLabel = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
 
 export default function SupportPage() {
-  const [reason, setReason] = useState('Question sur l’application');
-  const [email, setEmail] = useState('');
-  const [message, setMessage] = useState('');
+  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
+  const [requestedId, setRequestedId] = useState('');
+  const [autoFocusReply, setAutoFocusReply] = useState(false);
+  const [conversations, setConversations] = useState([]);
+  const [selectedId, setSelectedId] = useState(requestedId);
+  const [creatingNew, setCreatingNew] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const send = (event) => {
-    event.preventDefault();
-    const text = [
-      'Bonjour l’équipe Pata, j’ai besoin d’assistance.',
-      '',
-      'Motif : ' + reason,
-      'Adresse e-mail du compte : ' + (email.trim() || 'Non précisée'),
-      '',
-      'Mon message :',
-      message.trim(),
-      '',
-      'Merci de votre aide.',
-    ].join('\n');
-    window.location.href = `https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(text)}`;
+  useEffect(() => {
+    const readLocation = () => {
+      const params = new URLSearchParams(window.location.search);
+      setRequestedId(params.get('conversation') || '');
+      setAutoFocusReply(params.get('reply') === '1');
+    };
+    readLocation();
+    window.addEventListener('popstate', readLocation);
+    return () => window.removeEventListener('popstate', readLocation);
+  }, []);
+
+  const api = useCallback(async (path, method = 'GET', body = null) => {
+    if (!user) throw new Error('Connecte-toi pour utiliser le service client.');
+    const token = await user.getIdToken();
+    const response = await fetch('/api/' + path, {
+      method,
+      cache: 'no-store',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) throw new Error(result.error || 'Le service client est momentanément indisponible.');
+    return result;
+  }, [user]);
+
+  const loadConversations = useCallback(async (quiet = false) => {
+    if (!user) return;
+    if (!quiet) setLoading(true);
+    try {
+      const result = await api('support/conversations?limit=30');
+      const next = result.conversations || [];
+      setConversations(next);
+      setSelectedId((current) => requestedId || current || next[0]?.id || '');
+      setError('');
+    } catch (loadError) {
+      setError(loadError.message || 'Impossible de retrouver tes conversations.');
+    } finally {
+      if (!quiet) setLoading(false);
+    }
+  }, [api, requestedId, user]);
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      setLoading(false);
+      return;
+    }
+    if (!authLoading && user && isSupportAdminEmail(user.email)) {
+      const conversation = new URLSearchParams(window.location.search).get('conversation');
+      router.replace('/admin?tab=support' + (conversation ? '&conversation=' + encodeURIComponent(conversation) : ''));
+      return;
+    }
+    if (user && !isSupportAdminEmail(user.email)) void loadConversations();
+  }, [authLoading, user, router, loadConversations]);
+
+  useEffect(() => {
+    if (!user || isSupportAdminEmail(user.email)) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadConversations(true);
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [user, loadConversations]);
+
+  useEffect(() => {
+    if (requestedId) {
+      setSelectedId(requestedId);
+      setCreatingNew(false);
+    }
+  }, [requestedId]);
+
+  const selectConversation = (id) => {
+    setSelectedId(id);
+    setCreatingNew(!id);
+    setAutoFocusReply(false);
+    if (id) router.replace('/support?conversation=' + encodeURIComponent(id), { scroll: false });
+    else router.replace('/support', { scroll: false });
   };
 
-  return <main className="min-h-screen bg-[#f5f8f6] px-4 py-8 text-slate-900 sm:py-12">
-    <div className="mx-auto max-w-xl">
-      <Link href="/" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-slate-950"><ArrowLeft size={16}/> Retour à Pata</Link>
-      <section className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-        <img src="/android-chrome-192x192.png" alt="Pata" className="h-12 w-12 rounded-xl"/>
-        <p className="mt-6 text-xs font-bold uppercase tracking-[.16em] text-[#0b5c46]">Assistance Pata</p>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight">Dis-nous ce qui bloque.</h1>
-        <p className="mt-2 text-sm leading-6 text-slate-600">Quelques précisions nous aideront à comprendre ta demande avant l’ouverture de WhatsApp.</p>
-        <form onSubmit={send} className="mt-6 space-y-4">
-          <label className="block text-sm font-semibold text-slate-700">Motif du contact
-            <select value={reason} onChange={e=>setReason(e.target.value)} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal outline-none focus:border-[#0b5c46]">
-              <option>Question sur l’application</option><option>Problème de connexion</option><option>Dépense, revenu ou budget</option><option>Épargne ou retrait</option><option>Paiement ou abonnement Premium</option><option>Problème technique</option><option>Suggestion ou autre demande</option>
-            </select>
-          </label>
-          <label className="block text-sm font-semibold text-slate-700">E-mail de ton compte (facultatif)
-            <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="exemple@email.com" className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 px-3 text-sm font-normal outline-none focus:border-[#0b5c46]"/>
-          </label>
-          <label className="block text-sm font-semibold text-slate-700">Explique-nous ta demande
-            <textarea required minLength={8} maxLength={1500} rows={5} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Décris ce qui s’est passé, le résultat attendu et, si possible, le moment où le problème est survenu." className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 p-3 text-sm font-normal leading-6 outline-none focus:border-[#0b5c46]"/>
-          </label>
-          <button type="submit" disabled={message.trim().length<8} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-sm font-bold text-white disabled:opacity-50"><MessageCircle size={17}/> Continuer sur WhatsApp</button>
-        </form>
-        <div className="mt-5 border-t border-slate-100 pt-4">
-          <p className="text-xs font-semibold text-slate-700">Tu préfères un autre moyen de contact ?</p>
-          <div className="mt-3 grid gap-2 sm:grid-cols-3">
-            <a href="https://wa.me/14236752034" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center text-xs font-semibold text-emerald-800">WhatsApp<br/>+1 (423) 675-2034</a>
-            <a href="tel:+237681144638" className="rounded-xl border border-slate-200 bg-white p-3 text-center text-xs font-semibold text-slate-700">Appel direct<br/>+237 681 14 46 38</a>
-            <a href="mailto:support@pata-yam.site" className="rounded-xl border border-slate-200 bg-white p-3 text-center text-xs font-semibold text-slate-700">E-mail<br/>support@pata-yam.site</a>
+  const onCreated = (conversation) => {
+    if (!conversation?.id) return;
+    setSelectedId(conversation.id);
+    setCreatingNew(false);
+    setAutoFocusReply(false);
+    setConversations((current) => [conversation, ...current.filter((item) => item.id !== conversation.id)]);
+    router.replace('/support?conversation=' + encodeURIComponent(conversation.id), { scroll: false });
+    void loadConversations(true);
+  };
+
+  const selected = conversations.find((item) => item.id === selectedId) || null;
+  const showThread = Boolean(selectedId) || creatingNew || conversations.length === 0;
+
+  if (authLoading || loading) {
+    return <main className="grid min-h-[70dvh] place-items-center p-6"><Loader2 size={25} className="animate-spin text-[#0b5c46]"/></main>;
+  }
+
+  if (!user) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#f5f8f6] px-4 py-10">
+        <section className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-sm">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#eaf4ed] text-[#075b43]"><LifeBuoy size={27}/></span>
+          <h1 className="mt-5 text-xl font-bold text-slate-900">Service client Pata</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">Connecte-toi à ton compte pour démarrer une conversation et retrouver tes échanges avec notre équipe.</p>
+          <Link href="/login?next=%2Fsupport" className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#0b5c46] text-sm font-semibold text-white">Se connecter</Link>
+          <Link href="/" className="mt-3 inline-flex text-xs font-semibold text-slate-500 hover:text-slate-800">Retour à Pata</Link>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-[calc(100dvh-60px)] bg-[#f5f8f6] px-3 py-4 sm:px-5 sm:py-6">
+      <div className="mx-auto max-w-6xl space-y-4">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Link href="/dashboard" aria-label="Retour à Pata" className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><ArrowLeft size={18}/></Link>
+            <div><p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#0b5c46]">PATA · ASSISTANCE</p><h1 className="text-xl font-bold tracking-tight text-slate-900">Service client</h1></div>
           </div>
-          <p className="mt-3 text-center text-[11px] text-slate-500">Consulte d’abord le <a href="/help" className="font-semibold text-[#075b43] underline">Centre d’aide</a> pour les questions d’utilisation courantes.</p>
-          <div className="mt-4 border-t border-slate-100 pt-4">
-            <p className="text-center text-xs font-semibold text-slate-700">Suis Pata sur nos réseaux</p>
-            <div className="mt-2 flex flex-wrap justify-center gap-2">
-              <a href="https://www.facebook.com/share/1Rd13NJTpL/" target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                <img src="/facebook-mark.svg" alt="" width="22" height="22"/> Facebook
-              </a>
-              <a href="https://whatsapp.com/channel/0029VbEP2fSAInPrijieOK3k" target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                <img src="/whatsapp-mark.svg" alt="" width="22" height="22"/> Chaîne WhatsApp
-              </a>
+          <div className="flex items-center gap-2">
+            {selectedId && conversations.length > 0 && <button type="button" onClick={() => { setSelectedId(''); setCreatingNew(false); setAutoFocusReply(false); router.replace('/support', { scroll: false }); }} className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 lg:hidden">Mes conversations</button>}
+            <button type="button" onClick={() => selectConversation('')} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5c46] px-3.5 text-xs font-semibold text-white hover:bg-[#064b38]"><MessageSquarePlus size={16}/> Nouvelle conversation</button>
+          </div>
+        </header>
+        <div className="grid gap-3 lg:grid-cols-[280px_minmax(0,1fr)]">
+          <aside className={'overflow-hidden rounded-2xl border border-slate-200 bg-white ' + ((selectedId || creatingNew) && conversations.length ? 'hidden lg:block' : 'block')}>
+            <div className="border-b border-slate-100 p-4"><h2 className="text-sm font-bold text-slate-900">Tes conversations</h2><p className="mt-1 text-[11px] text-slate-500">Retrouve les échanges précédents avec notre équipe.</p></div>
+            <div className="max-h-[60dvh] space-y-1 overflow-y-auto p-2">
+              {conversations.map((item) => (
+                <button key={item.id} type="button" onClick={() => selectConversation(item.id)} className={'w-full rounded-xl border p-3 text-left ' + (selectedId === item.id ? 'border-[#b9d9c5] bg-[#eff7f1]' : 'border-transparent hover:bg-slate-50')}>
+                  <span className="flex items-center justify-between gap-2"><strong className="text-xs text-slate-800">{item.status === 'closed' ? 'Conversation clôturée' : 'Assistance Pata'}</strong>{item.unreadForUser && <span className="h-2.5 w-2.5 rounded-full bg-[#0b8f61]"/>}</span>
+                  <span className="mt-1 block line-clamp-2 text-[11px] leading-4 text-slate-500">{item.lastMessagePreview || 'Démarrer la conversation'}</span>
+                  <span className="mt-2 block text-[9px] text-slate-400">{dateLabel(item.updatedAt)}</span>
+                </button>
+              ))}
+              {!conversations.length && <div className="px-4 py-7 text-center"><ShieldCheck size={24} className="mx-auto text-slate-300"/><p className="mt-2 text-xs font-semibold text-slate-600">Aucun échange pour le moment</p><p className="mt-1 text-[10px] text-slate-400">Écris-nous pour démarrer.</p></div>}
             </div>
+          </aside>
+          <div className={selectedId && conversations.length ? 'block' : 'block'}>
+            {error && <p role="alert" className="mb-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</p>}
+            {showThread ? (
+              <SupportThread
+                key={selectedId || 'new-support-conversation'}
+                user={user}
+                conversationId={selectedId}
+                conversation={selected}
+                autoFocusReply={autoFocusReply}
+                onConversationCreated={onCreated}
+              />
+            ) : (
+              <div className="grid min-h-[min(72dvh,760px)] place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
+                <div><LifeBuoy size={32} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Comment pouvons-nous t’aider ?</p><p className="mt-1 text-xs text-slate-500">Choisis une conversation ou démarre un nouvel échange.</p><button type="button" onClick={() => selectConversation('')} className="mt-4 rounded-xl bg-[#0b5c46] px-4 py-2.5 text-xs font-semibold text-white">Écrire au support</button></div>
+              </div>
+            )}
           </div>
         </div>
-      </section>
-    </div>
-  </main>;
+        <p className="text-center text-[10px] text-slate-400">Les échanges sont enregistrés dans ton compte Pata. Ne partage jamais ton code PIN ni tes mots de passe.</p>
+      </div>
+    </main>
+  );
 }

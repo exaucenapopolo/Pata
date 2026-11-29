@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Activity, ArrowDownLeft, ArrowDownToLine, ArrowUpRight, Bell, CheckCircle2, ChevronRight, CircleDollarSign, Clock3, CreditCard, Database, Download, FileText, Globe, HandCoins, KeyRound, Loader2, LogOut, Mail, MessageCircle, Monitor, PiggyBank, RefreshCw, Search, Send, ShieldCheck, Smartphone, Target, Users, Wallet, XCircle } from 'lucide-react';
+import { Activity, ArrowDownLeft, ArrowDownToLine, ArrowUpRight, Bell, CheckCircle2, ChevronRight, CircleDollarSign, Clock3, CreditCard, Database, Download, FileText, Globe, HandCoins, KeyRound, LifeBuoy, Loader2, LogOut, Mail, MessageCircle, Monitor, PiggyBank, RefreshCw, Search, Send, ShieldCheck, Smartphone, Target, Users, Wallet, XCircle } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/context/LanguageContext';
 import { CloudinaryImageField } from '@/components/ui/CloudinaryImageField';
 import { calculatePremiumPricing } from '@/lib/premiumPricing.mjs';
 import { useAppDialog } from '@/hooks/useAppDialog';
+import { AdminSupportInbox } from '@/components/admin/AdminSupportInbox';
 
 const money = (value) => value == null || !Number.isFinite(Number(value)) ? '—' : `${Math.round(Number(value)).toLocaleString('fr-FR')} FCFA`;
 const currentMonthKey = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`; };
@@ -262,6 +263,7 @@ export default function AdminPage() {
   const router = useRouter();
   const [code, setCode] = useState(''); const [unlocked, setUnlocked] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [tab, setTab] = useState('overview'); const [overview, setOverview] = useState(null); const [users, setUsers] = useState([]); const [platformFilter, setPlatformFilter] = useState('all'); const [nextCursor, setNextCursor] = useState(null); const [questions, setQuestions] = useState(null); const [nextQuestionCursor, setNextQuestionCursor] = useState(null); const [selectedQuestionChat, setSelectedQuestionChat] = useState(null); const [questionChatLoadingId, setQuestionChatLoadingId] = useState(''); const [savings, setSavings] = useState(null); const [nextSavingsCursor, setNextSavingsCursor] = useState(null); const [recipients, setRecipients] = useState([]); const [recipientSummary, setRecipientSummary] = useState(null); const [nextRecipientCursor, setNextRecipientCursor] = useState(null); const [selectedRecipientIds, setSelectedRecipientIds] = useState([]); const [recipientMode, setRecipientMode] = useState('all'); const [recipientSearch, setRecipientSearch] = useState(''); const [withdrawals, setWithdrawals] = useState([]);
+  const [supportUnreadCount, setSupportUnreadCount] = useState(0);
   const [targetMonth, setTargetMonth] = useState(currentMonthKey()); const [monthlyMetrics, setMonthlyMetrics] = useState(null);
   const [targetDraft, setTargetDraft] = useState({ revenue: '', newUsers: '', activeUsers: '', premiumUsers: '', cotisationGroups: '', cotisationTransactions: '', walletDeposits: '' });
   const [targetFeedback, setTargetFeedback] = useState(''); const [cotisationGroups, setCotisationGroups] = useState([]);
@@ -280,6 +282,11 @@ export default function AdminPage() {
   const withdrawalsCacheRef = useRef({ value: null, fetchedAt: 0 });
 
   useEffect(() => {
+    const initialTab = new URLSearchParams(window.location.search).get('tab');
+    if (initialTab === 'support') setTab('support');
+  }, []);
+
+  useEffect(() => {
     if (emailCustomized) return;
     const selectedTemplate = templates.find((template) => template.key === emailTemplateKey);
     if (!selectedTemplate) return;
@@ -295,6 +302,25 @@ export default function AdminPage() {
     if (!response.ok || !data.success) throw new Error(data.error || 'Une erreur est survenue.');
     return data;
   }, [user]);
+
+  useEffect(() => {
+    if (!unlocked) return undefined;
+    let active = true;
+    const refreshSupportCount = async () => {
+      try {
+        const result = await api('support/conversations?limit=50');
+        if (active) setSupportUnreadCount(Math.max(0, Number(result.unreadCount) || 0));
+      } catch (refreshError) {
+        if (active) console.warn('[PATA ADMIN SUPPORT COUNT]', refreshError?.message || refreshError);
+      }
+    };
+    void refreshSupportCount();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshSupportCount();
+    }, 60000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [unlocked, api]);
+
   const loadSavedBroadcastTemplates = useCallback(async () => {
     setBroadcastTemplatesLoading(true);
     try {
@@ -625,7 +651,7 @@ export default function AdminPage() {
   const selectedPremiumValue = userDetail?.user?.premiumUntil;
   const selectedPremiumExpiry = selectedPremiumValue?.toDate ? selectedPremiumValue.toDate() : selectedPremiumValue ? new Date(selectedPremiumValue) : null;
   const selectedPremiumActive = Boolean(selectedPremiumExpiry && Number.isFinite(selectedPremiumExpiry.getTime()) && selectedPremiumExpiry > new Date());
-  const nav = [['overview', 'Vue générale', Activity], ['objectives', 'Objectifs mensuels', Target], ['cotisations', 'Cotisations', HandCoins], ['savings', 'Épargnes & objectifs', PiggyBank], ['users', 'Utilisateurs', Users], ['questions', 'Discussions IA', MessageCircle], ['withdrawals', 'Retraits', ArrowDownToLine], ['broadcast', 'Notifications', Bell], ['notification-history', 'Historique automatique', Clock3]];
+  const nav = [['overview', 'Vue générale', Activity], ['objectives', 'Objectifs mensuels', Target], ['cotisations', 'Cotisations', HandCoins], ['savings', 'Épargnes & objectifs', PiggyBank], ['users', 'Utilisateurs', Users], ['questions', 'Discussions IA', MessageCircle], ['withdrawals', 'Retraits', ArrowDownToLine], ['broadcast', 'Notifications', Bell], ['notification-history', 'Historique automatique', Clock3], ['support', 'Service client' + (supportUnreadCount > 0 ? ' · ' + supportUnreadCount : ''), LifeBuoy]];
   return <main className="min-h-screen bg-slate-50 p-3 text-slate-900 sm:p-6"><div className="mx-auto max-w-7xl space-y-6">
     <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><div><p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">Pata · Administration</p><h1 className="mt-1 text-xl font-bold sm:text-2xl">Bonjour, NAPOPOLO EXAUCE</h1><p className="mt-1 text-xs text-slate-500">Gestion des comptes, de l’activité et des paiements</p></div><div className="flex gap-2"><button onClick={() => loadDashboard(true)} disabled={busy} className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium hover:bg-slate-50"><RefreshCw size={15}/> Actualiser</button><button onClick={checkEmailConfiguration} disabled={emailStatusLoading} className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium hover:bg-slate-50 disabled:opacity-50">{emailStatusLoading?<Loader2 className="animate-spin" size={15}/>:<Mail size={15}/>} Vérifier e-mail</button><button onClick={logout} className="inline-flex h-10 items-center gap-2 rounded-lg bg-slate-950 px-3 text-sm font-medium text-white"><LogOut size={15}/> Quitter</button></div></header>
     {error && <div className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><span>{error}</span><button onClick={() => setError('')}><XCircle size={16}/></button></div>}
@@ -823,6 +849,7 @@ export default function AdminPage() {
       {!questions?.conversations?.length&&<p className="py-8 text-center text-sm text-slate-500">{busy?'Chargement des conversations…':'Aucune discussion IA trouvée.'}</p>}</div>
       {nextQuestionCursor&&<button onClick={()=>loadQuestions(true)} disabled={busy} className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-4 text-xs font-semibold disabled:opacity-50">{busy?'Chargement…':'Charger les discussions suivantes'}</button>}
     </section>}
+     {tab === 'support' && <AdminSupportInbox api={api}/>}
     {tab === 'withdrawals' && <section className="rounded-2xl border border-slate-200 bg-white p-4"><SectionTitle title="Demandes de retrait" detail="Chaque paiement nécessite une validation manuelle. Vérifie le numéro et le montant avant d’approuver."/><div className="space-y-3">{withdrawals.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap justify-between gap-3"><div><p className="text-sm font-bold">{item.displayName || 'Utilisateur'} · {money(item.amount)}</p><p className="mt-1 text-xs text-slate-500">{item.goalName || 'Épargne'} · {item.phone} · {item.medium === 'orange money' ? 'Orange Money' : 'MTN Mobile Money'}</p><p className="mt-1 text-xs text-slate-500">{dateLabel(item.createdAt)} · {statusLabel[item.status] || item.status}</p>{item.providerMessage && <p className="mt-1 text-xs text-amber-700">{item.providerMessage}</p>}</div><div className="flex items-start gap-2">{item.status === 'PENDING_REVIEW' ? <><button disabled={busy} onClick={() => approve(item)} className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><CheckCircle2 size={14}/> Valider et payer</button><button disabled={busy} onClick={() => reject(item)} className="inline-flex h-9 items-center gap-1 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 disabled:opacity-50"><XCircle size={14}/> Refuser</button></> : <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">{statusLabel[item.status] || item.status}</span>}</div></div><div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2 text-xs sm:grid-cols-4"><span>Brut : <strong>{money(item.grossAmount)}</strong></span><span>Dette : <strong>{money(item.debtDeduction)}</strong></span><span>Ajustement : <strong>{money(item.cancellationPenalty)}</strong></span><span>Frais Pata : <strong>{money(item.platformFee)}</strong></span></div></article>)}{!withdrawals.length && <p className="py-8 text-center text-sm text-slate-500">Aucune demande de retrait.</p>}</div><p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Le service de retrait Fapshi doit être activé et approvisionné séparément du service qui encaisse les dépôts. En cas de réponse incertaine, la demande reste en vérification : ne relance pas le paiement sans rapprochement.</p></section>}
     {tab === 'broadcast' && <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
       <form onSubmit={broadcast} className="rounded-2xl border border-slate-200 bg-white p-4"><SectionTitle title="Envoyer une notification" detail="Chaque message est enregistré dans la boîte de réception Pata. Les appareils autorisés reçoivent également une notification push."/>

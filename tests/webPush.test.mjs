@@ -92,3 +92,24 @@ test('construit un topic Web Push de secours lorsque le payload ne contient pas 
   const { buildPataWebPushSendOptions } = await import('../src/lib/notifications/webPush.mjs');
   assert.equal(buildPataWebPushSendOptions({}).topic, 'pata-notification');
 });
+
+
+test('ajoute une action Répondre uniquement aux notifications de conversation support', async () => {
+  const { buildPataWebPushPayload } = await import('../src/lib/notifications/webPush.mjs');
+  const support = buildPataWebPushPayload({
+    title: 'Réponse du support',
+    body: 'Nous avons répondu à ta demande.',
+    url: '/support?conversation=abc123',
+    conversationId: 'abc123',
+    actions: [{ action: 'reply', title: 'Répondre' }],
+  });
+  assert.equal(support.conversationId, 'abc123');
+  assert.deepEqual(support.actions, [{ action: 'reply', title: 'Répondre' }]);
+
+  const ordinary = buildPataWebPushPayload({
+    title: 'Information Pata',
+    url: '/dashboard',
+    conversationId: 'abc123',
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(ordinary, 'actions'), false);
+});

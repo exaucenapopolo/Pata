@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SUPPORT_ADMIN_EMAIL,
+  sanitizeSupportText,
+  sanitizeSupportAttachments,
+  buildSupportPreview,
+  isSupportAdminEmail,
+} from '../src/lib/support/policy.mjs';
+
+test('normalise les messages et retire les caractères nuls', () => {
+  assert.equal(sanitizeSupportText('  Bonjour\u0000\r\nPata  '), 'Bonjour\nPata');
+});
+
+test('limite la taille des messages', () => {
+  assert.equal(sanitizeSupportText('x'.repeat(5000)).length, 3000);
+});
+
+test('reconnaît uniquement le compte administrateur configuré', () => {
+  assert.equal(SUPPORT_ADMIN_EMAIL, 'exaucenapopolo2@gmail.com');
+  assert.equal(isSupportAdminEmail(' EXAUCENAPOPOLO2@gmail.com '), true);
+  assert.equal(isSupportAdminEmail('autre@example.com'), false);
+});
+
+test('accepte une pièce jointe Cloudinary de support et n’en conserve que les métadonnées utiles', () => {
+  const files = sanitizeSupportAttachments([{
+    name: 'capture.png',
+    mimeType: 'image/png',
+    bytes: 12000,
+    url: 'https://res.cloudinary.com/do83voiqy/image/upload/v123/pata/support/capture.png',
+  }]);
+  assert.equal(files.length, 1);
+  assert.equal(files[0].name, 'capture.png');
+  assert.equal(files[0].mimeType, 'image/png');
+});
+
+test('refuse les pièces jointes provenant d’une URL ou d’un dossier non autorisé', () => {
+  assert.throws(() => sanitizeSupportAttachments([{
+    name: 'faux.png', mimeType: 'image/png', bytes: 12,
+    url: 'https://example.com/faux.png',
+  }]));
+  assert.throws(() => sanitizeSupportAttachments([{
+    name: 'autre.png', mimeType: 'image/png', bytes: 12,
+    url: 'https://res.cloudinary.com/do83voiqy/image/upload/v123/autre/autre.png',
+  }]));
+});
+
+test('refuse les pièces jointes trop grandes, les types non autorisés et les lots excessifs', () => {
+  const base = {
+    name: 'document.pdf',
+    mimeType: 'application/pdf',
+    bytes: 1000,
+    url: 'https://res.cloudinary.com/do83voiqy/raw/upload/v123/pata/support/document.pdf',
+  };
+  assert.throws(() => sanitizeSupportAttachments([{ ...base, bytes: 9 * 1024 * 1024 }]));
+  assert.throws(() => sanitizeSupportAttachments([{ ...base, mimeType: 'application/x-executable' }]));
+  assert.throws(() => sanitizeSupportAttachments(Array.from({ length: 6 }, (_, index) => ({ ...base, name: index + '.pdf' }))));
+});
+
+test('crée un aperçu lisible pour un message texte ou un document seul', () => {
+  assert.equal(buildSupportPreview('  Mon application affiche une erreur  '), 'Mon application affiche une erreur');
+  assert.equal(buildSupportPreview('', [{ name: 'capture.png' }]), 'A envoyé une pièce jointe');
+  assert.equal(buildSupportPreview('', [{}, {}]), 'A envoyé 2 pièces jointes');
+});

@@ -67,6 +67,12 @@ self.addEventListener('notificationclick', (event) => {
     const requested = new URL(rawTarget, self.location.origin);
     if (requested.origin === self.location.origin) target = requested.pathname + requested.search + requested.hash;
   } catch { /* garder /dashboard */ }
+  if (event.action === 'reply' && event.notification.data?.conversationId) {
+    const replyUrl = new URL('/support', self.location.origin);
+    replyUrl.searchParams.set('conversation', String(event.notification.data.conversationId));
+    replyUrl.searchParams.set('reply', '1');
+    target = replyUrl.pathname + replyUrl.search;
+  }
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {
@@ -92,7 +98,8 @@ self.addEventListener('push', (event) => {
     badge: payload.badge || '/pata-notification-badge.svg',
     tag: payload.tag || 'pata-notification',
     renotify: false,
-    data: { url: payload.url || '/dashboard' },
+    data: { url: payload.url || '/dashboard', ...(payload.conversationId ? { conversationId: payload.conversationId } : {}) },
+    ...(Array.isArray(payload.actions) && payload.conversationId ? { actions: payload.actions.slice(0, 2) } : {}),
     ...(typeof payload.image === 'string' && payload.image.startsWith('https://') ? { image: payload.image } : {}),
   }));
 });

@@ -26,6 +26,7 @@ import { sanitizeNotificationReply } from '@/lib/ai/notificationFormat.mjs';
 import { buildHelpKnowledgeContext } from '@/lib/ai/helpKnowledge.mjs';
 import { computeGoalPlan, GOAL_LATE_PENALTY_RATE, GOAL_PENALTY_EFFECTIVE_DATE } from '@/lib/goalCalc';
 import { isValidCloudinaryAvatarUrl } from '@/lib/profile/cloudinaryAvatar.mjs';
+import { SUPPORT_ADMIN_EMAIL, isSupportAdminEmail, sanitizeSupportAttachments, sanitizeSupportText, buildSupportPreview } from '@/lib/support/policy.mjs';
 import { processFapshiBusinessPayment } from '@/lib/business/server';
 import { COTISATION_CHAT_PACK_PRICE, COTISATION_CHAT_PACK_SIZE, summarizeCotisationChatQuota, consumeCotisationChatQuota, sanitizeCotisationChatMessage, cotisationChatExpiry } from '@/lib/cotisations/chatPolicy.mjs';
 import {
@@ -96,9 +97,11 @@ async function sendPataPushToUser(userRef,notification,appUrl,knownUserData=null
  const webPushTargets=[];let subscriptionsSnapshot=null;const knownCount=Math.max(0,Number(profile.webPushDeviceCount)||0);
  if(knownCount>0||profile.notificationsEnabled===true){subscriptionsSnapshot=await userRef.collection('webPushSubscriptions').get();for(const doc of subscriptionsSnapshot.docs){const d=doc.data()||{};if(d.endpoint&&d.keys?.p256dh&&d.keys?.auth)webPushTargets.push({id:doc.id,ref:doc.ref,subscription:{endpoint:d.endpoint,expirationTime:d.expirationTime??null,keys:d.keys}});}}
  const path=String(copy.url||copy.target||'/dashboard'),imageUrl=getSafeNotificationImageUrl(copy.imageUrl),tag=String(copy.tag||'pata-automatic').replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,32);
+ const supportConversationId=String(copy.conversationId||'').trim().slice(0,150);
+ const supportActions=supportConversationId&&path.startsWith('/support')?[{action:'reply',title:'Répondre'}]:[];
  const result=await dispatchPushNotification({tokens,subscriptions:webPushTargets,
-  sendFcm:token=>adminMessaging.send({token,notification:{title:copy.title,body:copy.body,...(imageUrl?{imageUrl}:{})},data:{title:copy.title,body:copy.body,url:path,tag,source:String(copy.source||'automatic'),...(imageUrl?{imageUrl}:{})},android:{priority:'high',notification:{channelId:'pata_general',icon:'ic_stat_pata',color:'#0b5c46',...(imageUrl?{imageUrl}:{})}},webpush:{headers:{TTL:'86400',Urgency:'high'},notification:{title:copy.title,body:copy.body,icon:appUrl+'/pata-notification.svg',badge:appUrl+'/pata-notification-badge.svg',tag,renotify:false,...(imageUrl?{image:imageUrl}:{})},fcmOptions:{link:new URL(path,appUrl).toString()}}}),
-  sendWebPush:entry=>sendPataWebPush(entry.subscription,{title:copy.title,body:copy.body,url:path,tag,imageUrl})});
+  sendFcm:token=>adminMessaging.send({token,notification:{title:copy.title,body:copy.body,...(imageUrl?{imageUrl}:{})},data:{title:copy.title,body:copy.body,url:path,tag,source:String(copy.source||'automatic'),...(supportConversationId?{conversationId:supportConversationId}:{}),...(imageUrl?{imageUrl}:{})},android:{priority:'high',notification:{channelId:'pata_general',icon:'ic_stat_pata',color:'#0b5c46',...(imageUrl?{imageUrl}:{})}},webpush:{headers:{TTL:'86400',Urgency:'high'},notification:{title:copy.title,body:copy.body,icon:appUrl+'/pata-notification.svg',badge:appUrl+'/pata-notification-badge.svg',tag,renotify:false,...(imageUrl?{image:imageUrl}:{}),...(supportActions.length?{actions:supportActions}:{})},fcmOptions:{link:new URL(path,appUrl).toString()}}}),
+  sendWebPush:entry=>sendPataWebPush(entry.subscription,{title:copy.title,body:copy.body,url:path,tag,imageUrl,conversationId:supportConversationId,actions:supportActions,source:copy.source})});
  if(result.invalidTokens.length)await userRef.set({pushTokens:FieldValue.arrayRemove(...result.invalidTokens)},{merge:true}).catch(()=>{});
  if(result.expiredSubscriptions.length)await Promise.all(result.expiredSubscriptions.map(x=>x.ref.delete().catch(()=>{})));
  if(result.invalidTokens.length||result.expiredSubscriptions.length){const [fresh,count]=await Promise.all([userRef.get().catch(()=>null),userRef.collection('webPushSubscriptions').count().get().catch(()=>null)]);const remainingTokens=Array.isArray(fresh?.data()?.pushTokens)?fresh.data().pushTokens.filter(t=>typeof t==='string'&&t.length>20):[];const countValue=Number(count?.data()?.count);const webCount=Number.isFinite(countValue)?countValue:Math.max(0,(subscriptionsSnapshot?.size||knownCount)-result.expiredSubscriptions.length);await userRef.set({webPushDeviceCount:webCount,notificationsEnabled:remainingTokens.length+webCount>0,notificationsUpdatedAt:FieldValue.serverTimestamp()},{merge:true}).catch(()=>{});}
@@ -11408,6 +11411,403 @@ async function handleCotisationsWidget(request) {
   }
 }
 
+
+/* ═══════════════════ SUPPORT CLIENT PATA ═══════════════════ */
+
+async function requireSupportAdmin(request) {
+  const decoded = await requireAdmin(request);
+  const account = await adminAuth.getUser(decoded.uid);
+  if (!isSupportAdminEmail(account.email)) {
+    throw new Error('Ce compte ne possède pas les droits du service client.');
+  }
+  return decoded;
+}
+
+function supportConversationId(value) {
+  const id = String(value || '').trim();
+  if (!/^[A-Za-z0-9_-]{1,150}$/.test(id)) throw new Error('Conversation invalide.');
+  return id;
+}
+
+function supportTimestamp(value) {
+  if (value?.toDate) return value.toDate().toISOString();
+  if (value instanceof Date) return value.toISOString();
+  return value ? new Date(value).toISOString() : null;
+}
+
+function serializeSupportConversation(document) {
+  const data = document.data() || {};
+  return {
+    id: document.id,
+    userId: String(data.userId || ''),
+    userName: String(data.userName || 'Utilisateur Pata').slice(0, 100),
+    userEmail: String(data.userEmail || '').slice(0, 180),
+    status: data.status === 'closed' ? 'closed' : 'open',
+    lastMessagePreview: String(data.lastMessagePreview || '').slice(0, 160),
+    lastMessageSender: data.lastMessageSender === 'admin' ? 'admin' : 'user',
+    lastMessageAt: supportTimestamp(data.lastMessageAt || data.updatedAt),
+    createdAt: supportTimestamp(data.createdAt),
+    updatedAt: supportTimestamp(data.updatedAt),
+    unreadForAdmin: data.unreadForAdmin === true,
+    unreadForUser: data.unreadForUser === true,
+    messageCount: Math.max(0, Number(data.messageCount) || 0),
+  };
+}
+
+async function persistSupportNotification(recipientRef, recipientProfile, { title, body, conversationId, messageId }, request) {
+  const target = '/support?conversation=' + encodeURIComponent(conversationId) + '&reply=1';
+  const notificationId = 'support-' + String(messageId || conversationId).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 130);
+  await recipientRef.collection('notifications').doc(notificationId).set({
+    title: String(title || 'Message du support Pata').slice(0, 80),
+    body: String(body || '').slice(0, 220),
+    target,
+    source: 'support_chat',
+    date: getDoualaToday(),
+    read: false,
+    createdAt: FieldValue.serverTimestamp(),
+  }, { merge: true }).catch((error) => console.warn('[PATA SUPPORT NOTIFICATION RECORD]', error?.message || error));
+
+  try {
+    const result = await sendPataPushToUser(recipientRef, {
+      title,
+      body,
+      url: target,
+      tag: notificationId.slice(0, 32),
+      source: 'support_chat',
+      personalize: false,
+      conversationId,
+      actions: [{ action: 'reply', title: 'Répondre' }],
+    }, getPataAppUrl(request), recipientProfile || {});
+    return (Number(result?.fcmSent) || 0) + (Number(result?.webPushSent) || 0) > 0;
+  } catch (error) {
+    console.warn('[PATA SUPPORT PUSH]', recipientRef.id, error?.message || error);
+    return false;
+  }
+}
+
+async function handleSupportConversations(request) {
+  try {
+    const decoded = await authenticate(request);
+    const adminMode = isSupportAdminEmail(decoded.email);
+    if (adminMode) await requireSupportAdmin(request);
+    const url = new URL(request.url);
+    const limit = Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 30));
+    const collection = adminDb.collection('supportConversations');
+    let snapshot;
+    if (adminMode) {
+      snapshot = await collection.orderBy('updatedAt', 'desc').limit(limit).get();
+    } else {
+      // Une lecture bornée, sans charger les messages, garde le coût Firestore prévisible.
+      snapshot = await collection.where('userId', '==', decoded.uid).limit(50).get();
+    }
+    const conversations = snapshot.docs.map(serializeSupportConversation)
+      .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))
+      .slice(0, limit);
+    return NextResponse.json({
+      success: true,
+      conversations,
+      unreadCount: conversations.filter((item) => adminMode ? item.unreadForAdmin : item.unreadForUser).length,
+      adminMode,
+    });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de charger les conversations du support.', 401);
+  }
+}
+
+async function handleSupportMessages(request) {
+  try {
+    const decoded = await authenticate(request);
+    const adminMode = isSupportAdminEmail(decoded.email);
+    if (adminMode) await requireSupportAdmin(request);
+    const url = new URL(request.url);
+    const conversationId = supportConversationId(url.searchParams.get('conversationId'));
+    const conversationRef = adminDb.collection('supportConversations').doc(conversationId);
+    const conversationSnap = await conversationRef.get();
+    if (!conversationSnap.exists) return errorResponse('Cette conversation n’existe plus.', 404);
+    const conversation = conversationSnap.data() || {};
+    if (!adminMode && conversation.userId !== decoded.uid) return errorResponse('Tu n’as pas accès à cette conversation.', 403);
+
+    const messagesRef = conversationRef.collection('messages');
+    const afterId = String(url.searchParams.get('afterId') || '').trim().slice(0, 150);
+    const afterCreatedAt = String(url.searchParams.get('afterCreatedAt') || '').trim();
+    let snapshot;
+    let reset = !afterId;
+    if (afterId) {
+      const timestampMatch = afterCreatedAt.match(/^(\d{1,12}):(\d{1,9})$/);
+      if (!timestampMatch) return errorResponse('Repère de message invalide. Actualise la conversation.', 400);
+      const cursorTimestamp = new Timestamp(Number(timestampMatch[1]), Number(timestampMatch[2]));
+      snapshot = await messagesRef.orderBy('createdAt', 'asc')
+        .orderBy(FieldPath.documentId(), 'asc')
+        .startAfter(cursorTimestamp, afterId).limit(50).get();
+    } else {
+      snapshot = await messagesRef.orderBy('createdAt', 'desc').limit(50).get();
+    }
+    const docs = [...snapshot.docs];
+    if (reset) docs.reverse();
+    const now = Timestamp.now();
+    const batch = adminDb.batch();
+    let readChanges = 0;
+    docs.forEach((document) => {
+      const data = document.data() || {};
+      if (data.senderRole !== (adminMode ? 'admin' : 'user') && !data.readAt) {
+        batch.update(document.ref, {
+          deliveredAt: data.deliveredAt || now,
+          readAt: now,
+        });
+        readChanges += 1;
+        data.deliveredAt = data.deliveredAt || now;
+        data.readAt = now;
+      }
+    });
+    const unreadField = adminMode ? 'unreadForAdmin' : 'unreadForUser';
+    let writes = readChanges;
+    if (conversation[unreadField] === true || readChanges > 0) {
+      batch.set(conversationRef, {
+        [unreadField]: false,
+        [adminMode ? 'lastSeenByAdminAt' : 'lastSeenByUserAt']: now,
+      }, { merge: true });
+      writes += 1;
+    }
+    if (writes > 0) await batch.commit();
+
+    const messages = docs.map((document) => {
+      const data = document.data() || {};
+      const createdAt = data.createdAt;
+      return {
+        id: document.id,
+        senderUid: String(data.senderUid || ''),
+        senderRole: data.senderRole === 'admin' ? 'admin' : 'user',
+        senderName: String(data.senderName || (data.senderRole === 'admin' ? 'Support Pata' : 'Utilisateur')).slice(0, 100),
+        text: String(data.text || '').slice(0, 3000),
+        attachments: Array.isArray(data.attachments) ? data.attachments.slice(0, 5) : [],
+        createdAt: supportTimestamp(createdAt),
+        deliveredAt: supportTimestamp(data.deliveredAt),
+        readAt: supportTimestamp(data.readAt),
+        cursor: createdAt?.seconds != null && createdAt?.nanoseconds != null
+          ? String(createdAt.seconds) + ':' + String(createdAt.nanoseconds) : '',
+      };
+    });
+    const lastDocument = docs[docs.length - 1];
+    const lastTimestamp = lastDocument?.data()?.createdAt;
+    const presenceSnap = await adminDb.collection('supportPresence').doc('admin').get().catch(() => null);
+    const presenceData = presenceSnap?.exists ? presenceSnap.data() || {} : {};
+    const onlineUntil = presenceData.onlineUntil?.toDate ? presenceData.onlineUntil.toDate().getTime() : Number(presenceData.onlineUntil || 0);
+    return NextResponse.json({
+      success: true,
+      conversation: serializeSupportConversation(conversationSnap),
+      messages,
+      reset,
+      lastMessageId: lastDocument?.id || afterId,
+      lastMessageCursor: lastTimestamp?.seconds != null && lastTimestamp?.nanoseconds != null
+        ? String(lastTimestamp.seconds) + ':' + String(lastTimestamp.nanoseconds) : afterCreatedAt,
+      adminOnline: onlineUntil > Date.now(),
+      serverTime: new Date().toISOString(),
+      changedReadReceipts: readChanges,
+    });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de charger les messages du support.', 400);
+  }
+}
+
+async function handleSupportSend(request) {
+  try {
+    const decoded = await authenticate(request);
+    const adminMode = isSupportAdminEmail(decoded.email);
+    if (adminMode) await requireSupportAdmin(request);
+    const body = await request.json();
+    const conversationIdInput = String(body.conversationId || '').trim();
+    if (adminMode && !conversationIdInput) return errorResponse('Sélectionne une conversation avant de répondre.', 400);
+    const text = sanitizeSupportText(body.text);
+    const attachments = sanitizeSupportAttachments(body.attachments);
+    if (!text && !attachments.length) return errorResponse('Écris un message ou joins un fichier avant de l’envoyer.', 400);
+
+    const profileRef = adminDb.collection('users').doc(decoded.uid);
+    const profileSnap = await profileRef.get();
+    const profile = profileSnap.exists ? profileSnap.data() || {} : {};
+    const conversationRef = conversationIdInput
+      ? adminDb.collection('supportConversations').doc(supportConversationId(conversationIdInput))
+      : adminDb.collection('supportConversations').doc();
+    const messageRef = conversationRef.collection('messages').doc();
+    const now = Timestamp.now();
+    const role = adminMode ? 'admin' : 'user';
+    const senderName = adminMode ? 'NAPOPOLO EXAUCE' : String(profile.displayName || decoded.name || 'Utilisateur Pata').trim().slice(0, 100);
+    const actorEmail = String(decoded.email || profile.email || '').trim().toLowerCase();
+    const preview = buildSupportPreview(text, attachments);
+    const conversationData = await adminDb.runTransaction(async (transaction) => {
+      const currentSnap = conversationIdInput ? await transaction.get(conversationRef) : null;
+      if (conversationIdInput && !currentSnap?.exists) throw new Error('Cette conversation n’existe plus.');
+      const current = currentSnap?.exists ? currentSnap.data() || {} : {};
+      if (conversationIdInput && !adminMode && current.userId !== decoded.uid) {
+        throw new Error('Tu n’as pas accès à cette conversation.');
+      }
+      const targetUid = adminMode ? String(current.userId || '') : decoded.uid;
+      if (!targetUid) throw new Error('Compte utilisateur associé à cette conversation introuvable.');
+      const userProfileSnap = adminMode ? await transaction.get(adminDb.collection('users').doc(targetUid)) : profileSnap;
+      const userProfile = userProfileSnap?.exists ? userProfileSnap.data() || {} : {};
+      const unreadForAdmin = role === 'user';
+      const unreadForUser = role === 'admin';
+      const next = {
+        userId: targetUid,
+        userName: String(current.userName || userProfile.displayName || 'Utilisateur Pata').slice(0, 100),
+        userEmail: String(current.userEmail || (adminMode ? '' : actorEmail) || userProfile.email || '').slice(0, 180),
+        status: role === 'user' ? 'open' : (current.status === 'closed' ? 'closed' : 'open'),
+        lastMessagePreview: preview,
+        lastMessageSender: role,
+        lastMessageAt: now,
+        updatedAt: now,
+        unreadForAdmin,
+        unreadForUser,
+        messageCount: Math.max(0, Number(current.messageCount) || 0) + 1,
+        ...(currentSnap?.exists ? {} : { createdAt: now }),
+      };
+      transaction.set(conversationRef, next, { merge: true });
+      transaction.create(messageRef, {
+        senderUid: decoded.uid,
+        senderRole: role,
+        senderName,
+        senderEmail: actorEmail,
+        text,
+        attachments,
+        createdAt: now,
+        deliveredAt: null,
+        readAt: null,
+      });
+      return {
+        ...current,
+        ...next,
+        id: conversationRef.id,
+        targetUid,
+        userProfile,
+        userName: next.userName,
+        userEmail: next.userEmail,
+      };
+    });
+
+    const recipientUid = adminMode ? conversationData.userId : '';
+    let recipientRef = adminMode
+      ? adminDb.collection('users').doc(recipientUid)
+      : null;
+    let recipientProfile = {};
+    if (adminMode) {
+      const recipientSnap = await recipientRef.get();
+      recipientProfile = recipientSnap.exists ? recipientSnap.data() || {} : {};
+    } else {
+      // L’UID Firebase du propriétaire est résolu à partir de son adresse exacte.
+      const adminAccount = await adminAuth.getUserByEmail(SUPPORT_ADMIN_EMAIL);
+      recipientRef = adminDb.collection('users').doc(adminAccount.uid);
+      const adminSnap = await recipientRef.get();
+      recipientProfile = adminSnap.exists ? adminSnap.data() || {} : {};
+    }
+
+    const bodyPreview = preview || 'Une pièce jointe a été envoyée.';
+    let notificationDelivered = false;
+    if (!adminMode) {
+      notificationDelivered = await persistSupportNotification(recipientRef, recipientProfile, {
+        title: conversationIdInput ? 'Nouveau message au support Pata' : 'Nouvelle demande de support',
+        body: String(senderName + ' : ' + bodyPreview).slice(0, 220),
+        conversationId: conversationRef.id,
+        messageId: messageRef.id,
+      }, request);
+      if (!conversationIdInput) {
+        try {
+          const safe = (value) => String(value || '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+          const appUrl = getPataAppUrl(request);
+          const html = '<div style="font-family:Arial,sans-serif;color:#17231f;max-width:600px;margin:auto;padding:24px"><p style="color:#0b5c46;font-weight:700">PATA · SERVICE CLIENT</p><h2>Nouvelle conversation de support</h2><p><strong>Client :</strong> ' + safe(conversationData.userName) + '</p><p><strong>E-mail :</strong> ' + safe(conversationData.userEmail) + '</p><div style="background:#f3f7f4;padding:16px;border-radius:12px;white-space:pre-wrap">' + safe(text || 'Le client a joint un fichier.') + '</div><p>Pièces jointes : ' + attachments.length + '</p><p><a href="' + appUrl + '/admin?tab=support&conversation=' + encodeURIComponent(conversationRef.id) + '" style="display:inline-block;padding:13px 18px;background:#0b5c46;color:#fff;text-decoration:none;border-radius:8px;font-weight:700">Ouvrir la conversation</a></p><p style="color:#64748b;font-size:12px">Cette alerte est envoyée uniquement au démarrage d’une nouvelle conversation.</p></div>';
+          await sendPataEmail({
+            to: SUPPORT_ADMIN_EMAIL,
+            subject: 'Pata · Nouvelle demande de support de ' + String(conversationData.userName || 'un utilisateur').slice(0, 80),
+            html,
+            idempotencyKey: 'pata-support-new-' + conversationRef.id,
+          });
+        } catch (emailError) {
+          console.warn('[PATA SUPPORT NEW CONVERSATION EMAIL]', emailError?.message || emailError);
+        }
+      }
+    } else {
+      notificationDelivered = await persistSupportNotification(recipientRef, recipientProfile, {
+        title: 'Réponse du service client Pata',
+        body: String(bodyPreview).slice(0, 220),
+        conversationId: conversationRef.id,
+        messageId: messageRef.id,
+      }, request);
+    }
+
+    if (notificationDelivered) {
+      await messageRef.set({ deliveredAt: FieldValue.serverTimestamp() }, { merge: true }).catch((error) => console.warn('[PATA SUPPORT DELIVERY RECEIPT]', error?.message || error));
+    }
+
+    return NextResponse.json({
+      success: true,
+      conversation: serializeSupportConversation({ id: conversationRef.id, data: () => conversationData }),
+      message: {
+        id: messageRef.id,
+        senderUid: decoded.uid,
+        senderRole: role,
+        senderName,
+        text,
+        attachments,
+        createdAt: now.toDate().toISOString(),
+        deliveredAt: notificationDelivered ? now.toDate().toISOString() : null,
+        readAt: null,
+        cursor: String(now.seconds) + ':' + String(now.nanoseconds),
+      },
+    });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible d’envoyer ce message au support.', 400);
+  }
+}
+
+async function handleSupportPresence(request) {
+  try {
+    const decoded = await authenticate(request);
+    if (request.method === 'POST') {
+      await requireSupportAdmin(request);
+      const presenceRef = adminDb.collection('supportPresence').doc('admin');
+      await presenceRef.set({
+        uid: decoded.uid,
+        onlineUntil: Date.now() + 90000,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
+    const snapshot = await adminDb.collection('supportPresence').doc('admin').get();
+    const data = snapshot.exists ? snapshot.data() || {} : {};
+    const onlineUntil = Number(data.onlineUntil || 0);
+    return NextResponse.json({ success: true, online: onlineUntil > Date.now(), onlineUntil });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de vérifier la présence du support.', 401);
+  }
+}
+
+async function handleSupportClose(request) {
+  try {
+    await requireSupportAdmin(request);
+    const body = await request.json();
+    const conversationId = supportConversationId(body.conversationId);
+    const conversationRef = adminDb.collection('supportConversations').doc(conversationId);
+    const snapshot = await conversationRef.get();
+    if (!snapshot.exists) return errorResponse('Cette conversation n’existe plus.', 404);
+    await conversationRef.set({
+      status: 'closed',
+      closedAt: FieldValue.serverTimestamp(),
+      unreadForUser: true,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    const data = snapshot.data() || {};
+    const userRef = adminDb.collection('users').doc(String(data.userId || ''));
+    const userSnap = await userRef.get();
+    if (userSnap.exists) await persistSupportNotification(userRef, userSnap.data() || {}, {
+      title: 'Demande de support clôturée',
+      body: 'Ta conversation avec le service client Pata a été clôturée. Tu peux nous écrire à nouveau pour ouvrir une nouvelle demande.',
+      conversationId,
+      messageId: 'closed',
+    }, request);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de clôturer cette conversation.', 400);
+  }
+}
+
+
 const ROUTES = {
   'fapshi/checkout':       { POST: handleFapshiCheckout },
   'fapshi/webhook':        { POST: handleFapshiWebhook },
@@ -11421,6 +11821,10 @@ const ROUTES = {
   'goals/cancel':          { POST: (request) => handleGoalWithdrawalRequest(request, 'cancel') },
   'fapshi/payout-webhook': { POST: handleFapshiPayoutWebhook },
   'admin/unlock': { POST: handleAdminUnlock },
+  'support/conversations': { GET: handleSupportConversations },
+  'support/messages': { GET: handleSupportMessages, POST: handleSupportSend },
+  'support/presence': { GET: handleSupportPresence, POST: handleSupportPresence },
+  'support/close': { POST: handleSupportClose },
   'admin/logout': { POST: handleAdminLogout },
   'admin/overview': { GET: handleAdminOverview },
   'admin/monthly-metrics': { GET: handleAdminMonthlyMetrics },

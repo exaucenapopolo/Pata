@@ -29,7 +29,8 @@ export function PushMessageListener() {
             ...(typeof image === 'string' && image.startsWith('https://') ? { image } : {}),
             tag: payload.data?.tag || 'pata-foreground',
             renotify: false,
-            data: { url: payload.data?.url || '/dashboard' },
+            data: { url: payload.data?.url || '/dashboard', ...(payload.data?.conversationId ? { conversationId: payload.data.conversationId } : {}) },
+            ...(payload.data?.source === 'support_chat' && payload.data?.conversationId ? { actions: [{ action: 'reply', title: 'Répondre' }] } : {}),
           };
           void (async () => {
             try {

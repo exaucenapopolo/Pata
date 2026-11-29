@@ -3,7 +3,13 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const rawTarget = event.notification.data?.url || '/dashboard';
   const requestedTarget = new URL(rawTarget, self.location.origin);
-  const target = requestedTarget.origin === self.location.origin ? requestedTarget.href : new URL('/dashboard', self.location.origin).href;
+  let target = requestedTarget.origin === self.location.origin ? requestedTarget.href : new URL('/dashboard', self.location.origin).href;
+  if (event.action === 'reply' && event.notification.data?.conversationId) {
+    const replyUrl = new URL('/support', self.location.origin);
+    replyUrl.searchParams.set('conversation', String(event.notification.data.conversationId));
+    replyUrl.searchParams.set('reply', '1');
+    target = replyUrl.href;
+  }
   event.waitUntil((async () => {
     const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {
@@ -55,7 +61,8 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
       body: payload.data?.body || 'Ouvre Pata pour consulter ton suivi financier.',
       icon: '/pata-notification.svg',
       badge: '/pata-notification-badge.svg',
-      data: { url: payload.data?.url || '/dashboard' },
+      data: { url: payload.data?.url || '/dashboard', ...(payload.data?.conversationId ? { conversationId: payload.data.conversationId } : {}) },
+      ...(payload.data?.conversationId ? { actions: [{ action: 'reply', title: 'Répondre' }] } : {}),
       tag: payload.data?.tag || 'pata-notification',
       renotify: false,
       ...(typeof (payload.data?.imageUrl || payload.data?.image) === 'string' && String(payload.data?.imageUrl || payload.data?.image).startsWith('https://') ? { image: String(payload.data?.imageUrl || payload.data?.image) } : {}),
