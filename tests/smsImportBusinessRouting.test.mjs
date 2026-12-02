@@ -45,6 +45,7 @@ test('les retraits Mobile Money peuvent être transférés entre deux comptes de
 });
 
 test('le choix entreprise d’un import reste stable lors d’une nouvelle tentative', () => {
+  const component = read('src/components/SmsImportCoordinator.jsx');
   const route = read('src/app/api/sms-import/route.js');
   assert.match(route, /const effectiveScope = item\.scope === 'business' \? 'business' : item\.scope === 'personal' \? 'personal' : scope/);
   const categoryDeclaration = component.indexOf('const selectedCategoryId = recordBill');
