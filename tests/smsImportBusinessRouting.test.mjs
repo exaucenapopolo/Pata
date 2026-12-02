@@ -23,7 +23,8 @@ test('les entrées et sorties SMS ordinaires sont enregistrées dans le registre
   assert.match(route, /accountId: effectiveBusinessAccountId/);
   assert.match(route, /requestId: 'sms_' \+ ref\.id/);
   assert.match(route, /business: true/);
-  assert.match(route, /\/businesses\/['"]? \+ encodeURIComponent\(effectiveBusinessId\)/);
+  assert.match(route, /target = effectiveScope === 'business'/);
+  assert.match(route, /encodeURIComponent\(effectiveBusinessId\)/);
   assert.match(route, /isAllowedBusinessCategory\(categoryId, operationType\)/);
 });
 
