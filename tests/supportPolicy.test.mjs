@@ -136,3 +136,13 @@ test('la boîte admin reçoit immédiatement les accusés de lecture et les chan
   assert.match(inbox, /setItems\(\(current\) => current\.map/);
   assert.match(inbox, /setSelected\(\(current\) => current\?\.id === updatedConversation\.id/);
 });
+
+
+test('le résumé de conversation client suit immédiatement les nouveaux messages et leurs accusés de lecture', () => {
+  const page = read('src/app/support/page.js');
+  const thread = read('src/components/support/SupportThread.jsx');
+  assert.match(page, /const onConversationUpdated = useCallback/);
+  assert.match(page, /onConversationUpdated=\{onConversationUpdated\}/);
+  assert.match(page, /setConversations\(\(current\) =>/);
+  assert.match(thread, /onConversationUpdated\?\.\(result\.conversation\)/);
+});

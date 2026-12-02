@@ -115,6 +115,16 @@ export default function SupportPage() {
     void loadConversations(true);
   };
 
+  const onConversationUpdated = useCallback((updatedConversation) => {
+    if (!updatedConversation?.id) return;
+    setConversations((current) => {
+      const exists = current.some((item) => item.id === updatedConversation.id);
+      return exists
+        ? current.map((item) => item.id === updatedConversation.id ? { ...item, ...updatedConversation } : item)
+        : [updatedConversation, ...current];
+    });
+  }, []);
+
   const selected = conversations.find((item) => item.id === selectedId) || null;
   const showThread = Boolean(selectedId) || creatingNew || conversations.length === 0;
 
@@ -173,6 +183,7 @@ export default function SupportPage() {
                 conversation={selected}
                 autoFocusReply={autoFocusReply}
                 onConversationCreated={onCreated}
+                onConversationUpdated={onConversationUpdated}
               />
             ) : (
               <div className="grid min-h-[min(72dvh,760px)] place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
