@@ -132,7 +132,7 @@ test('la boîte admin reçoit immédiatement les accusés de lecture et les chan
   assert.match(api, /responseConversationData/);
   assert.match(api, /conversation: serializeSupportConversation\(\{/);
   assert.match(api, /\[unreadField\]: false/);
-  assert.match(inbox, /onConversationUpdated=\{\(updatedConversation\)/);
+  assert.match(inbox, /onConversationUpdated=\{onConversationUpdated\}/);
   assert.match(inbox, /setItems\(\(current\) => current\.map/);
   assert.match(inbox, /setSelected\(\(current\) => current\?\.id === updatedConversation\.id/);
 });
