@@ -868,9 +868,9 @@ export function QuickCaptureCoordinator() {
               incomeDueDate: current.incomeDueDate || current.dueDate || '',
               incomeAvailableAsFunding: current.incomeAvailableAsFunding,
             }))} className={'flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-3 text-[11px] font-semibold ' + (draft.type === 'income' ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}><ArrowDownLeft size={14}/> Revenu</button>
-            <button type="button" onClick={() => setDraft((current) => ({ ...current, type: 'debt_borrowed', manualTypeOverride: true, categoryId: 'debt_borrowed', person: current.person || current.incomePerson || '', dueDate: current.incomeDueDate || current.dueDate || '' }))} className={'flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1 py-3 text-[10px] font-semibold ' + (draft.type === 'debt_borrowed' ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}><HandCoins size={14}/> Emprunt</button>
-            <button type="button" onClick={() => setDraft((current) => ({ ...current, type: 'bill', manualTypeOverride: true, categoryId: current.type === 'bill' ? current.categoryId : current.expenseCategoryId || 'other' }))} className={'flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-3 text-[11px] font-semibold ' + (draft.type === 'bill' ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}><ReceiptText size={14}/> Facture</button>
-            <button type="button" onClick={() => setDraft((current) => ({ ...current, type: 'debt_repayment', manualTypeOverride: true, categoryId: 'debt_repayment' }))} className={'flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-3 text-[10px] font-semibold ' + (draft.type === 'debt_repayment' ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}><HandCoins size={14}/> Rembourser</button>
+            <button type="button" onClick={() => setDraft((current) => ({ ...current, type: 'debt_borrowed', scope: 'personal', businessId: '', businessAccountId: '', manualTypeOverride: true, categoryId: 'debt_borrowed', person: current.person || current.incomePerson || '', dueDate: current.incomeDueDate || current.dueDate || '' }))} className={'flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1 py-3 text-[10px] font-semibold ' + (draft.type === 'debt_borrowed' ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}><HandCoins size={14}/> Emprunt</button>
+            <button type="button" onClick={() => setDraft((current) => ({ ...current, type: 'bill', scope: 'personal', businessId: '', businessAccountId: '', manualTypeOverride: true, categoryId: current.type === 'bill' ? current.categoryId : current.expenseCategoryId || 'other' }))} className={'flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-3 text-[11px] font-semibold ' + (draft.type === 'bill' ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}><ReceiptText size={14}/> Facture</button>
+            <button type="button" onClick={() => setDraft((current) => ({ ...current, type: 'debt_repayment', scope: 'personal', businessId: '', businessAccountId: '', manualTypeOverride: true, categoryId: 'debt_repayment' }))} className={'flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-3 text-[10px] font-semibold ' + (draft.type === 'debt_repayment' ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}><HandCoins size={14}/> Rembourser</button>
           </div>
           {draft.type === 'bill' && <label className="block text-xs font-semibold text-slate-700">Nom de la facture
             <input required maxLength={100} value={draft.billName || ''} onChange={(event) => setDraft((current) => ({ ...current, billName: event.target.value }))} placeholder="Ex. Facture ENEO" className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-normal"/>
@@ -878,6 +878,32 @@ export function QuickCaptureCoordinator() {
           <label className="block text-xs font-semibold text-slate-700">{draft.type === 'bill' ? 'Montant estimé (FCFA, facultatif)' : 'Montant (FCFA)'}
             <input type="number" inputMode="numeric" min="0" max="1000000000" step="1" required={draft.type !== 'bill'} value={draft.amount} onChange={(event) => setDraft((current) => ({ ...current, amount: event.target.value, isVariable: event.target.value === '' }))} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 px-3 text-base font-semibold text-slate-900 outline-none focus:border-emerald-600"/>
           </label>
+          {(draft.type === 'expense' || (draft.type === 'income' && draft.incomeFlowType === 'normal')) && <section className="space-y-2 rounded-xl border border-slate-200 p-3">
+            <p className="text-xs font-semibold text-slate-700">Enregistrer cette opération dans</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" aria-pressed={draft.scope !== 'business'} onClick={() => setDraft((current) => ({ ...current, scope: 'personal', businessId: '', businessAccountId: '' }))} className={'min-h-11 rounded-xl border px-3 py-2 text-xs font-semibold ' + (draft.scope !== 'business' ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}>Compte personnel</button>
+              <button type="button" aria-pressed={draft.scope === 'business'} onClick={() => { setDraft((current) => ({ ...current, scope: 'business' })); void loadBusinesses(); }} className={'min-h-11 rounded-xl border px-3 py-2 text-xs font-semibold ' + (draft.scope === 'business' ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}>Entreprise</button>
+            </div>
+            {draft.scope === 'business' && <>
+              <p className="text-[11px] leading-5 text-slate-500">L’opération sera enregistrée dans la trésorerie de l’entreprise choisie, sans modifier tes revenus ou dépenses personnels.</p>
+              <label className="block text-xs font-semibold text-slate-700">Entreprise
+                <select value={draft.businessId || ''} disabled={businessesLoading || !businesses.length} onChange={(event) => setDraft((current) => ({ ...current, businessId: event.target.value, businessAccountId: '' }))} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal disabled:bg-slate-50">
+                  <option value="">{businessesLoading ? 'Chargement des entreprises…' : 'Choisir une entreprise'}</option>
+                  {businesses.map((business) => <option key={business.id} value={business.id}>{business.name}</option>)}
+                </select>
+              </label>
+              {draft.businessId && <label className="block text-xs font-semibold text-slate-700">Caisse ou compte de l’entreprise
+                <select value={draft.businessAccountId || ''} disabled={Boolean(businessAccountsLoading[draft.businessId]) || !(businessAccounts[draft.businessId] || []).length} onChange={(event) => setDraft((current) => ({ ...current, businessAccountId: event.target.value }))} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal disabled:bg-slate-50">
+                  <option value="">{businessAccountsLoading[draft.businessId] ? 'Chargement des caisses…' : 'Choisir une caisse ou un compte'}</option>
+                  {(businessAccounts[draft.businessId] || []).map((account) => <option key={account.id} value={account.id}>{account.name}{Number.isFinite(Number(account.balance)) ? ' · ' + Number(account.balance).toLocaleString('fr-FR') + ' FCFA' : ''}</option>)}
+                </select>
+              </label>}
+              {businessesLoading && <p className="text-[10px] text-slate-500">Chargement de tes entreprises…</p>}
+              {draft.businessId && businessAccountsLoading[draft.businessId] && <p className="text-[10px] text-slate-500">Chargement des caisses et comptes actifs…</p>}
+              {businessOptionsError && <p role="alert" className="rounded-lg bg-amber-50 p-2 text-[10px] text-amber-800">{businessOptionsError}</p>}
+              {!businessesLoading && businessesLoaded && !businesses.length && <button type="button" onClick={() => { setBusinessesLoaded(false); void loadBusinesses(); }} className="text-[10px] font-semibold text-emerald-700 underline">Réessayer</button>}
+            </>}
+          </section>}
           {draft.type === 'debt_borrowed' && <>
              <label className="block text-xs font-semibold text-slate-700">Personne ou organisme qui t’a prêté
                <input required maxLength={100} value={draft.person || ''} onChange={(event) => setDraft((current) => ({ ...current, person: event.target.value }))} placeholder="Ex. Phinéas ou une banque" className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-normal"/>
@@ -897,7 +923,7 @@ export function QuickCaptureCoordinator() {
               {captureOptions.debts.map((debt) => <option key={debt.id} value={debt.id}>{debt.person || 'Créancier'} · reste {Number(debt.remaining || 0).toLocaleString('fr-FR')} FCFA{debt.dueDate ? ' · échéance ' + debt.dueDate : ''}</option>)}
             </select>
           </label>}
-          {(draft.type === 'expense' || draft.type === 'debt_repayment') && <label className="block text-xs font-semibold text-slate-700">Source du montant (facultatif)
+          {draft.scope !== 'business' && (draft.type === 'expense' || draft.type === 'debt_repayment') && <label className="block text-xs font-semibold text-slate-700">Source du montant (facultatif)
             <select value={draft.incomeSourceId || 'all'} disabled={!captureOptionsReady || optionsLoading} onChange={(event) => setDraft((current) => ({ ...current, incomeSourceId: event.target.value, incomeSourceName: '' }))} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal disabled:bg-slate-50 disabled:text-slate-400">
               <option value="all">{captureOptionsReady ? 'Répartir sur les revenus disponibles · ' + getAvailableIncomeTotal(captureOptions.incomes).toLocaleString('fr-FR') + ' FCFA' : 'Vérification des soldes en cours…'}</option>
               <option value="external">Solde externe / revenu non suivi</option>
@@ -916,6 +942,9 @@ export function QuickCaptureCoordinator() {
               setDraft((current) => ({
                 ...current,
                 incomeFlowType: flowType,
+                scope: flowType === 'normal' ? current.scope : 'personal',
+                businessId: flowType === 'normal' ? current.businessId : '',
+                businessAccountId: flowType === 'normal' ? current.businessAccountId : '',
                 categoryId: flowType === 'debt_borrowed' ? 'debt_borrowed' : flowType === 'repayment_received' ? 'debt_repayment_received' : 'other_income',
                 repaymentDebtId: flowType === 'repayment_received' ? current.repaymentDebtId : '',
               }));
