@@ -136,7 +136,9 @@ test('Quick Capture garde le compte personnel par défaut et route les écriture
   assert.match(route, /const scope = body\.scope === 'business' \? 'business' : 'personal'/);
   assert.match(route, /createBusinessTransaction\(uid, businessId/);
   assert.match(route, /accountId: businessAccountId/);
-  assert.match(route, /requestId: 'quick_' \+ idempotencyKey/);
+  assert.match(route, /const requestId = 'quick_' \+ idempotencyKey/);
+  assert.match(route, /note, supplierId, personId, partnerId, clientId, investmentName, requestId/);
+  assert.match(route, /requestId,/);
   assert.match(route, /scope === 'business'[\s\S]{0,550}scheduled/);
   assert.match(scheduler, /schedule\.scope === 'business'/);
   assert.match(scheduler, /requestId: 'schedule_' \+ occurrenceId/);
