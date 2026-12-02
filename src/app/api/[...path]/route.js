@@ -11767,6 +11767,11 @@ async function handleSupportMessages(request) {
       writes += 1;
     }
     if (writes > 0) await batch.commit();
+    const responseConversationData = {
+      ...conversation,
+      [unreadField]: false,
+      ...(writes > 0 ? { [adminMode ? 'lastSeenByAdminAt' : 'lastSeenByUserAt']: now } : {}),
+    };
 
     const messages = docs.map((document) => {
       const data = document.data() || {};
@@ -11793,7 +11798,10 @@ async function handleSupportMessages(request) {
     const onlineUntil = presenceData.onlineUntil?.toDate ? presenceData.onlineUntil.toDate().getTime() : Number(presenceData.onlineUntil || 0);
     return NextResponse.json({
       success: true,
-      conversation: serializeSupportConversation(conversationSnap),
+      conversation: serializeSupportConversation({
+        id: conversationSnap.id,
+        data: () => responseConversationData,
+      }),
       messages,
       reset: cursorMode === 'initial',
       cursorMode,

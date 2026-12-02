@@ -124,3 +124,15 @@ test('une réponse admin rouvre une conversation précédemment clôturée', () 
   assert.match(api, /Any new message reopens a previously closed thread/);
   assert.match(api, /status: 'open'/);
 });
+
+
+test('la boîte admin reçoit immédiatement les accusés de lecture et les changements de statut du fil', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  const inbox = read('src/components/admin/AdminSupportInbox.jsx');
+  assert.match(api, /responseConversationData/);
+  assert.match(api, /conversation: serializeSupportConversation\(\{/);
+  assert.match(api, /\[unreadField\]: false/);
+  assert.match(inbox, /onConversationUpdated=\{\(updatedConversation\)/);
+  assert.match(inbox, /setItems\(\(current\) => current\.map/);
+  assert.match(inbox, /setSelected\(\(current\) => current\?\.id === updatedConversation\.id/);
+});

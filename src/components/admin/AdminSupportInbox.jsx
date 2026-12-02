@@ -153,7 +153,21 @@ export function AdminSupportInbox({ api }) {
                 <p className="text-xs text-slate-500">Conversation sélectionnée · {selected?.userEmail || ''}</p>
                 {selected?.status !== 'closed' && <button type="button" onClick={closeConversation} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-600 hover:bg-slate-50">Clôturer la conversation</button>}
               </div>
-              <SupportThread key={selectedId} user={null} conversationId={selectedId} conversation={selected} adminMode apiOverride={api}/>
+              <SupportThread
+                key={selectedId}
+                user={null}
+                conversationId={selectedId}
+                conversation={selected}
+                adminMode
+                apiOverride={api}
+                onConversationUpdated={(updatedConversation) => {
+                  if (!updatedConversation?.id) return;
+                  setSelected((current) => current?.id === updatedConversation.id
+                    ? { ...current, ...updatedConversation } : updatedConversation);
+                  setItems((current) => current.map((item) => item.id === updatedConversation.id
+                    ? { ...item, ...updatedConversation } : item));
+                }}
+              />
             </>
           ) : (
             <div className="grid min-h-[420px] flex-1 place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center"><div><LifeBuoy size={34} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Choisis une conversation</p><p className="mt-1 text-xs text-slate-500">Les messages et les pièces jointes s’afficheront ici.</p></div></div>
