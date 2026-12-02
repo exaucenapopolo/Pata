@@ -16,6 +16,7 @@ import { getWithdrawalFundingSuggestion } from '@/lib/finance/cashWithdrawal.mjs
 import { subscribeProjects } from '@/lib/firestore/projects';
 import { subscribeBills } from '@/lib/firestore/bills';
 import { useCustomCategories } from '@/hooks/useCustomCategories';
+import { BUSINESS_EXPENSE_CATEGORIES, BUSINESS_INCOME_CATEGORIES } from '@/lib/business/categories.mjs';
 import { parseMobileMoneySms } from '@/lib/sms/parseMobileMoneySms.mjs';
 import { getAvailableSmsBillsForPayment, resolveSmsBillChoice, smsBillCategory } from '@/lib/sms/smsBillChoice.mjs';
 function normalizeDebtMatch(value) {
@@ -352,7 +353,9 @@ export function SmsImportCoordinator() {
       if (scope !== 'business' && !isIncome && !isCashWithdrawal && !isDebtRepayment && choice.expenseType === 'project' && !choice.projectId) {
         throw new Error('Choisis le projet concerné avant de confirmer.');
       }
-      const selectedCategories = isIncome ? allIncomeCategories : allExpenseCategories;
+      const selectedCategories = scope === 'business'
+        ? (isIncome ? BUSINESS_INCOME_CATEGORIES : BUSINESS_EXPENSE_CATEGORIES)
+        : (isIncome ? allIncomeCategories : allExpenseCategories);
       const selectedCategory = selectedCategories.find((category) => category.id === selectedCategoryId);
       const token = await user.getIdToken();
       const response = await fetch('/api/sms-import', {
@@ -451,9 +454,11 @@ export function SmsImportCoordinator() {
             const { billName, billType, billFrequency, billExpenseCategoryId } = resolveSmsBillChoice(item, choice);
             const selectedSmsBill = choice.recordBill ? getSelectedBillForSms(item, choice.billId, availableBills) : null;
             const label = item.provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money';
-            const baseCategories = incoming
-              ? allIncomeCategories.filter((category) => !['debt_borrowed', 'debt_repayment_received'].includes(category.id))
-              : allExpenseCategories.filter((category) => !['loan_given', 'debt_repayment'].includes(category.id));
+            const baseCategories = choice.scope === 'business'
+              ? (incoming ? BUSINESS_INCOME_CATEGORIES : BUSINESS_EXPENSE_CATEGORIES)
+              : incoming
+                ? allIncomeCategories.filter((category) => !['debt_borrowed', 'debt_repayment_received'].includes(category.id))
+                : allExpenseCategories.filter((category) => !['loan_given', 'debt_repayment'].includes(category.id));
             const selectedExpenseType = choice.expenseType || '';
             const debtCandidates = matchingDebtsForSms(item, debts);
             const repaymentOptions = availableRepaymentDebtsForSms(item, debts);
@@ -464,7 +469,7 @@ export function SmsImportCoordinator() {
             const categories = choice.scope === 'business' ? baseCategories : repaymentOptions.length > 0
               ? [...baseCategories, { id: repaymentCategoryId, label: incoming ? 'Remboursement reçu' : 'Remboursement de dette' }]
               : baseCategories;
-            const selectedCategoryId = choice.categoryId || (suggestedDebtId ? repaymentCategoryId : incoming ? 'other_income' : item.suggestedCategoryId || 'other');
+            const selectedCategoryId = choice.categoryId || (suggestedDebtId && choice.scope !== 'business' ? repaymentCategoryId : incoming ? (choice.scope === 'business' ? 'other_income' : 'other_income') : choice.scope === 'business' ? 'other' : item.suggestedCategoryId || 'other');
             const businessScopeAllowed = item.eventType !== 'withdrawal' && item.billPayment !== true && !choice.recordBill;
             const selectedBusinessAccounts = businessAccounts[choice.businessId] || [];
             const selectedDebtRepayment = !incoming && selectedCategoryId === 'debt_repayment';
