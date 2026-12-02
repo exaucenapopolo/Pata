@@ -23,7 +23,7 @@ export function useCustomCategories(type) {
     const defaults = type === 'goal' ? GOAL_CATEGORIES : type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
     return [
       ...defaults.map((c) => ({ ...c, isCustom: false })),
-      ...custom.map((c) => ({ ...c, isCustom: true })),
+      ...custom.map((c) => ({ ...c, label: c.label || c.name || c.id, isCustom: true })),
     ];
   }, [custom, type]);
 
