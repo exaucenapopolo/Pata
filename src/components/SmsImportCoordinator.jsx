@@ -15,7 +15,6 @@ import { useExpenses } from '@/hooks/useExpenses';
 import { getWithdrawalFundingSuggestion } from '@/lib/finance/cashWithdrawal.mjs';
 import { subscribeProjects } from '@/lib/firestore/projects';
 import { subscribeBills } from '@/lib/firestore/bills';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/constants';
 import { useCustomCategories } from '@/hooks/useCustomCategories';
 import { parseMobileMoneySms } from '@/lib/sms/parseMobileMoneySms.mjs';
 import { getAvailableSmsBillsForPayment, resolveSmsBillChoice, smsBillCategory } from '@/lib/sms/smsBillChoice.mjs';
@@ -347,10 +346,10 @@ export function SmsImportCoordinator() {
           }
         }
       }
-      if (!isIncome && !isCashWithdrawal && !isDebtRepayment && !['consumption', 'project', 'savings', 'investment'].includes(choice.expenseType || '')) {
+      if (scope !== 'business' && !isIncome && !isCashWithdrawal && !isDebtRepayment && !['consumption', 'project', 'savings', 'investment'].includes(choice.expenseType || '')) {
         throw new Error('Choisis la nature réelle de cette sortie avant de confirmer.');
       }
-      if (!isIncome && !isCashWithdrawal && !isDebtRepayment && choice.expenseType === 'project' && !choice.projectId) {
+      if (scope !== 'business' && !isIncome && !isCashWithdrawal && !isDebtRepayment && choice.expenseType === 'project' && !choice.projectId) {
         throw new Error('Choisis le projet concerné avant de confirmer.');
       }
       const selectedCategories = isIncome ? allIncomeCategories : allExpenseCategories;
@@ -462,7 +461,7 @@ export function SmsImportCoordinator() {
             const repaymentCategoryId = incoming ? 'debt_repayment_received' : 'debt_repayment';
             const withdrawalSuggestion = item.eventType === 'withdrawal' ? getWithdrawalFundingSuggestion(incomes, expenses, item.provider, item.amount) : null;
             const selectedWithdrawalSource = choice.withdrawalSourceIncomeId || withdrawalSuggestion?.defaultSourceId || 'external';
-            const categories = repaymentOptions.length > 0
+            const categories = choice.scope === 'business' ? baseCategories : repaymentOptions.length > 0
               ? [...baseCategories, { id: repaymentCategoryId, label: incoming ? 'Remboursement reçu' : 'Remboursement de dette' }]
               : baseCategories;
             const selectedCategoryId = choice.categoryId || (suggestedDebtId ? repaymentCategoryId : incoming ? 'other_income' : item.suggestedCategoryId || 'other');
@@ -542,6 +541,9 @@ export function SmsImportCoordinator() {
                       const defaults = resolveSmsBillChoice(item, choice);
                       updateChoice(item.id, {
                         recordBill: true,
+                        scope: 'personal',
+                        businessId: '',
+                        businessAccountId: '',
                         billName: defaults.billName,
                         billType: defaults.billType,
                         billFrequency: defaults.billFrequency,
@@ -649,7 +651,7 @@ export function SmsImportCoordinator() {
                     </p>
                   )}
                 </>}
-                {repaymentOptions.length > 0 && !choice.recordBill && <label className="mt-3 block rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">
+                {repaymentOptions.length > 0 && choice.scope !== 'business' && !choice.recordBill && <label className="mt-3 block rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">
                   {incoming ? 'Ce revenu correspond-il au remboursement d’une somme que tu avais prêtée ?' : 'Cette opération rembourse-t-elle une dette que tu as enregistrée ?'}
                   <select value={suggestedDebtId} onChange={(event) => updateChoice(item.id, { repaymentDebtId: event.target.value, categoryId: event.target.value ? repaymentCategoryId : (incoming ? 'other_income' : item.suggestedCategoryId || 'other') })} className="mt-2 h-10 w-full rounded-lg border border-emerald-200 bg-white px-3 text-sm font-normal text-slate-800">
                     <option value="">Non, ce n’est pas un remboursement</option>
@@ -659,7 +661,7 @@ export function SmsImportCoordinator() {
                     {debtCandidates.length > 0 ? 'Pata a repéré une correspondance possible. Vérifie le nom et le montant avant de confirmer.' : 'Tu peux choisir une dette active même si le nom du bénéficiaire n’est pas présent dans le message.'}
                   </span>
                 </label>}
-                {!incoming && item.eventType !== 'withdrawal' && !selectedDebtRepayment && !choice.recordBill && <label className="mt-3 block text-xs font-semibold text-slate-700">
+                {!incoming && item.eventType !== 'withdrawal' && choice.scope !== 'business' && !selectedDebtRepayment && !choice.recordBill && <label className="mt-3 block text-xs font-semibold text-slate-700">
                   Nature de la sortie
                   <select value={selectedExpenseType} onChange={(event) => updateChoice(item.id, { expenseType: event.target.value, projectId: '' })} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800">
                     <option value="">Choisir la nature réelle…</option>
