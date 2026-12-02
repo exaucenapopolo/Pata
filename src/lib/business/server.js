@@ -4,6 +4,7 @@ import { sendBusinessEmail, escapeEmailHtml } from '@/lib/email/resend';
 import { adminDb, adminAuth } from '@/lib/firebase/admin';
 import { isValidCloudinaryAvatarUrl } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { calculateBusinessCommitments, calculateBusinessLiquidity, calculateBusinessCashflowForecast, calculateBusinessReservePosition, allocateBusinessReceipt } from '@/lib/business/finance.mjs';
+import { BUSINESS_EXPENSE_CATEGORY_IDS, BUSINESS_INCOME_CATEGORY_IDS } from '@/lib/business/categories.mjs';
 
 const MAX_AMOUNT = 1_000_000_000;
 const RESOURCE_NAMES = new Set(['clients', 'suppliers', 'partners', 'contracts', 'obligations', 'invoices', 'budgets']);
@@ -312,6 +313,10 @@ function normalizeTransaction(input = {}) {
   const category = type === 'expense'
     ? normalizeBusinessCategory(input)
     : { categoryId: cleanText(input.categoryId || 'other_income', 80), categoryLabel: cleanText(input.categoryLabel || input.categoryId || 'Autres revenus', 80) };
+  const allowedCategoryIds = type === 'income' ? BUSINESS_INCOME_CATEGORY_IDS : BUSINESS_EXPENSE_CATEGORY_IDS;
+  if (!allowedCategoryIds.has(category.categoryId)) {
+    throw new BusinessError('Choisis une catégorie professionnelle valide pour cette opération.');
+  }
   const paymentMethod = cleanText(input.paymentMethod, 40);
   const note = cleanText(input.note, 500);
   const allowedMethods = ['cash', 'mtn_momo', 'orange_money', 'bank_transfer', 'card', 'other'];
