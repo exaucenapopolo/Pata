@@ -387,6 +387,14 @@ export function SmsImportCoordinator() {
       const investmentName = String(choice.investmentName || '').trim();
       const obligationId = String(choice.obligationId || '').trim();
       const businessInvoiceId = String(choice.businessInvoiceId || '').trim();
+      const selectedBillId = String(choice.billId || '').trim();
+      const selectedSmsBill = recordBill ? getSelectedBillForSms(item, selectedBillId, availableBills) : null;
+      const createNewBill = recordBill && selectedBillId === 'new';
+      const debtCandidates = matchingDebtsForSms(item, debts);
+      const repaymentDebtId = recordBill ? '' : (Object.prototype.hasOwnProperty.call(choice, 'repaymentDebtId') ? choice.repaymentDebtId : (debtCandidates.length === 1 ? debtCandidates[0].id : ''));
+      const selectedCategoryId = recordBill
+        ? (selectedSmsBill?.expenseCategoryId || billExpenseCategoryId)
+        : choice.categoryId || (isIncome ? 'other_income' : item.suggestedCategoryId || 'other');
       const isSupplierCategory = scope === 'business' && !isIncome
         && ['purchases', 'supplier_payment', 'stock_replenishment', 'raw_materials', 'subcontracting', 'professional_services', 'rent', 'utilities', 'transport', 'marketing', 'maintenance', 'office_supplies', 'insurance', 'travel', 'software', 'training', 'legal_accounting', 'equipment'].includes(selectedCategoryId);
       const isSupplierRequiredCategory = scope === 'business' && !isIncome
@@ -406,16 +414,8 @@ export function SmsImportCoordinator() {
       const selectedBusinessInvoices = (businessRecords.invoices || []).filter((row) =>
         ['unpaid', 'partial'].includes(String(row.status || '').toLowerCase())
           && Number(row.remaining ?? (Number(row.totalAmount || 0) - Number(row.amountPaid || 0))) > 0);
-      const selectedBillId = String(choice.billId || '').trim();
-      const selectedSmsBill = recordBill ? getSelectedBillForSms(item, selectedBillId, availableBills) : null;
-      const createNewBill = recordBill && selectedBillId === 'new';
       const withdrawalSuggestion = isCashWithdrawal ? getWithdrawalFundingSuggestion(incomes, expenses, item.provider, item.amount) : null;
       const withdrawalSourceIncomeId = isCashWithdrawal ? (choice.withdrawalSourceIncomeId || withdrawalSuggestion.defaultSourceId) : '';
-      const debtCandidates = matchingDebtsForSms(item, debts);
-      const repaymentDebtId = recordBill ? '' : (Object.prototype.hasOwnProperty.call(choice, 'repaymentDebtId') ? choice.repaymentDebtId : (debtCandidates.length === 1 ? debtCandidates[0].id : ''));
-      const selectedCategoryId = recordBill
-        ? (selectedSmsBill?.expenseCategoryId || billExpenseCategoryId)
-        : choice.categoryId || (isIncome ? 'other_income' : item.suggestedCategoryId || 'other');
       const isDebtRepayment = !isIncome && !isCashWithdrawal && !recordBill
         && (selectedCategoryId === 'debt_repayment' || Boolean(repaymentDebtId));
       const incomeSourceId = !isIncome && !isCashWithdrawal
