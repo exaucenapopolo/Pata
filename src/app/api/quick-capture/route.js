@@ -4,6 +4,7 @@ import { adminAuth, adminDb } from '@/lib/firebase/admin';
 import { createExpenseForUser, executeAITool } from '@/lib/ai/financialTools';
 import { parseQuickCapture } from '@/lib/quickCapture/parser.mjs';
 import { buildIncomeBudgetRecommendation } from '@/lib/finance/incomeBudgetRecommendation.mjs';
+import { createBusinessTransaction, getBusinessContext } from '@/lib/business/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,6 +41,34 @@ function cleanText(value, max = 100) {
 function normalizePersonName(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('fr-CM').replace(/[^a-z0-9]+/g, ' ').trim();
 }
+async function assertBusinessDestination(uid, businessId, accountId) {
+  const safeBusinessId = cleanText(businessId, 150);
+  const safeAccountId = cleanText(accountId, 80);
+  if (!safeBusinessId || safeBusinessId.includes('/') || !safeAccountId || safeAccountId.includes('/')) {
+    const error = new Error('Choisis une entreprise et une caisse ou un compte professionnel valide.');
+    error.status = 400;
+    throw error;
+  }
+  const context = await getBusinessContext(uid, safeBusinessId);
+  if (!context.premiumActive) {
+    const error = new Error('Un abonnement Pata Premium actif est nécessaire pour enregistrer dans une entreprise.');
+    error.status = 403;
+    throw error;
+  }
+  if (context.business.status === 'archived' || !['owner', 'admin', 'finance', 'manager'].includes(context.role)) {
+    const error = new Error('Tu ne disposes pas des droits nécessaires pour enregistrer dans cette entreprise.');
+    error.status = 403;
+    throw error;
+  }
+  const accountSnap = await context.businessRef.collection('accounts').doc(safeAccountId).get();
+  if (!accountSnap.exists || accountSnap.data()?.active === false) {
+    const error = new Error('La caisse ou le compte choisi est introuvable ou désactivé.');
+    error.status = 400;
+    throw error;
+  }
+  return { businessId: safeBusinessId, accountId: safeAccountId };
+}
+
 async function isAllowedCategory(userRef, categoryId, type, builtIns) {
   const id = String(categoryId || '').trim();
   if (!id || id.includes('/')) return false;
@@ -104,6 +133,10 @@ export async function POST(request) {
     const amountValue = parsed?.amount ?? body.amount;
     const amount = amountValue == null || amountValue === '' ? null : Number(amountValue);
     const categoryId = String(parsed?.categoryId ?? body.categoryId ?? '').trim();
+    const scope = body.scope === 'business' ? 'business' : 'personal';
+    const businessId = cleanText(body.businessId || '', 150);
+    const businessAccountId = cleanText(body.businessAccountId || '', 80);
+    const categoryLabel = cleanText(body.categoryLabel || categoryId, 80);
     const date = String(parsed?.date ?? body.date ?? doualaToday()).trim();
     const note = cleanText(parsed?.note ?? body.note ?? '', 250);
     const dueDate = String(parsed?.dueDate ?? body.dueDate ?? '').trim();
@@ -119,6 +152,18 @@ export async function POST(request) {
     if (!profileSnap.exists) return errorResponse('Profil Pata introuvable.', 404);
     if (!isPremium(profileSnap.data() || {})) return errorResponse('Pata Quick Capture est réservé aux abonnés Premium. Aucune opération n’a été enregistrée.', 403);
 
+      if (scope === 'business') {
+        if (!['expense', 'income'].includes(type)
+          || (type === 'income' && (body.incomeFlowType || 'normal') !== 'normal')) {
+          return errorResponse('Le compte entreprise prend en charge les dépenses et revenus ordinaires. Les dettes, prêts et remboursements conservent leur suivi personnel.', 400);
+        }
+        if (!businessId || !businessAccountId) return errorResponse('Choisis l’entreprise et la caisse ou le compte professionnel.', 400);
+        try {
+          await assertBusinessDestination(uid, businessId, businessAccountId);
+        } catch (businessError) {
+          return errorResponse(businessError.message, businessError.status || 400);
+        }
+      }
     if (parsed?.isScheduled === true || body.isScheduled === true) {
       if (!['expense', 'income', 'loan_given', 'debt_borrowed', 'debt_repayment'].includes(type)) {
         return errorResponse('La programmation rapide est disponible pour les dépenses, les revenus, les emprunts, les prêts accordés et les remboursements de dette.', 422, { needsReview: true, recognized: parsed });
@@ -187,6 +232,7 @@ export async function POST(request) {
         incomeSourceName: 'Toutes les sources disponibles',
         flowType: type === 'loan_given' ? 'loan_given' : type === 'debt_borrowed' ? 'debt_borrowed' : type === 'debt_repayment' ? 'repayment' : 'normal',
         ...(type === 'debt_borrowed' ? { availableAsFunding: body.incomeAvailableAsFunding === true } : {}),
+        ...(scope === 'business' ? { scope: 'business', businessId, businessAccountId, categoryLabel, paymentMethod: 'other' } : {}),
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       };
@@ -199,6 +245,45 @@ export async function POST(request) {
           ? 'Ton opération et sa récurrence ont été programmées. Pata les enregistrera à chaque échéance.'
           : 'Ton opération a été programmée. Elle sera enregistrée à la date prévue.',
         recognized: { ...parsed, scheduled: true, scheduleDate: date, recurrenceEnabled: recurring, frequency: recurring ? frequency : null },
+      });
+    }
+
+    if (scope === 'business') {
+      if (!['expense', 'income'].includes(type)
+        || (type === 'income' && (body.incomeFlowType || 'normal') !== 'normal')) {
+        return errorResponse('Le compte entreprise prend en charge les dépenses et revenus ordinaires. Les dettes, prêts et factures conservent leur suivi personnel.', 400);
+      }
+      if (!businessId || !businessAccountId) {
+        return errorResponse('Choisis l’entreprise et la caisse ou le compte professionnel avant de confirmer.', 400);
+      }
+      const allowed = type === 'expense'
+        ? await isAllowedCategory(userRef, categoryId, 'expense', EXPENSE_CATEGORIES)
+        : await isAllowedCategory(userRef, categoryId, 'income', INCOME_CATEGORIES);
+      if (!allowed) return errorResponse('La catégorie choisie ne fait pas partie de tes catégories enregistrées.', 400);
+      const source = cleanText(parsed?.source || body.source || '', 120);
+      if (type === 'income' && !source) return errorResponse('Indique la source de ce revenu.', 400);
+      const title = source || note || categoryLabel || categoryId;
+      const result = await createBusinessTransaction(uid, businessId, {
+        type,
+        amount,
+        date,
+        title,
+        source: title,
+        categoryId,
+        categoryLabel,
+        accountId: businessAccountId,
+        paymentMethod: cleanText(body.paymentMethod || 'other', 40),
+        note,
+        requestId: 'quick_' + idempotencyKey,
+      });
+      return NextResponse.json({
+        success: true,
+        business: true,
+        businessId,
+        businessTransactionId: result.id,
+        operationId: result.id,
+        duplicate: result.duplicate === true,
+        recognized: makeRecognized(parsed || { type, amount, categoryId, date, source: title }),
       });
     }
 
@@ -532,9 +617,9 @@ export async function POST(request) {
     });
   } catch (caught) {
     const message = caught?.message || 'Impossible d’enregistrer cette opération rapide.';
-    const status = /session|token|auth/i.test(message) ? 401
+    const status = Number(caught?.status) || (/session|token|auth/i.test(message) ? 401
       : /premium|abonnement/i.test(message) ? 403
-      : /montant|catégorie|date|source|choisis|indique|valide|fonds insuffisants|budget/i.test(message) ? 400 : 500;
+      : /montant|catégorie|date|source|choisis|indique|valide|fonds insuffisants|budget|entreprise|compte professionnel|caisse|droits/i.test(message) ? 400 : 500);
     console.error('[PATA QUICK CAPTURE]', message);
     return errorResponse(message, status);
   }
