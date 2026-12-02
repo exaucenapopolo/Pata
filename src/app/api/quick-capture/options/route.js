@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase/admin';
 import { AggregateField, FieldValue } from 'firebase-admin/firestore';
+import { normalizeCategoryType } from '@/lib/categories/categoryType.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -133,7 +134,8 @@ export async function GET(request) {
         return {
           id: doc.id,
           name: String(data.name || data.label || '').trim().slice(0, 100),
-          type: String(data.type || ''),
+          label: String(data.name || data.label || '').trim().slice(0, 100),
+          type: normalizeCategoryType(data.type),
         };
       })
       .filter((category) => category.name && ['expense', 'income'].includes(category.type));
