@@ -120,3 +120,33 @@ test('Quick Capture expose le libellé des catégories personnalisées dans le s
   assert.match(component, /label: item\.label \|\| item\.name \|\| item\.id, isCustom: true/);
   assert.match(component, /categories\.map\(\(category\) => <option key=\{category\.id\} value=\{category\.id\}>\{category\.label\}<\/option>\)/);
 });
+
+
+test('Quick Capture garde le compte personnel par défaut et route les écritures ordinaires vers une entreprise et une caisse', () => {
+  const component = read('src/components/QuickCaptureCoordinator.jsx');
+  const route = read('src/app/api/quick-capture/route.js');
+  const scheduler = read('src/app/api/scheduled-transactions/process/route.js');
+
+  assert.match(component, /scope: 'personal'/);
+  assert.match(component, /Compte personnel/);
+  assert.match(component, /Entreprise/);
+  assert.match(component, /Caisse ou compte de l’entreprise/);
+  assert.match(component, /scope: draft\.scope === 'business' \? 'business' : 'personal'/);
+  assert.match(component, /businessAccountId: String\(payload\.businessAccountId \|\| ''\)/);
+  assert.match(route, /const scope = body\.scope === 'business' \? 'business' : 'personal'/);
+  assert.match(route, /createBusinessTransaction\(uid, businessId/);
+  assert.match(route, /accountId: businessAccountId/);
+  assert.match(route, /requestId: 'quick_' \+ idempotencyKey/);
+  assert.match(route, /scope === 'business'[\s\S]{0,550}scheduled/);
+  assert.match(scheduler, /schedule\.scope === 'business'/);
+  assert.match(scheduler, /requestId: 'schedule_' \+ occurrenceId/);
+});
+
+test('Quick Capture ne modifie pas les soldes personnels quand l’opération est envoyée à une entreprise', () => {
+  const component = read('src/components/QuickCaptureCoordinator.jsx');
+  const route = read('src/app/api/quick-capture/route.js');
+
+  assert.match(component, /draft\.scope !== 'business' && draft\.type !== 'bill'/);
+  assert.match(component, /if \(draft\.scope !== 'business'\) window\.dispatchEvent/);
+  assert.match(route, /return NextResponse\.json\(\{[\s\S]{0,160}business: true/);
+});
