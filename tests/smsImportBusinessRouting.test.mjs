@@ -24,7 +24,7 @@ test('les entrées et sorties SMS ordinaires sont enregistrées dans le registre
   assert.match(route, /requestId: 'sms_' \+ ref\.id/);
   assert.match(route, /business: true/);
   assert.match(route, /\/businesses\/['"]? \+ encodeURIComponent\(effectiveBusinessId\)/);
-  assert.match(route, /isAllowedBusinessCategory\(userRef, categoryId, operationType\)/);
+  assert.match(route, /isAllowedBusinessCategory\(categoryId, operationType\)/);
 });
 
 test('les retraits, factures et remboursements gardent leur traitement personnel spécifique', () => {
@@ -42,4 +42,29 @@ test('le choix entreprise d’un import reste stable lors d’une nouvelle tenta
   assert.match(route, /const effectiveScope = item\.scope === 'business' \? 'business' : scope/);
   assert.match(route, /const effectiveBusinessId = item\.scope === 'business' \? String\(item\.businessId \|\| ''\) : businessId/);
   assert.match(route, /const effectiveBusinessAccountId = item\.scope === 'business' \? String\(item\.businessAccountId \|\| ''\) : businessAccountId/);
+});
+
+
+test('les catégories professionnelles sont indépendantes des catégories personnelles', () => {
+  const catalog = read('src/lib/business/categories.mjs');
+  const sms = read('src/components/SmsImportCoordinator.jsx');
+  const manual = read('src/app/(app)/businesses/[businessId]/page.jsx');
+  const server = read('src/lib/business/server.js');
+  assert.match(catalog, /stock_replenishment/);
+  assert.match(catalog, /supplier_payment/);
+  assert.match(catalog, /professional_services/);
+  assert.match(catalog, /BUSINESS_INCOME_CATEGORIES/);
+  assert.match(sms, /choice\.scope === 'business'[\s\S]{0,180}BUSINESS_EXPENSE_CATEGORIES/);
+  assert.match(sms, /scope === 'business'[\s\S]{0,120}BUSINESS_INCOME_CATEGORIES/);
+  assert.match(manual, /transactionForm\.type==='expense'\?BUSINESS_EXPENSE_CATEGORIES:BUSINESS_INCOME_CATEGORIES/);
+  assert.match(server, /allowedCategoryIds\.has\(category\.categoryId\)/);
+  assert.doesNotMatch(sms, /choice\.scope === 'business'[\s\S]{0,300}allExpenseCategories/);
+});
+
+test('le bouton flottant identifie clairement le chat du service client', () => {
+  const launcher = read('src/components/support/SupportLauncher.jsx');
+  assert.match(launcher, /MessageCircle/);
+  assert.match(launcher, /Besoin d’aide \?/);
+  assert.match(launcher, /Écrire au service client/);
+  assert.match(launcher, /rounded-2xl/);
 });
