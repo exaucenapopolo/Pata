@@ -23,3 +23,12 @@ test('les fenêtres de l’équipe restent accessibles au-dessus du clavier et d
   assert.match(teamPage, /overflow-y-auto overscroll-contain/);
   assert.match(teamPage, /pb-\[calc\(env\(safe-area-inset-bottom\)\+\.5rem\)\]/);
 });
+
+
+test('les modales entreprise restent ancrées à la fenêtre et accessibles avec les zones système', () => {
+  const animation = styles.match(/@keyframes pata-screen-in\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  assert.doesNotMatch(animation, /transform\s*:/, 'une transformation persistante du conteneur peut enfermer les éléments fixed');
+  assert.match(styles, /\.business-workspace \.fixed\.inset-0 > form,[\s\S]*?max-height: calc\(100dvh - env\(safe-area-inset-top\) - env\(safe-area-inset-bottom\) - 1rem\)/);
+  assert.match(styles, /overscroll-behavior: contain;/);
+  assert.match(businessPage, /fixed inset-0 z-\[100\]/);
+});
