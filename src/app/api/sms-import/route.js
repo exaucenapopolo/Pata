@@ -3,6 +3,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { adminAuth, adminDb, adminMessaging } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { createExpenseForUser } from '@/lib/ai/financialTools';
+import { createBusinessTransaction } from '@/lib/business/server';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/constants';
 import { normalizeSmsBillPayment } from '@/lib/bills/smsBillPayment.mjs';
 import { sendPataEmail, renderPataEmail, escapeEmailHtml } from '@/lib/email/resend';
 import { sendPataWebPush } from '@/lib/notifications/webPush.mjs';
@@ -15,6 +17,15 @@ export const dynamic = 'force-dynamic';
 const PREMIUM_PRICE = 2500;
 const PROVIDERS = new Set(['mtn_momo', 'orange_money']);
 const EVENT_TYPES = new Set(['receive', 'send', 'payment', 'withdrawal']);
+
+async function isAllowedBusinessCategory(userRef, categoryId, type) {
+  const id = String(categoryId || '').trim();
+  if (!id || id.includes('/')) return false;
+  const builtins = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  if (builtins.some((category) => category.id === id)) return true;
+  const custom = await userRef.collection('categories').doc(id).get();
+  return custom.exists && custom.data()?.type === type;
+}
 
 function responseError(message, status = 400, extra = {}) {
   return NextResponse.json({ success: false, error: message, ...extra }, { status });
@@ -813,6 +824,10 @@ export async function POST(request) {
     if (action === 'confirm') {
       const ref = transactionRef(uid, body.id);
       const operationType = String(body.operationType || '');
+      const scope = body.scope === 'business' ? 'business' : 'personal';
+      const businessId = String(body.businessId || '').trim().slice(0, 150);
+      const businessAccountId = String(body.businessAccountId || '').trim().slice(0, 80);
+      const categoryLabel = String(body.categoryLabel || '').trim().slice(0, 80);
       let categoryId = String(body.categoryId || '').trim().slice(0, 80);
       const repaymentDebtId = String(body.repaymentDebtId || '').trim().slice(0, 150);
       const incomeSourceId = String(body.incomeSourceId || 'external').trim().slice(0, 150);
@@ -869,6 +884,15 @@ export async function POST(request) {
           throw new Error('Cette opération ne peut plus être confirmée.');
         }
         if (item.direction === 'income' && operationType !== 'income') throw new Error('Cette transaction est une réception : elle doit être enregistrée comme revenu.');
+        if (scope === 'business') {
+          if (item.eventType === 'withdrawal' || item.direction === 'withdrawal') throw new Error('Un retrait Mobile Money est un transfert vers les espèces et reste dans le parcours personnel.');
+          if (recordBill || item.billPayment === true || repaymentDebtId || categoryId === 'debt_repayment' || categoryId === 'debt_repayment_received') {
+            throw new Error('Les factures et remboursements de dettes doivent rester dans leurs parcours personnels.');
+          }
+          if (!businessId || businessId.includes('/') || !businessAccountId || businessAccountId.includes('/')) {
+            throw new Error('Choisis une entreprise et une caisse ou un compte professionnel valide.');
+          }
+        }
         if (item.direction !== 'income' && operationType !== 'expense') throw new Error('Cette transaction est une sortie : elle doit être enregistrée comme dépense.');
         if ((recordBill || (item.billPayment === true && item.billId && item.billDueDate))
           && (item.direction !== 'expense' || item.eventType === 'withdrawal' || repaymentDebtId)) {
@@ -927,9 +951,10 @@ export async function POST(request) {
           ...(repaymentDebtId ? { repaymentDebtId, flowType: operationType === 'income' ? 'repayment_received' : 'repayment' } : {}),
           ...(item.eventType === 'withdrawal' ? { withdrawalSourceIncomeId, cashWithdrawalProvider: item.provider, flowType: 'cash_withdrawal' } : {}),
           ...(operationType === 'expense' && item.eventType !== 'withdrawal' ? { incomeSourceId } : {}),
+          ...(scope === 'business' ? { scope, businessId, businessAccountId } : { scope: 'personal', businessId: '', businessAccountId: '' }),
           processingAt: FieldValue.serverTimestamp(),
         });
-        return { duplicate: false, item, profile, billDetails, existingBillId: useExistingBill ? selectedBillId : '', billDueDate: useExistingBill ? selectedBillDueDate : '', categoryId: effectiveCategoryId };
+        return { duplicate: false, item, profile, billDetails, existingBillId: useExistingBill ? selectedBillId : '', billDueDate: useExistingBill ? selectedBillDueDate : '', categoryId: effectiveCategoryId, scope, businessId, businessAccountId };
       });
 
       if (claim.duplicate) return NextResponse.json({ success: true, duplicate: true, operationId: claim.item.operationId || null });
@@ -954,6 +979,10 @@ export async function POST(request) {
         internet: 'Télécom / Internet', airtime: 'Airtime / Crédit téléphone', debt_repayment: 'Remboursement de dette', health: 'Santé', leisure: 'Loisirs',
         investment: 'Investissement', contribution: 'Cotisation', savings: 'Épargne', other: 'Autres dépenses',
       };
+      if (scope === 'business' && !(await isAllowedBusinessCategory(userRef, categoryId, operationType))) {
+        await ref.update({ status: 'PENDING', processingAt: FieldValue.delete() });
+        return responseError('La catégorie sélectionnée n’est plus disponible dans ton compte.', 400);
+      }
       const payload = isExpense
         ? {
             amount: item.amount,
@@ -992,7 +1021,23 @@ export async function POST(request) {
       let operationResponse;
       let operationResult;
       try {
-        if (claim.existingBillId) {
+        if (scope === 'business') {
+          const businessResult = await createBusinessTransaction(uid, businessId, {
+            type: operationType,
+            amount: item.amount,
+            date: item.date,
+            title: note,
+            source: providerName,
+            categoryId,
+            categoryLabel: categoryLabel || categoryLabels[categoryId] || (isExpense ? 'Autres dépenses' : 'Autres revenus'),
+            accountId: businessAccountId,
+            paymentMethod: item.provider,
+            note,
+            requestId: 'sms_' + ref.id,
+          });
+          operationResponse = { ok: true, status: 201 };
+          operationResult = { ...businessResult, success: true, id: businessResult.id };
+        } else if (claim.existingBillId) {
           const billPaymentResponse = await fetch(new URL('/api/bills/pay', request.url), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: request.headers.get('authorization') || '' },
@@ -1084,9 +1129,13 @@ export async function POST(request) {
           return responseError('La sortie a été enregistrée de façon sécurisée, mais le rappel de facture doit être finalisé : ' + (billError.message || 'réessaie la confirmation.'), 503);
         }
       }
-      const target = billId ? '/bills' : (isExpense ? '/expenses?highlight=' : '/income?highlight=') + encodeURIComponent(operationId);
+      const target = scope === 'business'
+        ? '/businesses/' + encodeURIComponent(businessId)
+        : billId ? '/bills' : (isExpense ? '/expenses?highlight=' : '/income?highlight=') + encodeURIComponent(operationId);
       await ref.update({
         status: 'CONFIRMED', operationType, categoryId, operationId, target,
+        scope,
+        ...(scope === 'business' ? { businessId, businessAccountId } : {}),
         ...(billId ? { billPayment: true, billId } : {}),
         ...(isExpense ? { expenseType: effectiveExpenseType, projectId: effectiveExpenseType === 'project' ? projectId : null } : {}),
         confirmedAt: FieldValue.serverTimestamp(), lastError: FieldValue.delete(),
@@ -1115,6 +1164,7 @@ export async function POST(request) {
       await ref.set({ notificationStatus: notificationResult, notificationUpdatedAt: FieldValue.serverTimestamp() }, { merge: true });
       return NextResponse.json({
         success: true, operationId, target,
+        ...(scope === 'business' ? { business: true, businessId, businessAccountId } : {}),
         ...(billId ? { billId } : {}),
         ...(alreadyPaid ? { alreadyPaid: true } : {}),
         ...(operationResult.budgetRecommendation ? { budgetRecommendation: operationResult.budgetRecommendation } : {}),
