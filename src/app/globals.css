@@ -47,9 +47,11 @@ main { min-width: 0; }
 main h1, main h2, main h3 { letter-spacing: -.025em; }
 ::selection { background: #d1fae5; color: #064b38; }
 
+/* Ne pas transformer le conteneur de page : les fenêtres fixed des espaces
+   entreprise doivent rester ancrées à l'écran, surtout sur mobile. */
 @keyframes pata-screen-in {
-  from { opacity: .72; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: .72; }
+  to { opacity: 1; }
 }
 @keyframes pata-soft-in {
   from { opacity: 0; transform: translateY(6px); }
@@ -250,5 +252,25 @@ html.dark .text-\[\#075b43\], html.dark .text-\[\#0b5c46\] { color: #8ed6b3 !imp
   .business-workspace form button[type='submit'] {
     min-height: 44px;
     width: 100%;
+  }
+}
+
+/* Fenêtres entreprise : feuille mobile, zones système et défilement interne. */
+@media (max-width: 479px) {
+  .business-workspace .fixed.inset-0 {
+    align-items: flex-end;
+    justify-content: center;
+    padding: max(.5rem, env(safe-area-inset-top)) .5rem max(.5rem, env(safe-area-inset-bottom));
+  }
+  .business-workspace .fixed.inset-0 > form,
+  .business-workspace .fixed.inset-0 > section {
+    box-sizing: border-box;
+    width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1rem);
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
   }
 }
