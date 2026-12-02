@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, LifeBuoy, Loader2, MessageSquarePlus, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { SupportThread } from '@/components/support/SupportThread';
-import { isSupportAdminEmail } from '@/lib/support/policy.mjs';
+import { AdminSupportInbox } from '@/components/admin/AdminSupportInbox';
 
 const dateLabel = (value) => {
   if (!value) return '';
@@ -20,8 +20,9 @@ export default function SupportPage() {
   const [requestedId, setRequestedId] = useState('');
   const [autoFocusReply, setAutoFocusReply] = useState(false);
   const [conversations, setConversations] = useState([]);
-  const [selectedId, setSelectedId] = useState(requestedId);
+  const [selectedId, setSelectedId] = useState('');
   const [creatingNew, setCreatingNew] = useState(false);
+  const [supportStaff, setSupportStaff] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -42,6 +43,7 @@ export default function SupportPage() {
     const response = await fetch('/api/' + path, {
       method,
       cache: 'no-store',
+      credentials: 'same-origin',
       headers: {
         Authorization: 'Bearer ' + token,
         ...(body ? { 'Content-Type': 'application/json' } : {}),
@@ -58,6 +60,13 @@ export default function SupportPage() {
     if (!quiet) setLoading(true);
     try {
       const result = await api('support/conversations?limit=30');
+      if (result.adminMode === true) {
+        setSupportStaff(true);
+        setConversations([]);
+        setError('');
+        return;
+      }
+      setSupportStaff(false);
       const next = result.conversations || [];
       setConversations(next);
       setSelectedId((current) => requestedId || current || next[0]?.id || '');
@@ -70,32 +79,27 @@ export default function SupportPage() {
   }, [api, requestedId, user]);
 
   useEffect(() => {
-    if (!authLoading && !user) {
+    if (authLoading) return;
+    if (!user) {
       setLoading(false);
       return;
     }
-    if (!authLoading && user && isSupportAdminEmail(user.email)) {
-      const conversation = new URLSearchParams(window.location.search).get('conversation');
-      router.replace('/admin?tab=support' + (conversation ? '&conversation=' + encodeURIComponent(conversation) : ''));
-      return;
-    }
-    if (user && !isSupportAdminEmail(user.email)) void loadConversations();
-  }, [authLoading, user, router, loadConversations]);
+    void loadConversations();
+  }, [authLoading, user, loadConversations]);
 
   useEffect(() => {
-    if (!user || isSupportAdminEmail(user.email)) return undefined;
+    if (!user || supportStaff) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void loadConversations(true);
     }, 30000);
     return () => window.clearInterval(timer);
-  }, [user, loadConversations]);
+  }, [user, supportStaff, loadConversations]);
 
   useEffect(() => {
-    if (requestedId) {
-      setSelectedId(requestedId);
-      setCreatingNew(false);
-    }
-  }, [requestedId]);
+    if (!requestedId || supportStaff) return;
+    setSelectedId(requestedId);
+    setCreatingNew(false);
+  }, [requestedId, supportStaff]);
 
   const selectConversation = (id) => {
     setSelectedId(id);
@@ -115,16 +119,6 @@ export default function SupportPage() {
     void loadConversations(true);
   };
 
-  const onConversationUpdated = useCallback((updatedConversation) => {
-    if (!updatedConversation?.id) return;
-    setConversations((current) => {
-      const exists = current.some((item) => item.id === updatedConversation.id);
-      return exists
-        ? current.map((item) => item.id === updatedConversation.id ? { ...item, ...updatedConversation } : item)
-        : [updatedConversation, ...current];
-    });
-  }, []);
-
   const selected = conversations.find((item) => item.id === selectedId) || null;
   const showThread = Boolean(selectedId) || creatingNew || conversations.length === 0;
 
@@ -142,6 +136,16 @@ export default function SupportPage() {
           <Link href="/login?next=%2Fsupport" className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#0b5c46] text-sm font-semibold text-white">Se connecter</Link>
           <Link href="/" className="mt-3 inline-flex text-xs font-semibold text-slate-500 hover:text-slate-800">Retour à Pata</Link>
         </section>
+      </main>
+    );
+  }
+
+  if (supportStaff) {
+    return (
+      <main className="min-h-[100dvh] bg-[#f2f7f3] px-2 py-3 sm:px-5 sm:py-5">
+        <div className="mx-auto w-full max-w-[1500px]">
+          <AdminSupportInbox api={api} user={user} embedded />
+        </div>
       </main>
     );
   }
@@ -165,7 +169,7 @@ export default function SupportPage() {
             <div className="max-h-[60dvh] space-y-1 overflow-y-auto p-2">
               {conversations.map((item) => (
                 <button key={item.id} type="button" onClick={() => selectConversation(item.id)} className={'w-full rounded-xl border p-3 text-left ' + (selectedId === item.id ? 'border-[#b9d9c5] bg-[#eff7f1]' : 'border-transparent hover:bg-slate-50')}>
-                  <span className="flex items-center justify-between gap-2"><strong className="text-xs text-slate-800">{item.status === 'closed' ? 'Conversation clôturée' : 'Assistance Pata'}</strong>{item.unreadForUser && <span className="h-2.5 w-2.5 rounded-full bg-[#0b8f61]"/>}</span>
+                  <span className="flex items-center justify-between gap-2"><strong className="text-xs text-slate-800">{item.status === 'closed' ? 'Conversation clôturée' : 'Assistance Pata'}</strong>{item.unreadForUser && <span className="h-2.5 w-2.5 rounded-full bg-[#0b8f61]'/>}</span>
                   <span className="mt-1 block line-clamp-2 text-[11px] leading-4 text-slate-500">{item.lastMessagePreview || 'Démarrer la conversation'}</span>
                   <span className="mt-2 block text-[9px] text-slate-400">{dateLabel(item.updatedAt)}</span>
                 </button>
@@ -173,18 +177,10 @@ export default function SupportPage() {
               {!conversations.length && <div className="px-4 py-7 text-center"><ShieldCheck size={24} className="mx-auto text-slate-300"/><p className="mt-2 text-xs font-semibold text-slate-600">Aucun échange pour le moment</p><p className="mt-1 text-[10px] text-slate-400">Écris-nous pour démarrer.</p></div>}
             </div>
           </aside>
-          <div className={selectedId && conversations.length ? 'block' : 'block'}>
+          <div className="block">
             {error && <p role="alert" className="mb-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</p>}
             {showThread ? (
-              <SupportThread
-                key={selectedId || 'new-support-conversation'}
-                user={user}
-                conversationId={selectedId}
-                conversation={selected}
-                autoFocusReply={autoFocusReply}
-                onConversationCreated={onCreated}
-                onConversationUpdated={onConversationUpdated}
-              />
+              <SupportThread key={selectedId || 'new-support-conversation'} user={user} conversationId={selectedId} conversation={selected} autoFocusReply={autoFocusReply} onConversationCreated={onCreated}/>
             ) : (
               <div className="grid min-h-[min(72dvh,760px)] place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
                 <div><LifeBuoy size={32} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Comment pouvons-nous t’aider ?</p><p className="mt-1 text-xs text-slate-500">Choisis une conversation ou démarre un nouvel échange.</p><button type="button" onClick={() => selectConversation('')} className="mt-4 rounded-xl bg-[#0b5c46] px-4 py-2.5 text-xs font-semibold text-white">Écrire au support</button></div>

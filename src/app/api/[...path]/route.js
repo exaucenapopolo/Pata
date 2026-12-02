@@ -26,7 +26,7 @@ import { sanitizeNotificationReply } from '@/lib/ai/notificationFormat.mjs';
 import { buildHelpKnowledgeContext } from '@/lib/ai/helpKnowledge.mjs';
 import { computeGoalPlan, GOAL_LATE_PENALTY_RATE, GOAL_PENALTY_EFFECTIVE_DATE } from '@/lib/goalCalc';
 import { isValidCloudinaryAvatarUrl } from '@/lib/profile/cloudinaryAvatar.mjs';
-import { SUPPORT_ADMIN_EMAIL, isSupportAdminEmail, sanitizeSupportAttachments, sanitizeSupportText, buildSupportPreview } from '@/lib/support/policy.mjs';
+import { SUPPORT_ADMIN_EMAIL, sanitizeSupportAttachments, sanitizeSupportText, buildSupportPreview } from '@/lib/support/policy.mjs';
 import { processFapshiBusinessPayment } from '@/lib/business/server';
 import { COTISATION_CHAT_PACK_PRICE, COTISATION_CHAT_PACK_SIZE, summarizeCotisationChatQuota, consumeCotisationChatQuota, sanitizeCotisationChatMessage, cotisationChatExpiry } from '@/lib/cotisations/chatPolicy.mjs';
 import {
@@ -11597,11 +11597,32 @@ function verifySupportNotificationReplyToken(value, uid, conversationId) {
   }
 }
 
-async function requireSupportAdmin(request) {
+function getSupportOwnerEmail() {
+  return String(process.env.PATA_ADMIN_EMAIL || SUPPORT_ADMIN_EMAIL || '').trim().toLowerCase();
+}
+
+function normalizeSupportStaffEmail(value) {
+  return String(value || '').trim().toLowerCase().slice(0, 180);
+}
+
+function supportStaffDocumentId(email) {
+  return createHash('sha256').update(normalizeSupportStaffEmail(email)).digest('hex');
+}
+
+async function getSupportStaffContext(decoded) {
+  const email = normalizeSupportStaffEmail(decoded?.email);
+  if (!email) return null;
+  if (email === getSupportOwnerEmail()) return { role: 'owner', email, uid: String(decoded.uid || '') };
+  const staffSnap = await adminDb.collection('supportStaff').doc(supportStaffDocumentId(email)).get();
+  const staff = staffSnap.exists ? staffSnap.data() || {} : {};
+  if (staff.status !== 'active' || normalizeSupportStaffEmail(staff.email) !== email) return null;
+  return { role: 'agent', email, uid: String(decoded.uid || ''), staffId: staffSnap.id };
+}
+
+async function requireSupportOwnerAdmin(request) {
   const decoded = await requireAdmin(request);
-  const account = await adminAuth.getUser(decoded.uid);
-  if (!isSupportAdminEmail(account.email)) {
-    throw new Error('Ce compte ne possède pas les droits du service client.');
+  if (normalizeSupportStaffEmail(decoded.email) !== getSupportOwnerEmail()) {
+    throw new Error('Seul le compte administrateur principal peut valider les accès au support.');
   }
   return decoded;
 }
@@ -11649,7 +11670,6 @@ async function persistSupportNotification(recipientRef, recipientProfile, { titl
     read: false,
     createdAt: FieldValue.serverTimestamp(),
   }, { merge: true }).catch((error) => console.warn('[PATA SUPPORT NOTIFICATION RECORD]', error?.message || error));
-
   try {
     const result = await sendPataPushToUser(recipientRef, {
       title,
@@ -11673,18 +11693,14 @@ async function persistSupportNotification(recipientRef, recipientProfile, { titl
 async function handleSupportConversations(request) {
   try {
     const decoded = await authenticate(request);
-    const adminMode = isSupportAdminEmail(decoded.email);
-    if (adminMode) await requireSupportAdmin(request);
+    const staffContext = await getSupportStaffContext(decoded);
+    const adminMode = Boolean(staffContext);
     const url = new URL(request.url);
     const limit = Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 30));
     const collection = adminDb.collection('supportConversations');
-    let snapshot;
-    if (adminMode) {
-      snapshot = await collection.orderBy('updatedAt', 'desc').limit(limit).get();
-    } else {
-      // Une lecture bornée, sans charger les messages, garde le coût Firestore prévisible.
-      snapshot = await collection.where('userId', '==', decoded.uid).limit(50).get();
-    }
+    const snapshot = adminMode
+      ? await collection.orderBy('updatedAt', 'desc').limit(limit).get()
+      : await collection.where('userId', '==', decoded.uid).limit(50).get();
     const conversations = snapshot.docs.map(serializeSupportConversation)
       .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))
       .slice(0, limit);
@@ -11693,6 +11709,7 @@ async function handleSupportConversations(request) {
       conversations,
       unreadCount: conversations.filter((item) => adminMode ? item.unreadForAdmin : item.unreadForUser).length,
       adminMode,
+      staffRole: staffContext?.role || null,
     });
   } catch (error) {
     return errorResponse(error.message || 'Impossible de charger les conversations du support.', 401);
@@ -11702,8 +11719,7 @@ async function handleSupportConversations(request) {
 async function handleSupportMessages(request) {
   try {
     const decoded = await authenticate(request);
-    const adminMode = isSupportAdminEmail(decoded.email);
-    if (adminMode) await requireSupportAdmin(request);
+    const adminMode = Boolean(await getSupportStaffContext(decoded));
     const url = new URL(request.url);
     const conversationId = supportConversationId(url.searchParams.get('conversationId'));
     const conversationRef = adminDb.collection('supportConversations').doc(conversationId);
@@ -11715,11 +11731,8 @@ async function handleSupportMessages(request) {
     const messagesRef = conversationRef.collection('messages');
     const afterId = String(url.searchParams.get('afterId') || '').trim().slice(0, 150);
     const afterCreatedAt = String(url.searchParams.get('afterCreatedAt') || '').trim();
-    const beforeId = String(url.searchParams.get('beforeId') || '').trim().slice(0, 150);
-    const beforeCreatedAt = String(url.searchParams.get('beforeCreatedAt') || '').trim();
-    if (afterId && beforeId) return errorResponse('Choisis un seul sens de pagination.', 400);
     let snapshot;
-    let cursorMode = 'initial';
+    const reset = !afterId;
     if (afterId) {
       const timestampMatch = afterCreatedAt.match(/^(\d{1,12}):(\d{1,9})$/);
       if (!timestampMatch) return errorResponse('Repère de message invalide. Actualise la conversation.', 400);
@@ -11727,31 +11740,18 @@ async function handleSupportMessages(request) {
       snapshot = await messagesRef.orderBy('createdAt', 'asc')
         .orderBy(FieldPath.documentId(), 'asc')
         .startAfter(cursorTimestamp, afterId).limit(50).get();
-      cursorMode = 'after';
-    } else if (beforeId) {
-      const timestampMatch = beforeCreatedAt.match(/^(\d{1,12}):(\d{1,9})$/);
-      if (!timestampMatch) return errorResponse('Repère d’historique invalide. Recharge la conversation.', 400);
-      const cursorTimestamp = new Timestamp(Number(timestampMatch[1]), Number(timestampMatch[2]));
-      snapshot = await messagesRef.orderBy('createdAt', 'desc')
-        .orderBy(FieldPath.documentId(), 'desc')
-        .startAfter(cursorTimestamp, beforeId).limit(50).get();
-      cursorMode = 'before';
     } else {
-      snapshot = await messagesRef.orderBy('createdAt', 'desc')
-        .orderBy(FieldPath.documentId(), 'desc').limit(50).get();
+      snapshot = await messagesRef.orderBy('createdAt', 'desc').limit(50).get();
     }
     const docs = [...snapshot.docs];
-    if (cursorMode !== 'after') docs.reverse();
+    if (reset) docs.reverse();
     const now = Timestamp.now();
     const batch = adminDb.batch();
     let readChanges = 0;
     docs.forEach((document) => {
       const data = document.data() || {};
       if (data.senderRole !== (adminMode ? 'admin' : 'user') && !data.readAt) {
-        batch.update(document.ref, {
-          deliveredAt: data.deliveredAt || now,
-          readAt: now,
-        });
+        batch.update(document.ref, { deliveredAt: data.deliveredAt || now, readAt: now });
         readChanges += 1;
         data.deliveredAt = data.deliveredAt || now;
         data.readAt = now;
@@ -11767,11 +11767,6 @@ async function handleSupportMessages(request) {
       writes += 1;
     }
     if (writes > 0) await batch.commit();
-    const responseConversationData = {
-      ...conversation,
-      [unreadField]: false,
-      ...(writes > 0 ? { [adminMode ? 'lastSeenByAdminAt' : 'lastSeenByUserAt']: now } : {}),
-    };
 
     const messages = docs.map((document) => {
       const data = document.data() || {};
@@ -11793,27 +11788,17 @@ async function handleSupportMessages(request) {
     });
     const lastDocument = docs[docs.length - 1];
     const lastTimestamp = lastDocument?.data()?.createdAt;
-    const presenceSnap = await adminDb.collection('supportPresence').doc('admin').get().catch(() => null);
-    const presenceData = presenceSnap?.exists ? presenceSnap.data() || {} : {};
+    const presenceSnap = await adminDb.collection('supportPresence').where('onlineUntil', '>', Date.now()).limit(1).get().catch(() => null);
+    const presenceData = presenceSnap?.docs?.[0]?.data() || {};
     const onlineUntil = presenceData.onlineUntil?.toDate ? presenceData.onlineUntil.toDate().getTime() : Number(presenceData.onlineUntil || 0);
     return NextResponse.json({
       success: true,
-      conversation: serializeSupportConversation({
-        id: conversationSnap.id,
-        data: () => responseConversationData,
-      }),
+      conversation: serializeSupportConversation(conversationSnap),
       messages,
-      reset: cursorMode === 'initial',
-      cursorMode,
-      firstMessageId: docs[0]?.id || '',
-      firstMessageCursor: docs[0]?.data()?.createdAt?.seconds != null && docs[0]?.data()?.createdAt?.nanoseconds != null
-        ? String(docs[0].data().createdAt.seconds) + ':' + String(docs[0].data().createdAt.nanoseconds) : '',
-      hasMoreBefore: cursorMode !== 'after' && snapshot.size === 50,
-      lastMessageId: cursorMode === 'before' ? '' : (lastDocument?.id || afterId),
-      lastMessageCursor: cursorMode === 'before' ? '' : (
-        lastTimestamp?.seconds != null && lastTimestamp?.nanoseconds != null
-          ? String(lastTimestamp.seconds) + ':' + String(lastTimestamp.nanoseconds) : afterCreatedAt
-      ),
+      reset,
+      lastMessageId: lastDocument?.id || afterId,
+      lastMessageCursor: lastTimestamp?.seconds != null && lastTimestamp?.nanoseconds != null
+        ? String(lastTimestamp.seconds) + ':' + String(lastTimestamp.nanoseconds) : afterCreatedAt,
       adminOnline: onlineUntil > Date.now(),
       serverTime: new Date().toISOString(),
       changedReadReceipts: readChanges,
@@ -11823,16 +11808,156 @@ async function handleSupportMessages(request) {
   }
 }
 
+async function handleSupportUserLookup(request) {
+  try {
+    const decoded = await authenticate(request);
+    if (!(await getSupportStaffContext(decoded))) return errorResponse('Accès réservé à l’équipe du support.', 403);
+    const email = normalizeSupportStaffEmail(new URL(request.url).searchParams.get('email'));
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return errorResponse('Saisis une adresse e-mail valide pour retrouver un compte Pata.', 400);
+    }
+    const account = await adminAuth.getUserByEmail(email).catch(() => null);
+    if (!account) return NextResponse.json({ success: true, user: null });
+    const profileSnap = await adminDb.collection('users').doc(account.uid).get().catch(() => null);
+    const profile = profileSnap?.exists ? profileSnap.data() || {} : {};
+    return NextResponse.json({
+      success: true,
+      user: {
+        id: account.uid,
+        displayName: String(profile.displayName || account.displayName || email.split('@')[0]).slice(0, 100),
+        email: normalizeSupportStaffEmail(account.email || email),
+      },
+    });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de rechercher ce compte.', 400);
+  }
+}
+
+async function handleSupportTeamRequest(request) {
+  try {
+    const decoded = await authenticate(request);
+    if (!(await getSupportStaffContext(decoded))) return errorResponse('Seuls les membres du support peuvent proposer un nouvel agent.', 403);
+    const body = await request.json();
+    const email = normalizeSupportStaffEmail(body.email);
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return errorResponse('Saisis une adresse e-mail valide.', 400);
+    if (email === getSupportOwnerEmail()) return errorResponse('Cette adresse est déjà celle de l’administrateur principal.', 400);
+
+    const staffRef = adminDb.collection('supportStaff').doc(supportStaffDocumentId(email));
+    const requestRef = adminDb.collection('supportStaffRequests').doc(supportStaffDocumentId(email));
+    const staffSnap = await staffRef.get();
+    if (staffSnap.exists && staffSnap.data()?.status === 'active') return errorResponse('Cette personne dispose déjà d’un accès au support.', 409);
+    const profileSnap = await adminDb.collection('users').doc(decoded.uid).get().catch(() => null);
+    const actorProfile = profileSnap?.exists ? profileSnap.data() || {} : {};
+    let alreadyPending = false;
+    await adminDb.runTransaction(async (transaction) => {
+      const currentSnap = await transaction.get(requestRef);
+      const current = currentSnap.exists ? currentSnap.data() || {} : {};
+      if (current.status === 'pending') {
+        alreadyPending = true;
+        return;
+      }
+      transaction.set(requestRef, {
+        email,
+        status: 'pending',
+        requestedByUid: decoded.uid,
+        requestedByEmail: normalizeSupportStaffEmail(decoded.email),
+        requestedByName: String(actorProfile.displayName || decoded.name || decoded.email || 'Équipe support').slice(0, 100),
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    });
+    if (alreadyPending) return NextResponse.json({ success: true, pending: true, message: 'Une demande pour cette adresse est déjà en attente.' });
+
+    const safe = (value) => String(value || '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+    try {
+      await sendPataEmail({
+        to: getSupportOwnerEmail(),
+        subject: 'Pata · Demande d’accès à l’équipe support',
+        html: '<div style="font-family:Arial,sans-serif;color:#17231f;max-width:600px;margin:auto;padding:24px"><p style="color:#0b5c46;font-weight:700">PATA · ÉQUIPE SUPPORT</p><h2>Nouvelle demande d’accès</h2><p><strong>Adresse proposée :</strong> ' + safe(email) + '</p><p><strong>Demandée par :</strong> ' + safe(actorProfile.displayName || decoded.email || 'Un membre du support') + '</p><p>Ouvre l’espace administrateur puis l’onglet Service client pour accepter ou refuser cette demande.</p><p><a href="' + getPataAppUrl(request) + '/admin?tab=support" style="display:inline-block;padding:13px 18px;background:#0b5c46;color:#fff;text-decoration:none;border-radius:8px;font-weight:700">Examiner la demande</a></p></div>',
+        idempotencyKey: 'pata-support-staff-request-' + supportStaffDocumentId(email),
+      });
+    } catch (emailError) {
+      console.warn('[PATA SUPPORT STAFF REQUEST EMAIL]', emailError?.message || emailError);
+    }
+    return NextResponse.json({ success: true, pending: true, message: 'Demande envoyée. L’administrateur principal doit confirmer cet accès.' });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible d’envoyer la demande d’ajout.', 400);
+  }
+}
+
+async function handleAdminSupportTeamRequests(request) {
+  try {
+    await requireSupportOwnerAdmin(request);
+    const snapshot = await adminDb.collection('supportStaffRequests').where('status', '==', 'pending').limit(50).get();
+    const requests = snapshot.docs.map((document) => {
+      const data = document.data() || {};
+      return {
+        id: document.id,
+        email: normalizeSupportStaffEmail(data.email),
+        requestedByEmail: normalizeSupportStaffEmail(data.requestedByEmail),
+        requestedByName: String(data.requestedByName || 'Membre du support').slice(0, 100),
+        createdAt: supportTimestamp(data.createdAt),
+      };
+    }).sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0));
+    return NextResponse.json({ success: true, requests });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de charger les demandes de l’équipe support.', 401);
+  }
+}
+
+async function handleAdminSupportTeamRequestDecision(request) {
+  try {
+    const decoded = await requireSupportOwnerAdmin(request);
+    const body = await request.json();
+    const requestId = String(body.requestId || '').trim();
+    if (!/^[a-f0-9]{64}$/.test(requestId)) return errorResponse('Demande d’accès invalide.', 400);
+    const requestRef = adminDb.collection('supportStaffRequests').doc(requestId);
+    const action = new URL(request.url).pathname.endsWith('/approve') ? 'approved' : 'rejected';
+    await adminDb.runTransaction(async (transaction) => {
+      const requestSnap = await transaction.get(requestRef);
+      if (!requestSnap.exists) throw new Error('Cette demande n’existe plus.');
+      const data = requestSnap.data() || {};
+      if (data.status !== 'pending') throw new Error('Cette demande a déjà été traitée.');
+      const email = normalizeSupportStaffEmail(data.email);
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email === getSupportOwnerEmail()) {
+        throw new Error('L’adresse e-mail de cette demande n’est pas valide.');
+      }
+      if (action === 'approved') {
+        const staffRef = adminDb.collection('supportStaff').doc(supportStaffDocumentId(email));
+        transaction.set(staffRef, {
+          email,
+          status: 'active',
+          approvedByUid: decoded.uid,
+          approvedByEmail: normalizeSupportStaffEmail(decoded.email),
+          approvedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+      }
+      transaction.set(requestRef, {
+        status: action,
+        decidedByUid: decoded.uid,
+        decidedByEmail: normalizeSupportStaffEmail(decoded.email),
+        decidedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    });
+    return NextResponse.json({ success: true, status: action });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de traiter cette demande.', 400);
+  }
+}
+
 async function handleSupportSend(request) {
   try {
     const decoded = await authenticate(request);
-    const adminMode = isSupportAdminEmail(decoded.email);
+    const staffContext = await getSupportStaffContext(decoded);
+    const adminMode = Boolean(staffContext);
     const body = await request.json();
     const conversationIdInput = String(body.conversationId || '').trim();
-    const notificationReplyAuthorized = adminMode
-      && verifySupportNotificationReplyToken(body.supportReplyToken, decoded.uid, conversationIdInput);
-    if (adminMode && !notificationReplyAuthorized) await requireSupportAdmin(request);
-    if (adminMode && !conversationIdInput) return errorResponse('Sélectionne une conversation avant de répondre.', 400);
+    const targetUserIdInput = adminMode ? String(body.targetUserId || '').trim().slice(0, 150) : '';
+    if (adminMode && !conversationIdInput && !targetUserIdInput) return errorResponse('Choisis un utilisateur avant de démarrer une conversation.', 400);
+    if (!adminMode && body.targetUserId) return errorResponse('Tu ne peux pas démarrer une conversation au nom d’un autre compte.', 403);
+
     const text = sanitizeSupportText(body.text);
     const attachments = sanitizeSupportAttachments(body.attachments);
     if (!text && !attachments.length) return errorResponse('Écris un message ou joins un fichier avant de l’envoyer.', 400);
@@ -11841,11 +11966,11 @@ async function handleSupportSend(request) {
     const profileSnap = await profileRef.get();
     const profile = profileSnap.exists ? profileSnap.data() || {} : {};
     const clientMessageId = String(body.clientMessageId || '').trim().slice(0, 100);
-    if (clientMessageId && !/^[A-Za-z0-9_-]{8,100}$/.test(clientMessageId)) {
-      return errorResponse('Identifiant de message invalide.', 400);
-    }
+    if (clientMessageId && !/^[A-Za-z0-9_-]{8,100}$/.test(clientMessageId)) return errorResponse('Identifiant de message invalide.', 400);
     const generatedConversationId = !conversationIdInput && clientMessageId
-      ? createHash('sha256').update(decoded.uid + ':support-conversation:' + clientMessageId).digest('hex')
+      ? createHash('sha256').update(adminMode
+        ? decoded.uid + ':' + targetUserIdInput + ':support-conversation:' + clientMessageId
+        : decoded.uid + ':support-conversation:' + clientMessageId).digest('hex')
       : '';
     const conversationRef = conversationIdInput
       ? adminDb.collection('supportConversations').doc(supportConversationId(conversationIdInput))
@@ -11853,14 +11978,14 @@ async function handleSupportSend(request) {
         ? adminDb.collection('supportConversations').doc(generatedConversationId)
         : adminDb.collection('supportConversations').doc();
     const messagesRef = conversationRef.collection('messages');
-    const messageDocumentId = clientMessageId
-      ? createHash('sha256').update(decoded.uid + ':' + clientMessageId).digest('hex')
-      : '';
+    const messageDocumentId = clientMessageId ? createHash('sha256').update(decoded.uid + ':' + clientMessageId).digest('hex') : '';
     const messageRef = messageDocumentId ? messagesRef.doc(messageDocumentId) : messagesRef.doc();
     const now = Timestamp.now();
     const role = adminMode ? 'admin' : 'user';
-    const senderName = adminMode ? 'NAPOPOLO EXAUCE' : String(profile.displayName || decoded.name || 'Utilisateur Pata').trim().slice(0, 100);
-    const actorEmail = String(decoded.email || profile.email || '').trim().toLowerCase();
+    const actorEmail = normalizeSupportStaffEmail(decoded.email || profile.email || '');
+    const senderName = adminMode
+      ? String(profile.displayName || decoded.name || (staffContext.role === 'owner' ? 'NAPOPOLO EXAUCE' : actorEmail.split('@')[0]) || 'Support Pata').trim().slice(0, 100)
+      : String(profile.displayName || decoded.name || 'Utilisateur Pata').trim().slice(0, 100);
     const preview = buildSupportPreview(text, attachments);
     const conversationData = await adminDb.runTransaction(async (transaction) => {
       const currentSnap = await transaction.get(conversationRef);
@@ -11869,30 +11994,24 @@ async function handleSupportSend(request) {
       const existingMessageSnap = clientMessageId ? await transaction.get(messageRef) : null;
       if (existingMessageSnap?.exists) {
         const existingMessage = existingMessageSnap.data() || {};
-        if (existingMessage.senderUid !== decoded.uid || existingMessage.senderRole !== role) {
-          throw new Error('Cet identifiant de message a déjà été utilisé.');
-        }
-        return {
-          ...current,
-          id: conversationRef.id,
-          duplicate: true,
-          existingMessage,
-        };
+        if (existingMessage.senderUid !== decoded.uid || existingMessage.senderRole !== role) throw new Error('Cet identifiant de message a déjà été utilisé.');
+        return { ...current, id: conversationRef.id, duplicate: true, existingMessage };
       }
-      if (conversationIdInput && !adminMode && current.userId !== decoded.uid) {
-        throw new Error('Tu n’as pas accès à cette conversation.');
-      }
-      const targetUid = adminMode ? String(current.userId || '') : decoded.uid;
+      if (conversationIdInput && !adminMode && current.userId !== decoded.uid) throw new Error('Tu n’as pas accès à cette conversation.');
+      const targetUid = adminMode ? String(current.userId || targetUserIdInput) : decoded.uid;
       if (!targetUid) throw new Error('Compte utilisateur associé à cette conversation introuvable.');
+      if (adminMode && !conversationIdInput && currentSnap.exists && String(current.userId || '') !== targetUid) {
+        throw new Error('Cette conversation existe déjà pour un autre compte.');
+      }
       const userProfileSnap = adminMode ? await transaction.get(adminDb.collection('users').doc(targetUid)) : profileSnap;
+      if (adminMode && !userProfileSnap.exists) throw new Error('Le profil de cet utilisateur est introuvable.');
       const userProfile = userProfileSnap?.exists ? userProfileSnap.data() || {} : {};
       const unreadForAdmin = role === 'user';
       const unreadForUser = role === 'admin';
       const next = {
         userId: targetUid,
         userName: String(current.userName || userProfile.displayName || 'Utilisateur Pata').slice(0, 100),
-        userEmail: String(current.userEmail || (adminMode ? '' : actorEmail) || userProfile.email || '').slice(0, 180),
-        // Any new message reopens a previously closed thread so it returns to the active inbox.
+        userEmail: String(current.userEmail || (adminMode ? userProfile.email || '' : actorEmail) || userProfile.email || '').slice(0, 180),
         status: 'open',
         lastMessagePreview: preview,
         lastMessageSender: role,
@@ -11915,15 +12034,7 @@ async function handleSupportSend(request) {
         deliveredAt: null,
         readAt: null,
       });
-      return {
-        ...current,
-        ...next,
-        id: conversationRef.id,
-        targetUid,
-        userProfile,
-        userName: next.userName,
-        userEmail: next.userEmail,
-      };
+      return { ...current, ...next, id: conversationRef.id, targetUid, userProfile, userName: next.userName, userEmail: next.userEmail };
     });
 
     if (conversationData.duplicate) {
@@ -11944,46 +12055,43 @@ async function handleSupportSend(request) {
           deliveredAt: supportTimestamp(existing.deliveredAt),
           notificationSentAt: supportTimestamp(existing.notificationSentAt),
           readAt: supportTimestamp(existing.readAt),
-          cursor: createdAt?.seconds != null && createdAt?.nanoseconds != null
-            ? String(createdAt.seconds) + ':' + String(createdAt.nanoseconds) : '',
+          cursor: createdAt?.seconds != null && createdAt?.nanoseconds != null ? String(createdAt.seconds) + ':' + String(createdAt.nanoseconds) : '',
         },
       });
     }
 
-    const recipientUid = adminMode ? conversationData.userId : '';
-    let recipientRef = adminMode
-      ? adminDb.collection('users').doc(recipientUid)
-      : null;
-    let recipientProfile = {};
-    if (adminMode) {
-      const recipientSnap = await recipientRef.get();
-      recipientProfile = recipientSnap.exists ? recipientSnap.data() || {} : {};
-    } else {
-      // L’UID Firebase du propriétaire est résolu à partir de son adresse exacte.
-      const adminAccount = await adminAuth.getUserByEmail(SUPPORT_ADMIN_EMAIL);
-      recipientRef = adminDb.collection('users').doc(adminAccount.uid);
-      const adminSnap = await recipientRef.get();
-      recipientProfile = adminSnap.exists ? adminSnap.data() || {} : {};
-    }
-
-    const bodyPreview = preview || 'Une pièce jointe a été envoyée.';
     let notificationDelivered = false;
     if (!adminMode) {
-      notificationDelivered = await persistSupportNotification(recipientRef, recipientProfile, {
-        title: conversationIdInput ? 'Nouveau message au support Pata' : 'Nouvelle demande de support',
-        body: String(senderName + ' : ' + bodyPreview).slice(0, 220),
-        conversationId: conversationRef.id,
-        messageId: messageRef.id,
-        nativeReplyToken: createSupportNotificationReplyToken(recipientRef.id, conversationRef.id),
-        nativeReplyTokenRequired: true,
-      }, request);
+      const staffEmails = new Set([getSupportOwnerEmail()]);
+      const agentsSnap = await adminDb.collection('supportStaff').where('status', '==', 'active').limit(50).get().catch(() => null);
+      (agentsSnap?.docs || []).forEach((document) => {
+        const email = normalizeSupportStaffEmail(document.data()?.email);
+        if (email) staffEmails.add(email);
+      });
+      const notificationResults = await Promise.all([...staffEmails].map(async (email) => {
+        const account = await adminAuth.getUserByEmail(email).catch(() => null);
+        if (!account) return false;
+        const recipientRef = adminDb.collection('users').doc(account.uid);
+        const recipientSnap = await recipientRef.get().catch(() => null);
+        if (!recipientSnap?.exists) return false;
+        return persistSupportNotification(recipientRef, recipientSnap.data() || {}, {
+          title: conversationIdInput ? 'Nouveau message au support Pata' : 'Nouvelle demande de support',
+          body: String(senderName + ' : ' + (preview || 'Une pièce jointe a été envoyée.')).slice(0, 220),
+          conversationId: conversationRef.id,
+          messageId: messageRef.id,
+          nativeReplyToken: createSupportNotificationReplyToken(account.uid, conversationRef.id),
+          nativeReplyTokenRequired: true,
+        }, request);
+      }));
+      notificationDelivered = notificationResults.some(Boolean);
+
       if (!conversationIdInput) {
         try {
           const safe = (value) => String(value || '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
           const appUrl = getPataAppUrl(request);
-          const html = '<div style="font-family:Arial,sans-serif;color:#17231f;max-width:600px;margin:auto;padding:24px"><p style="color:#0b5c46;font-weight:700">PATA · SERVICE CLIENT</p><h2>Nouvelle conversation de support</h2><p><strong>Client :</strong> ' + safe(conversationData.userName) + '</p><p><strong>E-mail :</strong> ' + safe(conversationData.userEmail) + '</p><div style="background:#f3f7f4;padding:16px;border-radius:12px;white-space:pre-wrap">' + safe(text || 'Le client a joint un fichier.') + '</div><p>Pièces jointes : ' + attachments.length + '</p><p><a href="' + appUrl + '/admin?tab=support&conversation=' + encodeURIComponent(conversationRef.id) + '" style="display:inline-block;padding:13px 18px;background:#0b5c46;color:#fff;text-decoration:none;border-radius:8px;font-weight:700">Ouvrir la conversation</a></p><p style="color:#64748b;font-size:12px">Cette alerte est envoyée uniquement au démarrage d’une nouvelle conversation.</p></div>';
+          const html = '<div style="font-family:Arial,sans-serif;color:#17231f;max-width:600px;margin:auto;padding:24px"><p style="color:#0b5c46;font-weight:700">PATA · SERVICE CLIENT</p><h2>Nouvelle conversation de support</h2><p><strong>Client :</strong> ' + safe(conversationData.userName) + '</p><p><strong>E-mail :</strong> ' + safe(conversationData.userEmail) + '</p><div style="background:#f3f7f4;padding:16px;border-radius:12px;white-space:pre-wrap">' + safe(text || 'Le client a joint un fichier.') + '</div><p>Pièces jointes : ' + attachments.length + '</p><p><a href="' + appUrl + '/support?conversation=' + encodeURIComponent(conversationRef.id) + '" style="display:inline-block;padding:13px 18px;background:#0b5c46;color:#fff;text-decoration:none;border-radius:8px;font-weight:700">Ouvrir la conversation</a></p><p style="color:#64748b;font-size:12px">Cette alerte est envoyée uniquement au démarrage d’une nouvelle conversation.</p></div>';
           await sendPataEmail({
-            to: SUPPORT_ADMIN_EMAIL,
+            to: getSupportOwnerEmail(),
             subject: 'Pata · Nouvelle demande de support de ' + String(conversationData.userName || 'un utilisateur').slice(0, 80),
             html,
             idempotencyKey: 'pata-support-new-' + conversationRef.id,
@@ -11993,19 +12101,20 @@ async function handleSupportSend(request) {
         }
       }
     } else {
-      notificationDelivered = await persistSupportNotification(recipientRef, recipientProfile, {
+      const recipientRef = adminDb.collection('users').doc(String(conversationData.userId || ''));
+      const recipientSnap = await recipientRef.get().catch(() => null);
+      notificationDelivered = await persistSupportNotification(recipientRef, recipientSnap?.exists ? recipientSnap.data() || {} : {}, {
         title: 'Réponse du service client Pata',
-        body: String(bodyPreview).slice(0, 220),
+        body: String(preview || 'Une pièce jointe a été envoyée.').slice(0, 220),
         conversationId: conversationRef.id,
         messageId: messageRef.id,
       }, request);
     }
 
     if (notificationDelivered) {
-      // Provider acceptance is not proof that the recipient's device received the push.
-      await messageRef.set({ notificationSentAt: FieldValue.serverTimestamp() }, { merge: true }).catch((error) => console.warn('[PATA SUPPORT NOTIFICATION SENT]', error?.message || error));
+      await messageRef.set({ notificationSentAt: FieldValue.serverTimestamp() }, { merge: true })
+        .catch((error) => console.warn('[PATA SUPPORT NOTIFICATION SENT]', error?.message || error));
     }
-
     return NextResponse.json({
       success: true,
       conversation: serializeSupportConversation({ id: conversationRef.id, data: () => conversationData }),
@@ -12032,16 +12141,18 @@ async function handleSupportPresence(request) {
   try {
     const decoded = await authenticate(request);
     if (request.method === 'POST') {
-      await requireSupportAdmin(request);
-      const presenceRef = adminDb.collection('supportPresence').doc('admin');
-      await presenceRef.set({
+      const staffContext = await getSupportStaffContext(decoded);
+      if (!staffContext) return errorResponse('Accès réservé à l’équipe du support.', 403);
+      await adminDb.collection('supportPresence').doc(decoded.uid).set({
         uid: decoded.uid,
+        email: staffContext.email,
+        role: staffContext.role,
         onlineUntil: Date.now() + 90000,
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
     }
-    const snapshot = await adminDb.collection('supportPresence').doc('admin').get();
-    const data = snapshot.exists ? snapshot.data() || {} : {};
+    const snapshot = await adminDb.collection('supportPresence').where('onlineUntil', '>', Date.now()).limit(1).get();
+    const data = snapshot.docs[0]?.data() || {};
     const onlineUntil = Number(data.onlineUntil || 0);
     return NextResponse.json({ success: true, online: onlineUntil > Date.now(), onlineUntil });
   } catch (error) {
@@ -12051,7 +12162,8 @@ async function handleSupportPresence(request) {
 
 async function handleSupportClose(request) {
   try {
-    await requireSupportAdmin(request);
+    const decoded = await authenticate(request);
+    if (!(await getSupportStaffContext(decoded))) return errorResponse('Accès réservé à l’équipe du support.', 403);
     const body = await request.json();
     const conversationId = supportConversationId(body.conversationId);
     const conversationRef = adminDb.collection('supportConversations').doc(conversationId);
@@ -12078,6 +12190,25 @@ async function handleSupportClose(request) {
   }
 }
 
+async function handleSupportReopen(request) {
+  try {
+    const decoded = await authenticate(request);
+    if (!(await getSupportStaffContext(decoded))) return errorResponse('Accès réservé à l’équipe du support.', 403);
+    const body = await request.json();
+    const conversationId = supportConversationId(body.conversationId);
+    const conversationRef = adminDb.collection('supportConversations').doc(conversationId);
+    const snapshot = await conversationRef.get();
+    if (!snapshot.exists) return errorResponse('Cette conversation n’existe plus.', 404);
+    await conversationRef.set({
+      status: 'open',
+      reopenedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de rouvrir cette conversation.', 400);
+  }
+}
 
 const ROUTES = {
   'fapshi/checkout':       { POST: handleFapshiCheckout },
@@ -12094,8 +12225,14 @@ const ROUTES = {
   'admin/unlock': { POST: handleAdminUnlock },
   'support/conversations': { GET: handleSupportConversations },
   'support/messages': { GET: handleSupportMessages, POST: handleSupportSend },
+  'support/users': { GET: handleSupportUserLookup },
+  'support/team/request': { POST: handleSupportTeamRequest },
   'support/presence': { GET: handleSupportPresence, POST: handleSupportPresence },
   'support/close': { POST: handleSupportClose },
+  'support/reopen': { POST: handleSupportReopen },
+  'admin/support/team-requests': { GET: handleAdminSupportTeamRequests },
+  'admin/support/team-requests/approve': { POST: handleAdminSupportTeamRequestDecision },
+  'admin/support/team-requests/reject': { POST: handleAdminSupportTeamRequestDecision },
   'admin/logout': { POST: handleAdminLogout },
   'admin/overview': { GET: handleAdminOverview },
   'admin/monthly-metrics': { GET: handleAdminMonthlyMetrics },

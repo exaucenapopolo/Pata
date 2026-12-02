@@ -146,3 +146,41 @@ test('le résumé de conversation client suit immédiatement les nouveaux messag
   assert.match(page, /setConversations\(\(current\) =>/);
   assert.match(thread, /onConversationUpdated\?\.\(result\.conversation\)/);
 });
+
+
+test('le bouton support ouvre le même espace dans l’application, sans rediriger vers l’administration', () => {
+  const launcher = read('src/components/support/SupportLauncher.jsx');
+  const page = read('src/app/support/page.js');
+  assert.match(launcher, /href="\/support"/);
+  assert.doesNotMatch(launcher, /\/admin\?tab=support/);
+  assert.match(page, /<AdminSupportInbox api={api} user={user} embedded/);
+  assert.doesNotMatch(page, /router\.replace\('\/admin\?tab=support/);
+});
+
+test('les accès agents sont validés sur le serveur et séparés de la session CODE_ADMIN', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  const supportRoutes = api.slice(api.indexOf('async function handleSupportConversations'), api.indexOf('const ROUTES ='));
+  assert.match(api, /async function getSupportStaffContext\(decoded\)/);
+  assert.match(api, /supportStaffRequests/);
+  assert.match(api, /requireSupportOwnerAdmin\(request\)/);
+  assert.doesNotMatch(supportRoutes, /requireSupportAdmin|requireAdmin\(request\)/);
+  assert.match(api, /'admin\/support\/team-requests\/approve'/);
+  assert.match(api, /'support\/team\/request'/);
+});
+
+test('les agents peuvent démarrer une discussion vers un compte Pata par e-mail exact', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  const inbox = read('src/components/admin/AdminSupportInbox.jsx');
+  const thread = read('src/components/support/SupportThread.jsx');
+  assert.match(api, /async function handleSupportUserLookup/);
+  assert.match(api, /targetUserIdInput/);
+  assert.match(inbox, /support\/users\?email=/);
+  assert.match(thread, /targetUserId: adminMode && !conversationId \? targetUser\?\.id/);
+});
+
+test('la messagerie adapte la liste et la discussion aux écrans mobiles et bureau', () => {
+  const inbox = read('src/components/admin/AdminSupportInbox.jsx');
+  assert.match(inbox, /selectedId \|\| composeOpen \? 'hidden lg:flex' : 'flex'/);
+  assert.match(inbox, /Retour à la liste/);
+  assert.match(inbox, /Répondues/);
+});

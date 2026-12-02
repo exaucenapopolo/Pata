@@ -57,7 +57,7 @@ async function uploadSupportFile(file) {
   };
 }
 
-export function SupportThread({ user, conversationId = '', conversation = null, adminMode = false, apiOverride = null, autoFocusReply = false, onConversationCreated, onConversationUpdated }) {
+export function SupportThread({ user, conversationId = '', conversation = null, targetUser = null, adminMode = false, apiOverride = null, autoFocusReply = false, onConversationCreated, onConversationUpdated }) {
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -246,6 +246,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
       }
       const result = await api('support/messages', 'POST', {
         conversationId: conversationId || undefined,
+        targetUserId: adminMode && !conversationId ? targetUser?.id : undefined,
         clientMessageId: pendingMessageIdRef.current,
         text: cleanText,
         attachments,
@@ -271,9 +272,9 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     }
   };
 
-  const title = adminMode ? (conversation?.userName || 'Utilisateur Pata') : 'Service client Pata';
+  const title = adminMode ? (targetUser?.displayName || conversation?.userName || 'Utilisateur Pata') : 'Service client Pata';
   const subtitle = adminMode
-    ? (conversation?.userEmail || 'Conversation avec un utilisateur')
+    ? (targetUser?.email || conversation?.userEmail || 'Conversation avec un utilisateur')
     : (adminOnline ? 'En ligne · Nous pouvons te répondre' : 'Écris-nous, nous te répondrons dès que possible');
 
   const messageCount = useMemo(() => messages.length, [messages.length]);
