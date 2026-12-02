@@ -67,11 +67,14 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const [error, setError] = useState('');
   const [adminOnline, setAdminOnline] = useState(false);
   const [cursor, setCursor] = useState({ id: '', timestamp: '' });
+  const [hasMoreBefore, setHasMoreBefore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const fileRef = useRef(null);
   const messageInputRef = useRef(null);
   const pendingMessageIdRef = useRef('');
   const pendingMessageSignatureRef = useRef('');
   const scrollRef = useRef(null);
+  const preserveScrollRef = useRef(null);
   const conversationKey = conversationId || 'new';
 
   const api = useCallback(async (path, method = 'GET', body = null) => {
@@ -113,7 +116,8 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
         (result.messages || []).forEach((item) => byId.set(item.id, item));
         return [...byId.values()].sort((a, b) => Date.parse(a.createdAt || 0) - Date.parse(b.createdAt || 0));
       });
-      if (result.lastMessageId && result.lastMessageCursor) {
+      if (result.cursorMode !== 'after') setHasMoreBefore(result.hasMoreBefore === true);
+      if (result.lastMessageId && result.lastMessageCursor && result.cursorMode !== 'before') {
         setCursor((current) => current.id === result.lastMessageId && current.timestamp === result.lastMessageCursor
           ? current : { id: result.lastMessageId, timestamp: result.lastMessageCursor });
       }
@@ -125,11 +129,45 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     }
   }, [api, conversationId, cursor.id, cursor.timestamp, onConversationUpdated]);
 
+  const loadOlderMessages = useCallback(async () => {
+    if (!conversationId || !hasMoreBefore || loadingOlder || !messages.length) return;
+    const oldest = messages[0];
+    if (!oldest?.id || !oldest?.cursor) return;
+    const node = scrollRef.current;
+    preserveScrollRef.current = node
+      ? { scrollHeight: node.scrollHeight, scrollTop: node.scrollTop }
+      : null;
+    setLoadingOlder(true);
+    setError('');
+    try {
+      const query = new URLSearchParams({
+        conversationId,
+        beforeId: oldest.id,
+        beforeCreatedAt: oldest.cursor,
+      });
+      const result = await api('support/messages?' + query.toString());
+      setMessages((current) => {
+        const byId = new Map(current.map((item) => [item.id, item]));
+        (result.messages || []).forEach((item) => byId.set(item.id, item));
+        return [...byId.values()].sort((a, b) => Date.parse(a.createdAt || 0) - Date.parse(b.createdAt || 0));
+      });
+      setHasMoreBefore(result.hasMoreBefore === true);
+    } catch (olderError) {
+      preserveScrollRef.current = null;
+      setError(olderError.message || 'Impossible de charger les anciens messages.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [api, conversationId, hasMoreBefore, loadingOlder, messages]);
+
   useEffect(() => {
     setMessages([]);
     pendingMessageIdRef.current = '';
     pendingMessageSignatureRef.current = '';
     setCursor({ id: '', timestamp: '' });
+    setHasMoreBefore(false);
+    setLoadingOlder(false);
+    preserveScrollRef.current = null;
     setError('');
     setLoading(Boolean(conversationId));
     void loadMessages(true);
@@ -153,7 +191,14 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
 
   useEffect(() => {
     const node = scrollRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
+    if (!node) return;
+    if (preserveScrollRef.current) {
+      const previous = preserveScrollRef.current;
+      node.scrollTop = Math.max(0, node.scrollHeight - previous.scrollHeight + previous.scrollTop);
+      preserveScrollRef.current = null;
+    } else {
+      node.scrollTop = node.scrollHeight;
+    }
   }, [messages.length, conversationKey]);
 
   useEffect(() => {
@@ -255,6 +300,12 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
           </div>
         )}
         {loading && <p className="py-8 text-center text-xs text-slate-500"><Loader2 className="mr-2 inline animate-spin" size={15}/>Chargement des messages…</p>}
+        {hasMoreBefore && <div className="flex justify-center pb-2">
+          <button type="button" onClick={() => void loadOlderMessages()} disabled={loadingOlder || loading} className="inline-flex min-h-9 items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-600 shadow-sm disabled:opacity-50">
+            {loadingOlder ? <Loader2 size={13} className="animate-spin"/> : null}
+            {loadingOlder ? 'Chargement…' : 'Voir les messages précédents'}
+          </button>
+        </div>}
         {conversationId && !loading && !messageCount && <p className="py-8 text-center text-xs text-slate-500">Aucun message dans cette conversation.</p>}
         {messages.map((message) => {
           const own = adminMode ? message.senderRole === 'admin' : message.senderRole === 'user';

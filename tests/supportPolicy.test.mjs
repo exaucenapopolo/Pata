@@ -96,3 +96,35 @@ test('un changement du brouillon après un échec réseau obtient un nouvel iden
   assert.match(thread, /JSON\.stringify\(\[cleanText, attachments\.map/);
   assert.match(thread, /pendingMessageSignatureRef\.current !== signature/);
 });
+
+
+test('charge les anciennes pages du chat sans perdre le curseur des nouveaux messages', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  const thread = read('src/components/support/SupportThread.jsx');
+  assert.match(api, /beforeId/);
+  assert.match(api, /beforeCreatedAt/);
+  assert.match(api, /cursorMode === 'before'/);
+  assert.match(api, /hasMoreBefore: cursorMode !== 'after' && snapshot\.size === 50/);
+  assert.match(api, /orderBy\(FieldPath\.documentId\(\), 'desc'\)/);
+  assert.match(thread, /Voir les messages précédents/);
+  assert.match(thread, /loadOlderMessages/);
+  assert.match(thread, /preserveScrollRef/);
+  assert.match(thread, /result\.cursorMode !== 'before'/);
+});
+
+test('la liste des conversations client charge les plus récentes avant la limite Firestore', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  const indexes = JSON.parse(read('firestore.indexes.json'));
+  assert.match(api, /where\('userId', '==', decoded\.uid\)\s*\.orderBy\('updatedAt', 'desc'\)\.limit\(50\)/);
+  assert.ok(indexes.indexes.some((index) =>
+    index.collectionGroup === 'supportConversations'
+      && index.fields.some((field) => field.fieldPath === 'userId' && field.order === 'ASCENDING')
+      && index.fields.some((field) => field.fieldPath === 'updatedAt' && field.order === 'DESCENDING')
+  ));
+});
+
+test('une réponse admin rouvre une conversation précédemment clôturée', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  assert.match(api, /Any new message reopens a previously closed thread/);
+  assert.match(api, /status: 'open'/);
+});

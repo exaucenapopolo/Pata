@@ -11683,7 +11683,8 @@ async function handleSupportConversations(request) {
       snapshot = await collection.orderBy('updatedAt', 'desc').limit(limit).get();
     } else {
       // Une lecture bornée, sans charger les messages, garde le coût Firestore prévisible.
-      snapshot = await collection.where('userId', '==', decoded.uid).limit(50).get();
+      snapshot = await collection.where('userId', '==', decoded.uid)
+        .orderBy('updatedAt', 'desc').limit(50).get();
     }
     const conversations = snapshot.docs.map(serializeSupportConversation)
       .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))
@@ -11715,8 +11716,11 @@ async function handleSupportMessages(request) {
     const messagesRef = conversationRef.collection('messages');
     const afterId = String(url.searchParams.get('afterId') || '').trim().slice(0, 150);
     const afterCreatedAt = String(url.searchParams.get('afterCreatedAt') || '').trim();
+    const beforeId = String(url.searchParams.get('beforeId') || '').trim().slice(0, 150);
+    const beforeCreatedAt = String(url.searchParams.get('beforeCreatedAt') || '').trim();
+    if (afterId && beforeId) return errorResponse('Choisis un seul sens de pagination.', 400);
     let snapshot;
-    let reset = !afterId;
+    let cursorMode = 'initial';
     if (afterId) {
       const timestampMatch = afterCreatedAt.match(/^(\d{1,12}):(\d{1,9})$/);
       if (!timestampMatch) return errorResponse('Repère de message invalide. Actualise la conversation.', 400);
@@ -11724,11 +11728,21 @@ async function handleSupportMessages(request) {
       snapshot = await messagesRef.orderBy('createdAt', 'asc')
         .orderBy(FieldPath.documentId(), 'asc')
         .startAfter(cursorTimestamp, afterId).limit(50).get();
+      cursorMode = 'after';
+    } else if (beforeId) {
+      const timestampMatch = beforeCreatedAt.match(/^(\d{1,12}):(\d{1,9})$/);
+      if (!timestampMatch) return errorResponse('Repère d’historique invalide. Recharge la conversation.', 400);
+      const cursorTimestamp = new Timestamp(Number(timestampMatch[1]), Number(timestampMatch[2]));
+      snapshot = await messagesRef.orderBy('createdAt', 'desc')
+        .orderBy(FieldPath.documentId(), 'desc')
+        .startAfter(cursorTimestamp, beforeId).limit(50).get();
+      cursorMode = 'before';
     } else {
-      snapshot = await messagesRef.orderBy('createdAt', 'desc').limit(50).get();
+      snapshot = await messagesRef.orderBy('createdAt', 'desc')
+        .orderBy(FieldPath.documentId(), 'desc').limit(50).get();
     }
     const docs = [...snapshot.docs];
-    if (reset) docs.reverse();
+    if (cursorMode !== 'after') docs.reverse();
     const now = Timestamp.now();
     const batch = adminDb.batch();
     let readChanges = 0;
@@ -11782,10 +11796,17 @@ async function handleSupportMessages(request) {
       success: true,
       conversation: serializeSupportConversation(conversationSnap),
       messages,
-      reset,
-      lastMessageId: lastDocument?.id || afterId,
-      lastMessageCursor: lastTimestamp?.seconds != null && lastTimestamp?.nanoseconds != null
-        ? String(lastTimestamp.seconds) + ':' + String(lastTimestamp.nanoseconds) : afterCreatedAt,
+      reset: cursorMode === 'initial',
+      cursorMode,
+      firstMessageId: docs[0]?.id || '',
+      firstMessageCursor: docs[0]?.data()?.createdAt?.seconds != null && docs[0]?.data()?.createdAt?.nanoseconds != null
+        ? String(docs[0].data().createdAt.seconds) + ':' + String(docs[0].data().createdAt.nanoseconds) : '',
+      hasMoreBefore: cursorMode !== 'after' && snapshot.size === 50,
+      lastMessageId: cursorMode === 'before' ? '' : (lastDocument?.id || afterId),
+      lastMessageCursor: cursorMode === 'before' ? '' : (
+        lastTimestamp?.seconds != null && lastTimestamp?.nanoseconds != null
+          ? String(lastTimestamp.seconds) + ':' + String(lastTimestamp.nanoseconds) : afterCreatedAt
+      ),
       adminOnline: onlineUntil > Date.now(),
       serverTime: new Date().toISOString(),
       changedReadReceipts: readChanges,
@@ -11864,7 +11885,8 @@ async function handleSupportSend(request) {
         userId: targetUid,
         userName: String(current.userName || userProfile.displayName || 'Utilisateur Pata').slice(0, 100),
         userEmail: String(current.userEmail || (adminMode ? '' : actorEmail) || userProfile.email || '').slice(0, 180),
-        status: role === 'user' ? 'open' : (current.status === 'closed' ? 'closed' : 'open'),
+        // Any new message reopens a previously closed thread so it returns to the active inbox.
+        status: 'open',
         lastMessagePreview: preview,
         lastMessageSender: role,
         lastMessageAt: now,
