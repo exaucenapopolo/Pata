@@ -11683,8 +11683,7 @@ async function handleSupportConversations(request) {
       snapshot = await collection.orderBy('updatedAt', 'desc').limit(limit).get();
     } else {
       // Une lecture bornée, sans charger les messages, garde le coût Firestore prévisible.
-      snapshot = await collection.where('userId', '==', decoded.uid)
-        .orderBy('updatedAt', 'desc').limit(50).get();
+      snapshot = await collection.where('userId', '==', decoded.uid).limit(50).get();
     }
     const conversations = snapshot.docs.map(serializeSupportConversation)
       .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))

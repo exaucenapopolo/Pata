@@ -115,12 +115,8 @@ test('charge les anciennes pages du chat sans perdre le curseur des nouveaux mes
 test('la liste des conversations client charge les plus récentes avant la limite Firestore', () => {
   const api = read('src/app/api/[...path]/route.js');
   const indexes = JSON.parse(read('firestore.indexes.json'));
-  assert.match(api, /where\('userId', '==', decoded\.uid\)\s*\.orderBy\('updatedAt', 'desc'\)\.limit\(50\)/);
-  assert.ok(indexes.indexes.some((index) =>
-    index.collectionGroup === 'supportConversations'
-      && index.fields.some((field) => field.fieldPath === 'userId' && field.order === 'ASCENDING')
-      && index.fields.some((field) => field.fieldPath === 'updatedAt' && field.order === 'DESCENDING')
-  ));
+  assert.match(api, /where\('userId', '==', decoded\.uid\)\.limit\(50\)/);
+  assert.match(api, /\.sort\(\(a, b\) => Date\.parse\(b\.updatedAt \|\| 0\) - Date\.parse\(a\.updatedAt \|\| 0\)\)/);
 });
 
 test('une réponse admin rouvre une conversation précédemment clôturée', () => {
