@@ -176,7 +176,7 @@ export default function SupportPage() {
             <div className="max-h-[60dvh] space-y-1 overflow-y-auto p-2">
               {conversations.map((item) => (
                 <button key={item.id} type="button" onClick={() => selectConversation(item.id)} className={'w-full rounded-xl border p-3 text-left ' + (selectedId === item.id ? 'border-[#b9d9c5] bg-[#eff7f1]' : 'border-transparent hover:bg-slate-50')}>
-                  <span className="flex items-center justify-between gap-2"><strong className="text-xs text-slate-800">{item.status === 'closed' ? 'Conversation clôturée' : 'Assistance Pata'}</strong>{item.unreadForUser && <span className="h-2.5 w-2.5 rounded-full bg-[#0b8f61]'/>}</span>
+                  <span className="flex items-center justify-between gap-2"><strong className="text-xs text-slate-800">{item.status === 'closed' ? 'Conversation clôturée' : 'Assistance Pata'}</strong>{item.unreadForUser && <span className="h-2.5 w-2.5 rounded-full bg-[#0b8f61]"/>}</span>
                   <span className="mt-1 block line-clamp-2 text-[11px] leading-4 text-slate-500">{item.lastMessagePreview || 'Démarrer la conversation'}</span>
                   <span className="mt-2 block text-[9px] text-slate-400">{dateLabel(item.updatedAt)}</span>
                 </button>
