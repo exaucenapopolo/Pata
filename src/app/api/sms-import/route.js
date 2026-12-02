@@ -4,6 +4,7 @@ import { adminAuth, adminDb, adminMessaging } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { createExpenseForUser } from '@/lib/ai/financialTools';
 import { createBusinessTransaction } from '@/lib/business/server';
+import { BUSINESS_EXPENSE_CATEGORY_IDS, BUSINESS_INCOME_CATEGORY_IDS, getBusinessCategoryLabel } from '@/lib/business/categories.mjs';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/constants';
 import { normalizeSmsBillPayment } from '@/lib/bills/smsBillPayment.mjs';
 import { sendPataEmail, renderPataEmail, escapeEmailHtml } from '@/lib/email/resend';
@@ -18,13 +19,10 @@ const PREMIUM_PRICE = 2500;
 const PROVIDERS = new Set(['mtn_momo', 'orange_money']);
 const EVENT_TYPES = new Set(['receive', 'send', 'payment', 'withdrawal']);
 
-async function isAllowedBusinessCategory(userRef, categoryId, type) {
+function isAllowedBusinessCategory(categoryId, type) {
   const id = String(categoryId || '').trim();
   if (!id || id.includes('/')) return false;
-  const builtins = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-  if (builtins.some((category) => category.id === id)) return true;
-  const custom = await userRef.collection('categories').doc(id).get();
-  return custom.exists && custom.data()?.type === type;
+  return (type === 'income' ? BUSINESS_INCOME_CATEGORY_IDS : BUSINESS_EXPENSE_CATEGORY_IDS).has(id);
 }
 
 function responseError(message, status = 400, extra = {}) {
@@ -985,7 +983,7 @@ export async function POST(request) {
         internet: 'Télécom / Internet', airtime: 'Airtime / Crédit téléphone', debt_repayment: 'Remboursement de dette', health: 'Santé', leisure: 'Loisirs',
         investment: 'Investissement', contribution: 'Cotisation', savings: 'Épargne', other: 'Autres dépenses',
       };
-      if (effectiveScope === 'business' && !(await isAllowedBusinessCategory(userRef, categoryId, operationType))) {
+      if (effectiveScope === 'business' && !(await isAllowedBusinessCategory(categoryId, operationType))) {
         await ref.update({ status: 'PENDING', processingAt: FieldValue.delete() });
         return responseError('La catégorie sélectionnée n’est plus disponible dans ton compte.', 400);
       }
@@ -1035,7 +1033,7 @@ export async function POST(request) {
             title: note,
             source: providerName,
             categoryId,
-            categoryLabel: categoryLabel || categoryLabels[categoryId] || (isExpense ? 'Autres dépenses' : 'Autres revenus'),
+            categoryLabel: getBusinessCategoryLabel(operationType, categoryId) || categoryLabel || categoryLabels[categoryId] || (isExpense ? 'Autres dépenses professionnelles' : 'Autres revenus professionnels'),
             accountId: effectiveBusinessAccountId,
             paymentMethod: item.provider,
             note,
