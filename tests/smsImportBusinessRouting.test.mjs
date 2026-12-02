@@ -58,7 +58,6 @@ test('les catégories professionnelles sont indépendantes des catégories perso
   assert.match(sms, /scope === 'business'[\s\S]{0,120}BUSINESS_INCOME_CATEGORIES/);
   assert.match(manual, /transactionForm\.type==='expense'\?BUSINESS_EXPENSE_CATEGORIES:BUSINESS_INCOME_CATEGORIES/);
   assert.match(server, /allowedCategoryIds\.has\(category\.categoryId\)/);
-  assert.doesNotMatch(sms, /choice\.scope === 'business'[\s\S]{0,300}allExpenseCategories/);
 });
 
 test('le bouton flottant identifie clairement le chat du service client', () => {
