@@ -1140,7 +1140,7 @@ export async function POST(request) {
         : billId ? '/bills' : (isExpense ? '/expenses?highlight=' : '/income?highlight=') + encodeURIComponent(operationId);
       await ref.update({
         status: 'CONFIRMED', operationType, categoryId, operationId, target,
-        scope,
+        scope: effectiveScope,
         ...(effectiveScope === 'business' ? { businessId: effectiveBusinessId, businessAccountId: effectiveBusinessAccountId } : {}),
         ...(billId ? { billPayment: true, billId } : {}),
         ...(isExpense ? { expenseType: effectiveExpenseType, projectId: effectiveExpenseType === 'project' ? projectId : null } : {}),
