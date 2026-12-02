@@ -4,6 +4,7 @@ import fs from 'node:fs';
 
 const budgetsPage = fs.readFileSync(new URL('../src/app/(app)/budgets/page.js', import.meta.url), 'utf8');
 const apiRoute = fs.readFileSync(new URL('../src/app/api/[...path]/route.js', import.meta.url), 'utf8');
+const customCategoriesHook = fs.readFileSync(new URL('../src/hooks/useCustomCategories.js', import.meta.url), 'utf8');
 
 test('les détails et les prévisions réutilisent les dépenses déjà chargées par la page Budgets', () => {
   assert.equal((budgetsPage.match(/useExpenses\(/g) || []).length, 1);
@@ -40,4 +41,10 @@ test('le serveur supprime toutes les enveloppes d’une source en une transactio
   assert.match(handler, /if \(replaceExisting\) \{/);
   assert.match(handler, /transaction\.delete\(document\.ref\)/);
   assert.match(handler, /transaction\.get\(incomeRef\)/);
+});
+
+
+test('les catégories personnalisées exposent leur nom aux enveloppes du budget', () => {
+  assert.match(customCategoriesHook, /label: c\.label \|\| c\.name \|\| c\.id/);
+  assert.match(budgetsPage, /translateText\(c\.label, language\)/);
 });
