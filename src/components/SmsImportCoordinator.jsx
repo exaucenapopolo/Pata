@@ -16,6 +16,7 @@ import { getWithdrawalFundingSuggestion } from '@/lib/finance/cashWithdrawal.mjs
 import { subscribeProjects } from '@/lib/firestore/projects';
 import { subscribeBills } from '@/lib/firestore/bills';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/constants';
+import { useCustomCategories } from '@/hooks/useCustomCategories';
 import { parseMobileMoneySms } from '@/lib/sms/parseMobileMoneySms.mjs';
 import { getAvailableSmsBillsForPayment, resolveSmsBillChoice, smsBillCategory } from '@/lib/sms/smsBillChoice.mjs';
 function normalizeDebtMatch(value) {
@@ -50,7 +51,7 @@ function getSmsChoiceForItem(item, savedChoice = {}) {
     billNextDueDate: item.billNextDueDate || '',
     billExpenseCategoryId: item.billExpenseCategoryId || item.categoryId || undefined,
   } : {};
-  return { ...persistedBillChoice, ...(savedChoice || {}) };
+  return { scope: 'personal', ...persistedBillChoice, ...(savedChoice || {}) };
 }
 
 function getSelectedBillForSms(item, selectedBillId, bills) {
@@ -87,6 +88,8 @@ async function hashTransaction(provider, transactionId) {
 export function SmsImportCoordinator() {
   const router = useRouter();
   const { user } = useAuth();
+  const { categories: allExpenseCategories } = useCustomCategories('expense');
+  const { categories: allIncomeCategories } = useCustomCategories('income');
   const { debts } = useDebts();
   const { incomes } = useIncomes();
   const { expenses } = useExpenses();
@@ -101,6 +104,12 @@ export function SmsImportCoordinator() {
   const [notice, setNotice] = useState('');
   const [budgetPrompt, setBudgetPrompt] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [businesses, setBusinesses] = useState([]);
+  const [businessesLoaded, setBusinessesLoaded] = useState(false);
+  const [businessesLoading, setBusinessesLoading] = useState(false);
+  const [businessAccounts, setBusinessAccounts] = useState({});
+  const [businessAccountsLoading, setBusinessAccountsLoading] = useState({});
+  const [businessOptionsError, setBusinessOptionsError] = useState('');
   const needsProjectOptions = pending.some((item) => choices[item.id]?.expenseType === 'project');
 
   useEffect(() => {
@@ -223,6 +232,64 @@ export function SmsImportCoordinator() {
 
   useEffect(() => { if (pending.length > 0) setModalOpen(true); }, [pending.length]);
 
+  const loadBusinesses = useCallback(async () => {
+    if (businessesLoaded) return businesses;
+    if (!user) return [];
+    setBusinessesLoading(true);
+    setBusinessOptionsError('');
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch('/api/businesses', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de charger les entreprises.');
+      const rows = (Array.isArray(result.businesses) ? result.businesses : [])
+        .filter((business) => business.readOnly !== true && business.status !== 'archived');
+      setBusinesses(rows);
+      setBusinessesLoaded(true);
+      if (!rows.length) setBusinessOptionsError('Aucune entreprise modifiable n’est disponible sur ce compte.');
+      return rows;
+    } catch (error) {
+      setBusinessOptionsError(error?.message || 'Impossible de charger les entreprises.');
+      return [];
+    } finally {
+      setBusinessesLoading(false);
+    }
+  }, [user, businessesLoaded, businesses]);
+
+  const loadBusinessAccounts = useCallback(async (businessId) => {
+    const id = String(businessId || '').trim();
+    if (!id || !user) return [];
+    if (Array.isArray(businessAccounts[id])) return businessAccounts[id];
+    setBusinessOptionsError('');
+    setBusinessAccountsLoading((current) => ({ ...current, [id]: true }));
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch('/api/businesses/' + encodeURIComponent(id) + '/accounts', {
+        headers: { Authorization: 'Bearer ' + token }, cache: 'no-store',
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de charger les caisses de cette entreprise.');
+      const rows = (Array.isArray(result.accounts) ? result.accounts : []).filter((account) => account.active !== false);
+      setBusinessAccounts((current) => ({ ...current, [id]: rows }));
+      setChoices((current) => {
+        const next = { ...current };
+        Object.entries(next).forEach(([itemId, choice]) => {
+          if (choice.scope !== 'business' || choice.businessId !== id || choice.businessAccountId) return;
+          const account = rows.find((row) => row.id === 'main') || rows[0];
+          if (account) next[itemId] = { ...choice, businessAccountId: account.id };
+        });
+        return next;
+      });
+      if (!rows.length) setBusinessOptionsError('Cette entreprise ne possède aucun compte ou aucune caisse active.');
+      return rows;
+    } catch (error) {
+      setBusinessOptionsError(error?.message || 'Impossible de charger les caisses de cette entreprise.');
+      return [];
+    } finally {
+      setBusinessAccountsLoading((current) => ({ ...current, [id]: false }));
+    }
+  }, [user, businessAccounts]);
+
   const updateChoice = (id, patch) => setChoices((current) => ({ ...current, [id]: { ...(current[id] || {}), ...patch } }));
 
   const confirm = async (item) => {
@@ -234,6 +301,9 @@ export function SmsImportCoordinator() {
       const isIncome = item.direction === 'income';
       const isCashWithdrawal = item.eventType === 'withdrawal';
       const recordBill = !isIncome && !isCashWithdrawal && choice.recordBill === true;
+      const scope = choice.scope === 'business' ? 'business' : 'personal';
+      const businessId = String(choice.businessId || '').trim();
+      const businessAccountId = String(choice.businessAccountId || '').trim();
       const selectedBillId = String(choice.billId || '').trim();
       const selectedSmsBill = recordBill ? getSelectedBillForSms(item, selectedBillId, availableBills) : null;
       const createNewBill = recordBill && selectedBillId === 'new';
@@ -249,6 +319,14 @@ export function SmsImportCoordinator() {
       const incomeSourceId = !isIncome && !isCashWithdrawal
         ? String(choice.incomeSourceId || 'external').trim()
         : 'external';
+      if (scope === 'business') {
+        if (isCashWithdrawal || recordBill || item.billPayment === true || repaymentDebtId
+          || (isIncome && selectedCategoryId === 'debt_repayment_received')
+          || (!isIncome && selectedCategoryId === 'debt_repayment')) {
+          throw new Error('Cette opération spéciale (retrait, facture ou remboursement de dette) doit rester dans son parcours personnel.');
+        }
+        if (!businessId || !businessAccountId) throw new Error('Choisis l’entreprise et la caisse ou le compte qui doit recevoir cette opération.');
+      }
       if (item.direction === 'withdrawal' && choice.confirmWithdrawal !== true) {
         throw new Error('Confirme explicitement que tu souhaites comptabiliser ce retrait comme une sortie.');
       }
@@ -275,6 +353,8 @@ export function SmsImportCoordinator() {
       if (!isIncome && !isCashWithdrawal && !isDebtRepayment && choice.expenseType === 'project' && !choice.projectId) {
         throw new Error('Choisis le projet concerné avant de confirmer.');
       }
+      const selectedCategories = isIncome ? allIncomeCategories : allExpenseCategories;
+      const selectedCategory = selectedCategories.find((category) => category.id === selectedCategoryId);
       const token = await user.getIdToken();
       const response = await fetch('/api/sms-import', {
         method: 'POST',
@@ -284,6 +364,10 @@ export function SmsImportCoordinator() {
           operationType: isIncome ? 'income' : 'expense',
           eventType: item.eventType,
           categoryId: isCashWithdrawal ? 'other' : selectedCategoryId,
+          categoryLabel: selectedCategory?.name || selectedCategory?.label || selectedCategoryId,
+          scope,
+          businessId: scope === 'business' ? businessId : '',
+          businessAccountId: scope === 'business' ? businessAccountId : '',
           expenseType: isCashWithdrawal || isDebtRepayment || recordBill ? 'consumption' : choice.expenseType || '',
           projectId: isDebtRepayment || recordBill ? '' : choice.projectId || '',
           incomeSourceId,
@@ -314,7 +398,9 @@ export function SmsImportCoordinator() {
       }
       setWarnings((current) => { const next = { ...current }; delete next[item.id]; return next; });
       if (result.budgetRecommendation) setBudgetPrompt(result.budgetRecommendation);
-      setNotice(result.alreadyPaid
+      setNotice(result.business === true
+        ? 'Opération enregistrée dans ' + (businesses.find((business) => business.id === result.businessId)?.name || 'l’entreprise sélectionnée') + '.'
+        : result.alreadyPaid
         ? 'Cette facture était déjà marquée comme payée. Pata n’a ajouté aucune deuxième dépense.'
         : result.budgetRecommendation
           ? (result.budgetRecommendation.isSalary
@@ -367,8 +453,8 @@ export function SmsImportCoordinator() {
             const selectedSmsBill = choice.recordBill ? getSelectedBillForSms(item, choice.billId, availableBills) : null;
             const label = item.provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money';
             const baseCategories = incoming
-              ? INCOME_CATEGORIES.filter((category) => !['debt_borrowed', 'debt_repayment_received'].includes(category.id))
-              : EXPENSE_CATEGORIES.filter((category) => !['loan_given', 'debt_repayment'].includes(category.id));
+              ? allIncomeCategories.filter((category) => !['debt_borrowed', 'debt_repayment_received'].includes(category.id))
+              : allExpenseCategories.filter((category) => !['loan_given', 'debt_repayment'].includes(category.id));
             const selectedExpenseType = choice.expenseType || '';
             const debtCandidates = matchingDebtsForSms(item, debts);
             const repaymentOptions = availableRepaymentDebtsForSms(item, debts);
@@ -380,6 +466,8 @@ export function SmsImportCoordinator() {
               ? [...baseCategories, { id: repaymentCategoryId, label: incoming ? 'Remboursement reçu' : 'Remboursement de dette' }]
               : baseCategories;
             const selectedCategoryId = choice.categoryId || (suggestedDebtId ? repaymentCategoryId : incoming ? 'other_income' : item.suggestedCategoryId || 'other');
+            const businessScopeAllowed = item.eventType !== 'withdrawal' && item.billPayment !== true && !choice.recordBill;
+            const selectedBusinessAccounts = businessAccounts[choice.businessId] || [];
             const selectedDebtRepayment = !incoming && selectedCategoryId === 'debt_repayment';
             const incomeSourceOptions = incomes
               .filter((income) => income.neutralFlow !== true && income.cashPocket !== true
@@ -399,6 +487,31 @@ export function SmsImportCoordinator() {
                     {item.balance != null && <p className="mt-1 text-[10px] text-slate-500">Solde après opération : {money.format(Number(item.balance))} FCFA (visible sur cet appareil uniquement)</p>}
                   </div>
                 </div>
+                {businessScopeAllowed && <section className="mt-3 space-y-2 rounded-xl border border-slate-200 p-3">
+                  <p className="text-xs font-semibold text-slate-800">Enregistrer cette opération dans</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" aria-pressed={choice.scope !== 'business'} onClick={() => updateChoice(item.id, { scope: 'personal', businessId: '', businessAccountId: '' })} className={'min-h-10 rounded-lg border px-2 text-xs font-semibold ' + (choice.scope !== 'business' ? 'border-emerald-700 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}>Compte personnel</button>
+                    <button type="button" aria-pressed={choice.scope === 'business'} onClick={() => { const fallbackCategory = incoming ? 'other_income' : item.suggestedCategoryId || 'other'; updateChoice(item.id, { scope: 'business', repaymentDebtId: '', categoryId: selectedCategoryId === 'debt_repayment' || selectedCategoryId === 'debt_repayment_received' ? fallbackCategory : selectedCategoryId }); void loadBusinesses(); if (choice.businessId) void loadBusinessAccounts(choice.businessId); }} className={'min-h-10 rounded-lg border px-2 text-xs font-semibold ' + (choice.scope === 'business' ? 'border-emerald-700 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600')}>Entreprise</button>
+                  </div>
+                  {choice.scope === 'business' && <>
+                    <p className="text-[10px] leading-4 text-slate-500">Cette opération sera enregistrée dans la trésorerie de l’entreprise, sans modifier ton compte personnel.</p>
+                    <label className="block text-xs font-semibold text-slate-700">Entreprise
+                      <select value={choice.businessId || ''} disabled={businessesLoading || !businesses.length} onChange={(event) => { const id = event.target.value; updateChoice(item.id, { businessId: id, businessAccountId: '', repaymentDebtId: '' }); if (id) void loadBusinessAccounts(id); }} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal">
+                        <option value="">{businessesLoading ? 'Chargement des entreprises…' : 'Choisir une entreprise'}</option>
+                        {businesses.map((business) => <option key={business.id} value={business.id}>{business.name}</option>)}
+                      </select>
+                    </label>
+                    {choice.businessId && <label className="block text-xs font-semibold text-slate-700">Caisse ou compte de l’entreprise
+                      <select value={choice.businessAccountId || ''} disabled={Boolean(businessAccountsLoading[choice.businessId]) || !selectedBusinessAccounts.length} onChange={(event) => updateChoice(item.id, { businessAccountId: event.target.value })} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal">
+                        <option value="">{businessAccountsLoading[choice.businessId] ? 'Chargement des caisses…' : 'Choisir une caisse ou un compte'}</option>
+                        {selectedBusinessAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}{Number.isFinite(Number(account.balance)) ? ' · ' + money.format(Number(account.balance)) + ' FCFA' : ''}</option>)}
+                      </select>
+                    </label>}
+                    {businessOptionsError && <p role="alert" className="rounded-lg bg-amber-50 p-2 text-[10px] text-amber-800">{businessOptionsError}</p>}
+                    {!businessesLoading && businessesLoaded && !businesses.length && <button type="button" onClick={() => { setBusinessesLoaded(false); void loadBusinesses(); }} className="text-[10px] font-semibold text-emerald-700 underline">Réessayer</button>}
+                  </>}
+                </section>}
+                {item.eventType === 'withdrawal' && <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[10px] leading-4 text-amber-900">Un retrait Mobile Money est un transfert vers les espèces, pas une dépense. Il reste dans le parcours personnel pour éviter de réduire deux fois la trésorerie.</p>}
                 {item.direction === 'withdrawal' && <div className="mt-3 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
                   <label className="flex items-start gap-2 text-xs leading-5 text-amber-950">
                     <input type="checkbox" checked={choice.confirmWithdrawal === true} onChange={(event) => updateChoice(item.id, { confirmWithdrawal: event.target.checked })} className="mt-0.5"/>
@@ -556,7 +669,7 @@ export function SmsImportCoordinator() {
                     <option value="investment">Investissement</option>
                   </select>
                 </label>}
-                {!incoming && !choice.recordBill && !selectedDebtRepayment && selectedExpenseType === 'project' && <label className="mt-3 block text-xs font-semibold text-slate-700">
+                {!incoming && choice.scope !== 'business' && !choice.recordBill && !selectedDebtRepayment && selectedExpenseType === 'project' && <label className="mt-3 block text-xs font-semibold text-slate-700">
                   Projet concerné
                   <select value={choice.projectId || ''} onChange={(event) => updateChoice(item.id, { projectId: event.target.value })} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800">
                     <option value="">Choisir un projet…</option>
@@ -574,7 +687,7 @@ export function SmsImportCoordinator() {
                     {categories.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
                   </select>
                 </label>}
-                {!incoming && item.eventType !== 'withdrawal' && <label className="mt-3 block text-xs font-semibold text-slate-700">
+                {!incoming && item.eventType !== 'withdrawal' && choice.scope !== 'business' && <label className="mt-3 block text-xs font-semibold text-slate-700">
                   Source du montant (facultatif)
                   <select value={choice.incomeSourceId || 'external'} onChange={(event) => updateChoice(item.id, { incomeSourceId: event.target.value })} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800">
                     <option value="external">Solde externe / non suivi dans Pata</option>
@@ -597,7 +710,8 @@ export function SmsImportCoordinator() {
                     || (item.direction === 'withdrawal' && choice.confirmWithdrawal !== true)
                     || (!incoming && selectedDebtRepayment && !suggestedDebtId)
                     || (!incoming && choice.recordBill && (!billsLoaded || !choice.billId || (choice.billId !== 'new' && !selectedSmsBill) || (choice.billId === 'new' && (!String(choice.billName || billName || '').trim() || (billFrequency !== 'once' && !choice.billNextDueDate)))))
-                    || (!incoming && item.eventType !== 'withdrawal' && !selectedDebtRepayment && !choice.recordBill && (!selectedExpenseType || (selectedExpenseType === 'project' && !choice.projectId)))} onClick={() => confirm(item)}>
+                    || (!incoming && item.eventType !== 'withdrawal' && !selectedDebtRepayment && !choice.recordBill && choice.scope !== 'business' && (!selectedExpenseType || (selectedExpenseType === 'project' && !choice.projectId)))
+                    || (choice.scope === 'business' && (!businessesLoaded || businessesLoading || !businesses.some((business) => business.id === choice.businessId) || !(businessAccounts[choice.businessId] || []).some((account) => account.id === choice.businessAccountId)))} onClick={() => confirm(item)}>
                     <Check size={14}/>{workingId === item.id ? 'Enregistrement…' : warnings[item.id] ? 'Confirmer malgré le budget' : item.eventType === 'withdrawal' ? 'Confirmer le transfert vers espèces' : 'Confirmer l’opération'}
                   </Button>
                   <Button size="sm" variant="outline" disabled={workingId === item.id} onClick={() => refuse(item)}><X size={14}/> Refuser</Button>
