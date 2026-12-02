@@ -46,7 +46,7 @@ test('les retraits Mobile Money peuvent être transférés entre deux comptes de
 
 test('le choix entreprise d’un import reste stable lors d’une nouvelle tentative', () => {
   const route = read('src/app/api/sms-import/route.js');
-  assert.match(route, /const effectiveScope = item\.scope === 'business' \? 'business' : scope/);
+  assert.match(route, /const effectiveScope = item\.scope === 'business' \? 'business' : item\.scope === 'personal' \? 'personal' : scope/);
   assert.match(route, /const effectiveBusinessId = item\.scope === 'business' \? String\(item\.businessId \|\| ''\) : businessId/);
   assert.match(route, /const effectiveBusinessAccountId = effectiveScope === 'business'/);
   assert.match(route, /item\.scope === 'personal' \? 'personal' : scope/);
