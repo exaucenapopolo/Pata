@@ -207,6 +207,16 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
     }
   };
 
+  const onConversationUpdated = (updatedConversation) => {
+    if (!updatedConversation?.id) return;
+    setItems((current) => current.map((item) => item.id === updatedConversation.id
+      ? { ...item, ...updatedConversation }
+      : item));
+    setSelected((current) => current?.id === updatedConversation.id
+      ? { ...current, ...updatedConversation }
+      : current);
+  };
+
   return (
     <section className={embedded ? 'space-y-3' : 'space-y-4'}>
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#dce9df] bg-white px-3 py-3 shadow-sm sm:px-4">
@@ -271,13 +281,13 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
                   <p className="mt-2 text-[10px] text-slate-500">La recherche s’effectue par adresse e-mail exacte afin d’éviter d’exposer l’ensemble des comptes.</p>
                 </form>
                 {recipient && <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-[#c9e1d0] bg-[#f0f7f2] p-4"><div className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-sm font-bold text-[#0b5c46]">{recipient.displayName.slice(0,1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-slate-900">{recipient.displayName}</p><p className="truncate text-xs text-slate-600">{recipient.email}</p></div><CheckCheck size={19} className="text-[#0b684c]"/></div><p className="mt-3 text-xs leading-5 text-slate-600">Le message sera enregistré dans sa conversation Pata et il recevra une notification.</p></div>}
-                {recipient && <div className="mx-auto mt-4 max-w-lg"><SupportThread key={'new-to-' + recipient.id} user={user} targetUser={recipient} adminMode apiOverride={api} autoFocusReply onConversationCreated={onCreated}/></div>}
+                {recipient && <div className="mx-auto mt-4 max-w-lg"><SupportThread key={'new-to-' + recipient.id} user={user} targetUser={recipient} adminMode apiOverride={api} autoFocusReply onConversationCreated={onCreated} onConversationUpdated={onConversationUpdated}/></div>}
               </div>
             </section>
           ) : selectedId ? (
             <section className="flex min-h-[min(76dvh,820px)] flex-col">
               <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5"><div className="flex min-w-0 items-center gap-2"><button type="button" onClick={backToList} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden" aria-label="Retour à la liste"><ArrowLeft size={17}/></button><div className="min-w-0"><p className="truncate text-xs font-semibold text-slate-800">{selected?.userName || 'Utilisateur Pata'}</p><p className="truncate text-[10px] text-slate-500">{selected?.userEmail || 'Conversation client'}</p></div></div><div className="flex shrink-0 items-center gap-1.5"><span className={'hidden rounded-full px-2 py-1 text-[10px] font-semibold sm:inline-flex ' + (selected?.status === 'closed' ? 'bg-slate-100 text-slate-600' : 'bg-[#eef7f0] text-[#0b684c]')}>{selected?.status === 'closed' ? 'Clôturée' : 'Ouverte'}</span>{selected?.status === 'closed' ? <button type="button" onClick={reopenConversation} className="h-9 rounded-lg border border-[#c9e1d0] px-2.5 text-[10px] font-semibold text-[#0b684c] hover:bg-[#eff7f1]">Réouvrir</button> : <button type="button" onClick={closeConversation} className="h-9 rounded-lg border border-slate-200 px-2.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Clôturer</button>}</div></div>
-              <SupportThread key={selectedId} user={user} conversationId={selectedId} conversation={selected} adminMode apiOverride={api}/>
+              <SupportThread key={selectedId} user={user} conversationId={selectedId} conversation={selected} adminMode apiOverride={api} onConversationUpdated={onConversationUpdated}/>
             </section>
           ) : (
             <div className="grid min-h-[min(76dvh,820px)] place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center"><div><LifeBuoy size={34} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Choisis une conversation</p><p className="mt-1 text-xs text-slate-500">Les messages et les pièces jointes s’afficheront ici.</p><button type="button" onClick={startCompose} className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-xs font-semibold text-white"><MessageSquarePlus size={15}/> Écrire à un utilisateur</button></div></div>

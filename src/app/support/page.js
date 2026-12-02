@@ -119,6 +119,13 @@ export default function SupportPage() {
     void loadConversations(true);
   };
 
+  const onConversationUpdated = useCallback((updatedConversation) => {
+    if (!updatedConversation?.id) return;
+    setConversations((current) => current.map((item) => item.id === updatedConversation.id
+      ? { ...item, ...updatedConversation }
+      : item));
+  }, []);
+
   const selected = conversations.find((item) => item.id === selectedId) || null;
   const showThread = Boolean(selectedId) || creatingNew || conversations.length === 0;
 
@@ -180,7 +187,7 @@ export default function SupportPage() {
           <div className="block">
             {error && <p role="alert" className="mb-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</p>}
             {showThread ? (
-              <SupportThread key={selectedId || 'new-support-conversation'} user={user} conversationId={selectedId} conversation={selected} autoFocusReply={autoFocusReply} onConversationCreated={onCreated}/>
+              <SupportThread key={selectedId || 'new-support-conversation'} user={user} conversationId={selectedId} conversation={selected} autoFocusReply={autoFocusReply} onConversationCreated={onCreated} onConversationUpdated={onConversationUpdated}/>
             ) : (
               <div className="grid min-h-[min(72dvh,760px)] place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
                 <div><LifeBuoy size={32} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Comment pouvons-nous t’aider ?</p><p className="mt-1 text-xs text-slate-500">Choisis une conversation ou démarre un nouvel échange.</p><button type="button" onClick={() => selectConversation('')} className="mt-4 rounded-xl bg-[#0b5c46] px-4 py-2.5 text-xs font-semibold text-white">Écrire au support</button></div>
