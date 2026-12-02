@@ -111,3 +111,12 @@ test('un emprunt programmé en argent est comptabilisé à sa date d’exécutio
   assert.match(processRoute, /if \(!neutralFlow\) \{[\s\S]{0,350}lifetimeIncomeCount: FieldValue\.increment\(1\)/);
   assert.match(processRoute, /availableAsFunding: schedule\.availableAsFunding === true/);
 });
+
+
+test('Quick Capture expose le libellé des catégories personnalisées dans le sélecteur', () => {
+  const optionsRoute = read('src/app/api/quick-capture/options/route.js');
+  const component = read('src/components/QuickCaptureCoordinator.jsx');
+  assert.match(optionsRoute, /label: String\(data\.name \|\| data\.label \|\| ''\)/);
+  assert.match(component, /label: item\.label \|\| item\.name \|\| item\.id, isCustom: true/);
+  assert.match(component, /categories\.map\(\(category\) => <option key=\{category\.id\} value=\{category\.id\}>\{category\.label\}<\/option>\)/);
+});
