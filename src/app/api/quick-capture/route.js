@@ -4,7 +4,11 @@ import { adminAuth, adminDb } from '@/lib/firebase/admin';
 import { createExpenseForUser, executeAITool } from '@/lib/ai/financialTools';
 import { parseQuickCapture } from '@/lib/quickCapture/parser.mjs';
 import { buildIncomeBudgetRecommendation } from '@/lib/finance/incomeBudgetRecommendation.mjs';
-import { createBusinessTransaction, getBusinessContext } from '@/lib/business/server';
+import {
+  createBusinessTransaction, getBusinessContext,
+  recordBusinessDocumentPayment, recordBusinessCashWithdrawal,
+} from '@/lib/business/server';
+import { BUSINESS_EXPENSE_CATEGORY_IDS, BUSINESS_INCOME_CATEGORY_IDS } from '@/lib/business/categories.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -137,6 +141,13 @@ export async function POST(request) {
     const businessId = cleanText(body.businessId || '', 150);
     const businessAccountId = cleanText(body.businessAccountId || '', 80);
     const categoryLabel = cleanText(body.categoryLabel || categoryId, 80);
+    const supplierId = cleanText(body.supplierId || '', 150);
+    const personId = cleanText(body.personId || '', 150);
+    const partnerId = cleanText(body.partnerId || '', 150);
+    const clientId = cleanText(body.clientId || '', 150);
+    const investmentName = cleanText(body.investmentName || '', 140);
+    const obligationId = cleanText(body.obligationId || '', 150);
+    const businessInvoiceId = cleanText(body.businessInvoiceId || '', 150);
     const date = String(parsed?.date ?? body.date ?? doualaToday()).trim();
     const note = cleanText(parsed?.note ?? body.note ?? '', 250);
     const dueDate = String(parsed?.dueDate ?? body.dueDate ?? '').trim();
@@ -257,31 +268,46 @@ export async function POST(request) {
         return errorResponse('Choisis l’entreprise et la caisse ou le compte professionnel avant de confirmer.', 400);
       }
       const allowed = type === 'expense'
-        ? await isAllowedCategory(userRef, categoryId, 'expense', EXPENSE_CATEGORIES)
-        : await isAllowedCategory(userRef, categoryId, 'income', INCOME_CATEGORIES);
-      if (!allowed) return errorResponse('La catégorie choisie ne fait pas partie de tes catégories enregistrées.', 400);
+        ? BUSINESS_EXPENSE_CATEGORY_IDS.has(categoryId)
+        : BUSINESS_INCOME_CATEGORY_IDS.has(categoryId);
+      if (!allowed) return errorResponse('La catégorie choisie ne fait pas partie des catégories professionnelles disponibles.', 400);
+      if ([supplierId, personId, partnerId, clientId, obligationId, businessInvoiceId].some((id) => id.includes('/'))) {
+        return errorResponse('Une fiche associée n’est pas valide. Actualise les données de l’entreprise.', 400);
+      }
+      if (obligationId && (type !== 'expense' || businessInvoiceId)) {
+        return errorResponse('Une obligation professionnelle ne peut être réglée que par une dépense. Vérifie le document sélectionné.', 400);
+      }
+      if (businessInvoiceId && (type !== 'income' || categoryId === 'capital_contribution')) {
+        return errorResponse('Une facture client ne peut être réglée que par un encaissement commercial, pas par un apport de partenaire.', 400);
+      }
       const source = cleanText(parsed?.source || body.source || '', 120);
-      if (type === 'income' && !source) return errorResponse('Indique la source de ce revenu.', 400);
+      if (type === 'income' && !source && !businessInvoiceId) return errorResponse('Indique la source de ce revenu ou sélectionne la facture client réglée.', 400);
       const title = source || note || categoryLabel || categoryId;
-      const result = await createBusinessTransaction(uid, businessId, {
-        type,
-        amount,
-        date,
-        title,
-        source: title,
-        categoryId,
-        categoryLabel,
-        accountId: businessAccountId,
-        paymentMethod: cleanText(body.paymentMethod || 'other', 40),
-        note,
-        requestId: 'quick_' + idempotencyKey,
-      });
+      const requestId = 'quick_' + idempotencyKey;
+      const result = obligationId
+        ? await recordBusinessDocumentPayment(uid, businessId, 'obligations', obligationId, {
+          amount, date, accountId: businessAccountId, requestId, note, supplierId, personId,
+          paymentMethod: cleanText(body.paymentMethod || 'other', 40),
+        })
+        : businessInvoiceId
+          ? await recordBusinessDocumentPayment(uid, businessId, 'invoices', businessInvoiceId, {
+            amount, date, accountId: businessAccountId, requestId, note,
+            paymentMethod: cleanText(body.paymentMethod || 'other', 40),
+          })
+          : await createBusinessTransaction(uid, businessId, {
+            type, amount, date, title, source: title, categoryId, categoryLabel,
+            accountId: businessAccountId,
+            paymentMethod: cleanText(body.paymentMethod || 'other', 40),
+            note, supplierId, personId, partnerId, clientId, investmentName, requestId,
+          });
       return NextResponse.json({
         success: true,
         business: true,
         businessId,
-        businessTransactionId: result.id,
-        operationId: result.id,
+        businessTransactionId: result.id || result.transactionId,
+        operationId: result.id || result.transactionId,
+        obligationPayment: Boolean(obligationId),
+        invoicePayment: Boolean(businessInvoiceId),
         duplicate: result.duplicate === true,
         recognized: makeRecognized(parsed || { type, amount, categoryId, date, source: title }),
       });

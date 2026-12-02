@@ -4,7 +4,7 @@ import { sendBusinessEmail, escapeEmailHtml } from '@/lib/email/resend';
 import { adminDb, adminAuth } from '@/lib/firebase/admin';
 import { isValidCloudinaryAvatarUrl } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { calculateBusinessCommitments, calculateBusinessLiquidity, calculateBusinessCashflowForecast, calculateBusinessReservePosition, allocateBusinessReceipt } from '@/lib/business/finance.mjs';
-import { BUSINESS_EXPENSE_CATEGORY_IDS, BUSINESS_INCOME_CATEGORY_IDS } from '@/lib/business/categories.mjs';
+import { BUSINESS_EXPENSE_CATEGORY_IDS, BUSINESS_INCOME_CATEGORY_IDS, getBusinessCategoryLabel } from '@/lib/business/categories.mjs';
 
 const MAX_AMOUNT = 1_000_000_000;
 const RESOURCE_NAMES = new Set(['clients', 'suppliers', 'partners', 'contracts', 'obligations', 'invoices', 'budgets']);
@@ -324,15 +324,16 @@ function normalizeTransaction(input = {}) {
   const supplierId = cleanText(input.supplierId, 150);
   const personId = cleanText(input.personId, 150);
   const partnerId = cleanText(input.partnerId, 150);
+  const clientId = cleanText(input.clientId, 150);
   const investmentName = cleanText(input.investmentName, 140);
   const supplierCategory = ['purchases', 'supplier_payment', 'stock_replenishment', 'raw_materials'].includes(category.categoryId);
   const payrollCategory = category.categoryId === 'salaries';
   const partnerCategory = (type === 'expense' && category.categoryId === 'commissions') || (type === 'income' && category.categoryId === 'capital_contribution');
-  if (supplierCategory && !supplierId && !title) throw new BusinessError('Sélectionne un fournisseur ou indique son nom.');
-  if (payrollCategory && !personId) throw new BusinessError('Sélectionne le membre du personnel concerné par ce paiement.');
-  if (partnerCategory && !partnerId && !title) throw new BusinessError('Sélectionne le partenaire concerné ou indique son nom.');
-  if (category.categoryId === 'equipment' && !investmentName && !title) throw new BusinessError('Indique où ou dans quoi cet investissement est réalisé.');
-  return { type, amount, date, month: date.slice(0, 7), title, categoryId: category.categoryId, categoryLabel: category.categoryLabel, paymentMethod, note, supplierId, personId, partnerId, investmentName };
+  if (supplierCategory && !supplierId) throw new BusinessError('Sélectionne le fournisseur concerné avant de confirmer cette opération.', 400, 'SUPPLIER_REQUIRED');
+  if (payrollCategory && !personId) throw new BusinessError('Sélectionne le membre du personnel concerné avant de confirmer ce paiement.', 400, 'PERSON_REQUIRED');
+  if (partnerCategory && !partnerId) throw new BusinessError('Sélectionne le partenaire concerné avant de confirmer cette opération.', 400, 'PARTNER_REQUIRED');
+  if (category.categoryId === 'equipment' && !investmentName) throw new BusinessError('Indique précisément dans quoi ou dans quel projet cet investissement est réalisé.', 400, 'INVESTMENT_REQUIRED');
+  return { type, amount, date, month: date.slice(0, 7), title, categoryId: category.categoryId, categoryLabel: category.categoryLabel, paymentMethod, note, supplierId, personId, partnerId, clientId, investmentName };
 }
 
 export async function createBusinessTransaction(uid, businessId, input = {}) {
@@ -367,18 +368,20 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
   const supplierRef = normalized.supplierId ? businessRef.collection('suppliers').doc(validId(normalized.supplierId)) : null;
   const personRef = normalized.personId ? businessRef.collection('people').doc(validId(normalized.personId)) : null;
   const partnerRef = normalized.partnerId ? businessRef.collection('partners').doc(validId(normalized.partnerId)) : null;
+  const clientRef = normalized.clientId ? businessRef.collection('clients').doc(validId(normalized.clientId)) : null;
   const budgetsQuery = normalized.type === 'expense'
     ? businessRef.collection('budgets').where('month', '==', normalized.month).limit(30)
     : null;
   let duplicate = false;
   await adminDb.runTransaction(async (transaction) => {
-    const [profileSnap, memberSnap, accountSnap, businessSnap, existingTransactionSnap, budgetsSnap, supplierSnap, personSnap, partnerSnap] = await Promise.all([
+    const [profileSnap, memberSnap, accountSnap, businessSnap, existingTransactionSnap, budgetsSnap, supplierSnap, personSnap, partnerSnap, clientSnap] = await Promise.all([
       transaction.get(context.userRef), transaction.get(context.memberRef),
       transaction.get(accountRef), transaction.get(businessRef), transaction.get(transactionRef),
       budgetsQuery ? transaction.get(budgetsQuery) : Promise.resolve(null),
       supplierRef ? transaction.get(supplierRef) : Promise.resolve(null),
       personRef ? transaction.get(personRef) : Promise.resolve(null),
       partnerRef ? transaction.get(partnerRef) : Promise.resolve(null),
+      clientRef ? transaction.get(clientRef) : Promise.resolve(null),
     ]);
     if (!profileSnap.exists || !isPremium(profileSnap.data() || {})) premiumRequired();
     if (!memberSnap.exists || !['owner', 'admin', 'finance', 'manager'].includes(memberSnap.data()?.role || '')) throw new BusinessError('Tu ne disposes pas des droits nécessaires pour modifier cette entreprise.', 403, 'READ_ONLY');
@@ -388,6 +391,7 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
     if (supplierRef && (!supplierSnap?.exists)) throw new BusinessError('Le fournisseur sélectionné est introuvable dans cette entreprise.', 409, 'SUPPLIER_NOT_FOUND');
     if (personRef && (!personSnap?.exists || personSnap.data()?.active === false)) throw new BusinessError('La personne sélectionnée est introuvable ou inactive.', 409, 'PERSON_NOT_FOUND');
     if (partnerRef && (!partnerSnap?.exists)) throw new BusinessError('Le partenaire sélectionné est introuvable dans cette entreprise.', 409, 'PARTNER_NOT_FOUND');
+    if (clientRef && (!clientSnap?.exists)) throw new BusinessError('Le client sélectionné est introuvable dans cette entreprise.', 409, 'CLIENT_NOT_FOUND');
     if (normalized.type === 'expense') assertReserveCoverage(businessSnap.data() || {}, normalized.amount);
     const signedAmount = normalized.type === 'income' ? normalized.amount : -normalized.amount;
     transaction.create(transactionRef, {
@@ -395,8 +399,9 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
       supplierName: cleanText(supplierSnap?.data()?.name || (normalized.supplierId ? '' : normalized.title), 120),
       personName: cleanText(personSnap?.data()?.name || '', 120),
       partnerName: cleanText(partnerSnap?.data()?.name || (normalized.partnerId ? '' : normalized.title), 120),
-      linkedEntityType: supplierRef ? 'supplier' : personRef ? 'person' : partnerRef ? 'partner' : normalized.investmentName ? 'investment' : '',
-      linkedEntityId: normalized.supplierId || normalized.personId || normalized.partnerId || '',
+      clientName: cleanText(clientSnap?.data()?.name || '', 120),
+      linkedEntityType: supplierRef ? 'supplier' : personRef ? 'person' : partnerRef ? 'partner' : clientRef ? 'client' : normalized.investmentName ? 'investment' : '',
+      linkedEntityId: normalized.supplierId || normalized.personId || normalized.partnerId || normalized.clientId || '',
       investmentName: normalized.investmentName || '',
       ...(receiptAllocation ? {
         allocationSummary: {
@@ -423,6 +428,7 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
     if (personRef && normalized.type === 'expense') transaction.update(personRef, { totalPaid: FieldValue.increment(normalized.amount), lastPaymentDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
     if (partnerRef && normalized.type === 'expense') transaction.update(partnerRef, { totalPaid: FieldValue.increment(normalized.amount), lastPaymentDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
     if (partnerRef && normalized.type === 'income') transaction.update(partnerRef, { totalContributed: FieldValue.increment(normalized.amount), lastContributionDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
+    if (clientRef && normalized.type === 'income') transaction.update(clientRef, { totalCollected: FieldValue.increment(normalized.amount), lastPaymentDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
     transaction.update(accountRef, { balance: FieldValue.increment(signedAmount), updatedAt: FieldValue.serverTimestamp() });
     transaction.update(businessRef, {
       cashBalance: FieldValue.increment(signedAmount),
@@ -458,6 +464,68 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
  * Affecte de la trésorerie à la réserve protégée sans créer une dépense ni
  * modifier les comptes bancaires/caisse. La réserve reste une partie du cash.
  */
+export async function recordBusinessCashWithdrawal(uid, businessId, input = {}) {
+  const context = await getBusinessContext(uid, businessId);
+  requireWritable(context);
+  const amount = parseAmount(input.amount, 'Montant du retrait Mobile Money');
+  const date = parseDate(input.date);
+  const month = date.slice(0, 7);
+  const sourceAccountId = validId(input.sourceAccountId || '');
+  const destinationAccountId = validId(input.destinationAccountId || '');
+  if (sourceAccountId === destinationAccountId) throw new BusinessError('Choisis deux comptes différents : le compte Mobile Money débité et le compte qui reçoit les fonds.');
+  const provider = ['mtn_momo', 'orange_money'].includes(input.provider) ? input.provider : '';
+  if (!provider) throw new BusinessError('Opérateur Mobile Money invalide.');
+  const requestId = cleanText(input.requestId, 100).replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (requestId.length < 8) throw new BusinessError('Identifiant de retrait invalide. Réessaie depuis l’import SMS.');
+  const businessRef = context.businessRef;
+  const sourceRef = businessRef.collection('accounts').doc(sourceAccountId);
+  const destinationRef = businessRef.collection('accounts').doc(destinationAccountId);
+  const transactionRef = businessRef.collection('transactions').doc('cash_withdrawal_' + requestId);
+  const monthRef = businessRef.collection('monthlySummaries').doc(month);
+  let duplicate = false;
+  await adminDb.runTransaction(async (transaction) => {
+    const [profile, member, business, source, destination, existing] = await Promise.all([
+      transaction.get(context.userRef), transaction.get(context.memberRef), transaction.get(businessRef),
+      transaction.get(sourceRef), transaction.get(destinationRef), transaction.get(transactionRef),
+    ]);
+    if (!profile.exists || !isPremium(profile.data() || {})) premiumRequired();
+    if (!member.exists || !['owner', 'admin', 'finance', 'manager'].includes(member.data()?.role || '')) {
+      throw new BusinessError('Tu ne disposes pas des droits nécessaires pour modifier cette entreprise.', 403, 'READ_ONLY');
+    }
+    if (!business.exists || business.data()?.status === 'archived') throw new BusinessError('Entreprise indisponible.', 404);
+    if (existing.exists) { duplicate = true; return; }
+    if (!source.exists || source.data()?.active === false || !destination.exists || destination.data()?.active === false) {
+      throw new BusinessError('Le compte Mobile Money ou le compte de destination n’existe plus ou est désactivé.', 409);
+    }
+    const sourceData = source.data() || {};
+    const destinationData = destination.data() || {};
+    const sourceBalance = Math.max(0, Number(sourceData.balance) || 0);
+    if (sourceBalance < amount) {
+      throw new BusinessError('Le solde enregistré du compte Mobile Money est insuffisant pour ce retrait. Vérifie le solde du compte avant de confirmer.', 409, 'INSUFFICIENT_MOBILE_MONEY_BALANCE');
+    }
+    const note = cleanText(input.note, 300) || 'Retrait ' + (provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money') + ' transféré vers ' + cleanText(destinationData.name, 80);
+    transaction.create(transactionRef, {
+      type: 'outflow', direction: 'outflow', flowType: 'cash_withdrawal',
+      title: 'Retrait ' + (provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money') + ' vers ' + cleanText(destinationData.name, 80),
+      categoryId: 'cash_withdrawal', categoryLabel: 'Transfert interne de trésorerie',
+      amount, date, month, accountId: sourceAccountId,
+      sourceAccountId, sourceAccountName: cleanText(sourceData.name, 100),
+      destinationAccountId, destinationAccountName: cleanText(destinationData.name, 100),
+      paymentMethod: provider, note, status: 'posted', createdBy: uid,
+      createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    });
+    transaction.update(sourceRef, { balance: FieldValue.increment(-amount), updatedAt: FieldValue.serverTimestamp() });
+    transaction.update(destinationRef, { balance: FieldValue.increment(amount), updatedAt: FieldValue.serverTimestamp() });
+    // Internal company cash transfer: income, expenses, budgets and total cash stay unchanged.
+    transaction.update(businessRef, { updatedAt: FieldValue.serverTimestamp(), lastActivityAt: FieldValue.serverTimestamp() });
+    transaction.set(monthRef, {
+      month, cashWithdrawals: FieldValue.increment(amount),
+      transactionCount: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+  });
+  return { success: true, id: transactionRef.id, duplicate };
+}
+
 export async function manageBusinessReserve(uid, businessId, input = {}) {
   const context = await getBusinessContext(uid, businessId);
   requireWritable(context);
@@ -932,6 +1000,28 @@ async function saveBusinessBudgetPlan(uid, context, input = {}) {
   return {success:true,id:budgetGroupId,totalAmount,categories:allocations.length};
 }
 
+export async function getBusinessCaptureOptions(uid, businessId) {
+  const context = await getBusinessContext(uid, businessId, { allowSensitiveRead: false });
+  const businessRef = context.businessRef;
+  // One access-context read for all the business records used by Quick Capture.
+  const [clients, suppliers, partners, obligations, invoices, people] = await Promise.all([
+    businessRef.collection('clients').orderBy('updatedAt', 'desc').limit(100).get(),
+    businessRef.collection('suppliers').orderBy('updatedAt', 'desc').limit(100).get(),
+    businessRef.collection('partners').orderBy('updatedAt', 'desc').limit(100).get(),
+    businessRef.collection('obligations').orderBy('updatedAt', 'desc').limit(100).get(),
+    businessRef.collection('invoices').orderBy('updatedAt', 'desc').limit(100).get(),
+    businessRef.collection('people').orderBy('createdAt', 'asc').limit(200).get(),
+  ]);
+  return {
+    clients: clients.docs.map(serializeDocument),
+    suppliers: suppliers.docs.map(serializeDocument),
+    partners: partners.docs.map(serializeDocument),
+    obligations: obligations.docs.map(serializeDocument),
+    invoices: invoices.docs.map(serializeDocument),
+    people: people.docs.map(serializeDocument),
+  };
+}
+
 export async function saveBusinessResource(uid, businessId, resource, input = {}, itemId = '') {
   if (!RESOURCE_NAMES.has(resource)) throw new BusinessError('Rubrique professionnelle non reconnue.',404);
   const context=await getBusinessContext(uid,businessId,{allowSensitiveRead:false});
@@ -1093,7 +1183,7 @@ export async function recordBusinessDocumentPayment(uid,businessId,resource,item
       budgetsQuery?transaction.get(budgetsQuery):Promise.resolve(null),
     ]);
     if(!profile.exists||!isPremium(profile.data()||{}))premiumRequired();
-    if(!member.exists||!['owner','admin','finance'].includes(member.data()?.role||''))throw new BusinessError('Accès en lecture seule.',403);
+    if(!member.exists||!['owner','admin','finance','manager'].includes(member.data()?.role||''))throw new BusinessError('Accès en lecture seule.',403);
     if(!itemSnap.exists||!account.exists||!business.exists)throw new BusinessError('Élément ou compte financier introuvable.',404);
     if(existing.exists){duplicate=true;return;}
     const item=itemSnap.data()||{},remaining=isInvoice?Math.max(0,Number(item.totalAmount)-Number(item.amountPaid||0)):Math.max(0,Number(item.remaining??(Number(item.amount)-Number(item.amountPaid||0)))||0);
@@ -1101,19 +1191,47 @@ export async function recordBusinessDocumentPayment(uid,businessId,resource,item
     if(amount>remaining)throw new BusinessError('Le paiement dépasse le montant restant.');
     const partyId=cleanText(isInvoice?item.customerId:item.supplierId,150),partyType=isInvoice?'clients':'suppliers';
     const partyRef=partyId?context.businessRef.collection(partyType).doc(validId(partyId)):null;
-    const partySnap=partyRef?await transaction.get(partyRef):null;
+    const personId=!isInvoice?cleanText(item.personId,150):'';
+    const personRef=personId?context.businessRef.collection('people').doc(validId(personId)):null;
+    if(input.supplierId && cleanText(input.supplierId,150)!==partyId)throw new BusinessError('Cette obligation n’appartient pas au fournisseur sélectionné. Actualise les fiches avant de confirmer.',409,'OBLIGATION_SUPPLIER_MISMATCH');
+    if(input.personId && cleanText(input.personId,150)!==personId)throw new BusinessError('Cette obligation n’appartient pas au membre du personnel sélectionné. Actualise les fiches avant de payer.',409,'OBLIGATION_PERSON_MISMATCH');
+    const [partySnap,personSnap]=await Promise.all([
+      partyRef?transaction.get(partyRef):Promise.resolve(null),
+      personRef?transaction.get(personRef):Promise.resolve(null),
+    ]);
     if(partyRef&&!partySnap?.exists)throw new BusinessError('La fiche liée n’existe plus. Corrige le rattachement avant de payer.',409);
+    if(personRef&&(!personSnap?.exists||personSnap.data()?.active===false))throw new BusinessError('Le membre du personnel lié n’existe plus ou est inactif.',409);
     const partyName=cleanText(partySnap?.data()?.name||(isInvoice?item.customerName:item.supplierName),120);
-    const category=isInvoice?{categoryId:'sales',categoryLabel:'Ventes'}:normalizeBusinessCategory({categoryId:item.categoryId,categoryLabel:item.categoryLabel||item.category});
+    const personName=cleanText(personSnap?.data()?.name||item.personName,120);
+    const obligationCategoryByType = {
+      salary: 'salaries',
+      commission: 'commissions',
+      supplier: 'supplier_payment',
+      rent: 'rent',
+      tax: 'taxes',
+      utility: 'utilities',
+      subscription: 'software',
+    };
+    const obligationCategoryId = !isInvoice
+      ? (obligationCategoryByType[item.type] || cleanText(item.categoryId,80) || 'other')
+      : 'sales';
+    const category=isInvoice
+      ? {categoryId:'sales',categoryLabel:getBusinessCategoryLabel('income','sales')||'Ventes'}
+      : normalizeBusinessCategory({
+        categoryId: obligationCategoryId,
+        categoryLabel: getBusinessCategoryLabel('expense',obligationCategoryId) || item.categoryLabel || item.category || obligationCategoryId,
+      });
+    const paymentMethod = ['cash','mtn_momo','orange_money','bank_transfer','card','other','fapshi'].includes(input.paymentMethod)
+      ? input.paymentMethod : 'other';
     transaction.create(transactionRef,{
       type:isInvoice?'income':(item.type==='loan_granted'?'income':'expense'),
       direction:isInvoice?'income':(item.type==='loan_granted'?'income':'expense'),
       flowType:!isInvoice&&['loan_received','loan_granted'].includes(item.type)?'loan_repayment':'normal',
       title:(isInvoice?'Paiement facture ':(['loan_received','loan_granted'].includes(item.type)?(item.type==='loan_received'?'Remboursement du prêt reçu ':'Remboursement du prêt accordé '):'Paiement obligation '))+cleanText(item.title,100),
-      ...category,amount,date,month,accountId,invoiceId:isInvoice?id:null,obligationId:isInvoice?null:id,
-      customerId:isInvoice?partyId:'',supplierId:isInvoice?'':partyId,counterpartyName:partyName,
-      personId:!isInvoice?cleanText(item.personId,150):'',
-      personName:!isInvoice?cleanText(item.personName,120):'',
+      ...category,amount,date,month,accountId,paymentMethod,invoiceId:isInvoice?id:null,obligationId:isInvoice?null:id,
+      customerId:isInvoice?partyId:'',supplierId:isInvoice?'':partyId,counterpartyName:partyName||personName,
+      personId:!isInvoice?personId:'',
+      personName:!isInvoice?personName:'',
       payrollType:!isInvoice?cleanText(item.payrollType,30):'',
       note:cleanText(input.note,300),status:'posted',createdBy:uid,createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp(),
     });
@@ -1135,6 +1253,10 @@ export async function recordBusinessDocumentPayment(uid,businessId,resource,item
     if(partyRef&&partySnap?.exists){
       const party=partySnap.data()||{};
       transaction.update(partyRef,isInvoice?{totalCollected:FieldValue.increment(amount),outstandingAmount:Math.max(0,(Number(party.outstandingAmount)||0)-amount),updatedAt:FieldValue.serverTimestamp()}:{totalPaid:FieldValue.increment(amount),outstandingAmount:Math.max(0,(Number(party.outstandingAmount)||0)-amount),updatedAt:FieldValue.serverTimestamp()});
+    }
+    if(personRef&&personSnap?.exists){
+      const person=personSnap.data()||{};
+      transaction.update(personRef,{totalPaid:FieldValue.increment(amount),outstandingAmount:Math.max(0,(Number(person.outstandingAmount)||0)-amount),lastPaymentDate:date,updatedAt:FieldValue.serverTimestamp()});
     }
     if(!isInvoice&&budgets?.docs?.length){
       const budget=budgets.docs.find(doc=>cleanText(doc.data()?.categoryId,80)===category.categoryId);

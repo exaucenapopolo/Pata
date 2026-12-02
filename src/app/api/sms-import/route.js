@@ -3,7 +3,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { adminAuth, adminDb, adminMessaging } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { createExpenseForUser } from '@/lib/ai/financialTools';
-import { createBusinessTransaction } from '@/lib/business/server';
+import {
+  createBusinessTransaction, recordBusinessDocumentPayment, recordBusinessCashWithdrawal,
+} from '@/lib/business/server';
 import { BUSINESS_EXPENSE_CATEGORY_IDS, BUSINESS_INCOME_CATEGORY_IDS, getBusinessCategoryLabel } from '@/lib/business/categories.mjs';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/constants';
 import { normalizeSmsBillPayment } from '@/lib/bills/smsBillPayment.mjs';
@@ -825,6 +827,14 @@ export async function POST(request) {
       const scope = body.scope === 'business' ? 'business' : 'personal';
       const businessId = String(body.businessId || '').trim().slice(0, 150);
       const businessAccountId = String(body.businessAccountId || '').trim().slice(0, 80);
+      const businessDestinationAccountId = String(body.businessDestinationAccountId || '').trim().slice(0, 80);
+      const supplierId = String(body.supplierId || '').trim().slice(0, 150);
+      const personId = String(body.personId || '').trim().slice(0, 150);
+      const partnerId = String(body.partnerId || '').trim().slice(0, 150);
+      const clientId = String(body.clientId || '').trim().slice(0, 150);
+      const investmentName = String(body.investmentName || '').trim().slice(0, 140);
+      const obligationId = String(body.obligationId || '').trim().slice(0, 150);
+      const businessInvoiceId = String(body.businessInvoiceId || '').trim().slice(0, 150);
       const categoryLabel = String(body.categoryLabel || '').trim().slice(0, 80);
       let categoryId = String(body.categoryId || '').trim().slice(0, 80);
       const repaymentDebtId = String(body.repaymentDebtId || '').trim().slice(0, 150);
@@ -849,6 +859,9 @@ export async function POST(request) {
         return responseError('La facture ou son échéance est invalide. Actualise la liste des factures.', 400);
       }
       if (repaymentDebtId && repaymentDebtId.includes('/')) return responseError('Identifiant de dette invalide.', 400);
+      if ([businessDestinationAccountId, supplierId, personId, partnerId, clientId, obligationId, businessInvoiceId].some((id) => id.includes('/'))) {
+        return responseError('Une fiche professionnelle sélectionnée est invalide.', 400);
+      }
       if (withdrawalSourceIncomeId.includes('/') || incomeSourceId.includes('/')) return responseError('Source de fonds invalide.', 400);
       if (!['external', 'all'].includes(incomeSourceId) && !incomeSourceId) return responseError('Source de revenu invalide.', 400);
       if (repaymentDebtId) categoryId = operationType === 'income' ? 'debt_repayment_received' : 'debt_repayment';
@@ -871,9 +884,19 @@ export async function POST(request) {
         const profile = userSnap.data() || {};
         if (!isPremium(profile)) throw new Error('Un abonnement Pata Premium actif est nécessaire pour confirmer cet import SMS.');
         const item = importSnap.data() || {};
-        const effectiveScope = item.scope === 'business' ? 'business' : scope;
+        const effectiveScope = item.scope === 'business' ? 'business' : item.scope === 'personal' ? 'personal' : scope;
         const effectiveBusinessId = item.scope === 'business' ? String(item.businessId || '') : businessId;
-        const effectiveBusinessAccountId = item.scope === 'business' ? String(item.businessAccountId || '') : businessAccountId;
+        const effectiveBusinessAccountId = effectiveScope === 'business'
+          ? (businessAccountId || String(item.businessAccountId || '')) : '';
+        const effectiveBusinessDestinationAccountId = effectiveScope === 'business'
+          ? (businessDestinationAccountId || String(item.businessDestinationAccountId || '')) : '';
+        const effectiveSupplierId = effectiveScope === 'business' ? (supplierId || String(item.supplierId || '')) : '';
+        const effectivePersonId = effectiveScope === 'business' ? (personId || String(item.personId || '')) : '';
+        const effectivePartnerId = effectiveScope === 'business' ? (partnerId || String(item.partnerId || '')) : '';
+        const effectiveClientId = effectiveScope === 'business' ? (clientId || String(item.clientId || '')) : '';
+        const effectiveInvestmentName = effectiveScope === 'business' ? (investmentName || String(item.investmentName || '')) : '';
+        const effectiveObligationId = effectiveScope === 'business' ? (obligationId || String(item.obligationId || '')) : '';
+        const effectiveBusinessInvoiceId = effectiveScope === 'business' ? (businessInvoiceId || String(item.businessInvoiceId || '')) : '';
         if (item.status === 'CONFIRMED') return { duplicate: true, item };
         if (item.status === 'REJECTED') throw new Error('Cette opération a été refusée.');
         if (item.status === 'PROCESSING') {
@@ -886,12 +909,25 @@ export async function POST(request) {
         }
         if (item.direction === 'income' && operationType !== 'income') throw new Error('Cette transaction est une réception : elle doit être enregistrée comme revenu.');
         if (effectiveScope === 'business') {
-          if (item.eventType === 'withdrawal' || item.direction === 'withdrawal') throw new Error('Un retrait Mobile Money est un transfert vers les espèces et reste dans le parcours personnel.');
           if (recordBill || item.billPayment === true || repaymentDebtId || categoryId === 'debt_repayment' || categoryId === 'debt_repayment_received') {
-            throw new Error('Les factures et remboursements de dettes doivent rester dans leurs parcours personnels.');
+            throw new Error('Les factures personnelles et remboursements de dettes personnelles doivent rester dans leurs parcours dédiés.');
           }
           if (!effectiveBusinessId || effectiveBusinessId.includes('/') || !effectiveBusinessAccountId || effectiveBusinessAccountId.includes('/')) {
-            throw new Error('Choisis une entreprise et une caisse ou un compte professionnel valide.');
+            throw new Error('Choisis une entreprise et un compte professionnel valide.');
+          }
+          const isCompanyCashWithdrawal = item.eventType === 'withdrawal' || item.direction === 'withdrawal';
+          if (isCompanyCashWithdrawal && (!effectiveBusinessDestinationAccountId
+            || effectiveBusinessDestinationAccountId.includes('/') || effectiveBusinessDestinationAccountId === effectiveBusinessAccountId)) {
+            throw new Error('Choisis un compte Mobile Money débité et un autre compte professionnel qui reçoit le retrait.');
+          }
+          if (effectiveSupplierId.includes('/') || effectivePersonId.includes('/') || effectivePartnerId.includes('/')
+            || effectiveClientId.includes('/') || effectiveObligationId.includes('/') || effectiveBusinessInvoiceId.includes('/')) {
+            throw new Error('Une fiche professionnelle sélectionnée est invalide.');
+          }
+          if (effectiveObligationId && effectiveBusinessInvoiceId) throw new Error('Choisis une seule pièce financière à régler : obligation ou facture.');
+          if (effectiveObligationId && operationType !== 'expense') throw new Error('Une obligation professionnelle se règle avec une sortie.');
+          if (effectiveBusinessInvoiceId && (operationType !== 'income' || categoryId === 'capital_contribution')) {
+            throw new Error('Une facture client se règle avec un encaissement commercial, pas avec un apport de partenaire.');
           }
         }
         if (item.direction !== 'income' && operationType !== 'expense') throw new Error('Cette transaction est une sortie : elle doit être enregistrée comme dépense.');
@@ -952,10 +988,30 @@ export async function POST(request) {
           ...(repaymentDebtId ? { repaymentDebtId, flowType: operationType === 'income' ? 'repayment_received' : 'repayment' } : {}),
           ...(item.eventType === 'withdrawal' ? { withdrawalSourceIncomeId, cashWithdrawalProvider: item.provider, flowType: 'cash_withdrawal' } : {}),
           ...(operationType === 'expense' && item.eventType !== 'withdrawal' ? { incomeSourceId } : {}),
-          ...(effectiveScope === 'business' ? { scope: effectiveScope, businessId: effectiveBusinessId, businessAccountId: effectiveBusinessAccountId } : { scope: 'personal', businessId: '', businessAccountId: '' }),
+          ...(effectiveScope === 'business' ? {
+            scope: effectiveScope, businessId: effectiveBusinessId, businessAccountId: effectiveBusinessAccountId,
+            businessDestinationAccountId: effectiveBusinessDestinationAccountId,
+            supplierId: effectiveSupplierId, personId: effectivePersonId, partnerId: effectivePartnerId,
+            clientId: effectiveClientId, investmentName: effectiveInvestmentName,
+            obligationId: effectiveObligationId, businessInvoiceId: effectiveBusinessInvoiceId,
+          } : {
+            scope: 'personal', businessId: '', businessAccountId: '', businessDestinationAccountId: '',
+            supplierId: '', personId: '', partnerId: '', clientId: '', investmentName: '',
+            obligationId: '', businessInvoiceId: '',
+          }),
           processingAt: FieldValue.serverTimestamp(),
         });
-        return { duplicate: false, item, profile, billDetails, existingBillId: useExistingBill ? selectedBillId : '', billDueDate: useExistingBill ? selectedBillDueDate : '', categoryId: effectiveCategoryId, scope: effectiveScope, businessId: effectiveBusinessId, businessAccountId: effectiveBusinessAccountId };
+        return {
+          duplicate: false, item, profile, billDetails,
+          existingBillId: useExistingBill ? selectedBillId : '',
+          billDueDate: useExistingBill ? selectedBillDueDate : '',
+          categoryId: effectiveCategoryId, scope: effectiveScope,
+          businessId: effectiveBusinessId, businessAccountId: effectiveBusinessAccountId,
+          businessDestinationAccountId: effectiveBusinessDestinationAccountId,
+          supplierId: effectiveSupplierId, personId: effectivePersonId, partnerId: effectivePartnerId,
+          clientId: effectiveClientId, investmentName: effectiveInvestmentName,
+          obligationId: effectiveObligationId, businessInvoiceId: effectiveBusinessInvoiceId,
+        };
       });
 
       if (claim.duplicate) return NextResponse.json({ success: true, duplicate: true, operationId: claim.item.operationId || null });
@@ -964,6 +1020,7 @@ export async function POST(request) {
       const effectiveScope = claim.scope || scope;
       const effectiveBusinessId = claim.businessId || businessId;
       const effectiveBusinessAccountId = claim.businessAccountId || businessAccountId;
+      const effectiveBusinessDestinationAccountId = claim.businessDestinationAccountId || businessDestinationAccountId;
       const smsImportId = 'sms_' + ref.id;
       const providerName = item.provider === 'mtn_momo' ? 'MTN Mobile Money' : 'Orange Money';
       const eventLabel = item.eventType === 'receive' ? 'Réception'
@@ -1026,21 +1083,41 @@ export async function POST(request) {
       let operationResult;
       try {
         if (effectiveScope === 'business') {
-          const businessResult = await createBusinessTransaction(uid, effectiveBusinessId, {
-            type: operationType,
-            amount: item.amount,
-            date: item.date,
-            title: note,
-            source: providerName,
-            categoryId,
-            categoryLabel: getBusinessCategoryLabel(operationType, categoryId) || categoryLabel || categoryLabels[categoryId] || (isExpense ? 'Autres dépenses professionnelles' : 'Autres revenus professionnels'),
-            accountId: effectiveBusinessAccountId,
-            paymentMethod: item.provider,
-            note,
-            requestId: 'sms_' + ref.id,
-          });
+          const isCompanyCashWithdrawal = item.eventType === 'withdrawal' || item.direction === 'withdrawal';
+          const businessResult = isCompanyCashWithdrawal
+            ? await recordBusinessCashWithdrawal(uid, effectiveBusinessId, {
+              amount: item.amount, date: item.date, sourceAccountId: effectiveBusinessAccountId,
+              destinationAccountId: effectiveBusinessDestinationAccountId, provider: item.provider,
+              note, requestId: 'sms_' + ref.id,
+            })
+            : claim.obligationId
+              ? await recordBusinessDocumentPayment(uid, effectiveBusinessId, 'obligations', claim.obligationId, {
+                amount: item.amount, date: item.date, accountId: effectiveBusinessAccountId,
+                requestId: 'sms_' + ref.id, note, supplierId: claim.supplierId, personId: claim.personId,
+                paymentMethod: item.provider,
+              })
+              : claim.businessInvoiceId
+                ? await recordBusinessDocumentPayment(uid, effectiveBusinessId, 'invoices', claim.businessInvoiceId, {
+                  amount: item.amount, date: item.date, accountId: effectiveBusinessAccountId,
+                  requestId: 'sms_' + ref.id, note, paymentMethod: item.provider,
+                })
+                : await createBusinessTransaction(uid, effectiveBusinessId, {
+                  type: operationType,
+                  amount: item.amount,
+                  date: item.date,
+                  title: note,
+                  source: providerName,
+                  categoryId,
+                  categoryLabel: getBusinessCategoryLabel(operationType, categoryId) || categoryLabel || categoryLabels[categoryId] || (isExpense ? 'Autres dépenses professionnelles' : 'Autres revenus professionnels'),
+                  accountId: effectiveBusinessAccountId,
+                  paymentMethod: item.provider,
+                  note, supplierId: claim.supplierId, personId: claim.personId,
+                  partnerId: claim.partnerId, clientId: claim.clientId,
+                  investmentName: claim.investmentName,
+                  requestId: 'sms_' + ref.id,
+                });
           operationResponse = { ok: true, status: 201 };
-          operationResult = { ...businessResult, success: true, id: businessResult.id };
+          operationResult = { ...businessResult, success: true, id: businessResult.id || businessResult.transactionId };
         } else if (claim.existingBillId) {
           const billPaymentResponse = await fetch(new URL('/api/bills/pay', request.url), {
             method: 'POST',
@@ -1097,7 +1174,7 @@ export async function POST(request) {
           lastError: String(error.message || 'NETWORK').slice(0, 180),
           processingAt: FieldValue.delete(),
         });
-        return responseError(error.message || 'Connexion interrompue. Réessaie : la clé anti-doublon protège cette opération.', 503);
+        return responseError(error.message || 'Connexion interrompue. Réessaie : la clé anti-doublon protège cette opération.', Number(error?.status) || 503);
       }
 
       if (operationResult.confirmationRequired) {

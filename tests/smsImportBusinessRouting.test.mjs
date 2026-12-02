@@ -28,12 +28,18 @@ test('les entrées et sorties SMS ordinaires sont enregistrées dans le registre
   assert.match(route, /isAllowedBusinessCategory\(categoryId, operationType\)/);
 });
 
-test('les retraits, factures et remboursements gardent leur traitement personnel spécifique', () => {
+test('les retraits Mobile Money peuvent être transférés entre deux comptes de la même entreprise', () => {
   const component = read('src/components/SmsImportCoordinator.jsx');
   const route = read('src/app/api/sms-import/route.js');
-  assert.match(component, /item\.eventType !== 'withdrawal' && item\.billPayment !== true/);
-  assert.match(component, /Un retrait Mobile Money est un transfert vers les espèces/);
-  assert.match(route, /item\.eventType === 'withdrawal'.*reste dans le parcours personnel/);
+  const server = read('src/lib/business/server.js');
+  assert.match(component, /businessScopeAllowed = item\.billPayment !== true && !choice\.recordBill/);
+  assert.match(component, /Compte qui reçoit les fonds/);
+  assert.match(component, /businessDestinationAccountId/);
+  assert.match(route, /recordBusinessCashWithdrawal\(uid, effectiveBusinessId/);
+  assert.match(route, /effectiveBusinessDestinationAccountId/);
+  assert.match(server, /export async function recordBusinessCashWithdrawal/);
+  assert.match(server, /Internal company cash transfer: income, expenses, budgets and total cash stay unchanged/);
+  assert.doesNotMatch(route, /Un retrait Mobile Money est un transfert vers les espèces et reste dans le parcours personnel/);
   assert.match(route, /recordBill \|\| item\.billPayment === true \|\| repaymentDebtId/);
   assert.match(route, /categoryId === 'debt_repayment'/);
 });
@@ -42,7 +48,8 @@ test('le choix entreprise d’un import reste stable lors d’une nouvelle tenta
   const route = read('src/app/api/sms-import/route.js');
   assert.match(route, /const effectiveScope = item\.scope === 'business' \? 'business' : scope/);
   assert.match(route, /const effectiveBusinessId = item\.scope === 'business' \? String\(item\.businessId \|\| ''\) : businessId/);
-  assert.match(route, /const effectiveBusinessAccountId = item\.scope === 'business' \? String\(item\.businessAccountId \|\| ''\) : businessAccountId/);
+  assert.match(route, /const effectiveBusinessAccountId = effectiveScope === 'business'/);
+  assert.match(route, /item\.scope === 'personal' \? 'personal' : scope/);
 });
 
 
@@ -67,4 +74,48 @@ test('le bouton du support est une icône de message seule, accessible et sans l
   assert.match(launcher, /aria-label=.*Contacter le service client Pata/);
   assert.match(launcher, /h-14 w-14/);
   assert.doesNotMatch(launcher, /Besoin d’aide|Écrire au service client|<Headset/);
+});
+
+
+test('Quick Capture utilise les catégories professionnelles et rattache les pièces déjà enregistrées', () => {
+  const component = read('src/components/QuickCaptureCoordinator.jsx');
+  const route = read('src/app/api/quick-capture/route.js');
+  const server = read('src/lib/business/server.js');
+  const options = read('src/app/api/businesses/[businessId]/capture-options/route.js');
+  assert.match(component, /BUSINESS_EXPENSE_CATEGORIES, BUSINESS_INCOME_CATEGORIES/);
+  assert.match(component, /loadBusinessResources/);
+  assert.match(component, /Fournisseur associé/);
+  assert.match(component, /Membre de l’équipe à rémunérer/);
+  assert.match(component, /Partenaire concerné/);
+  assert.match(component, /Obligation existante à régler/);
+  assert.match(component, /Facture client réglée/);
+  assert.match(route, /BUSINESS_EXPENSE_CATEGORY_IDS\.has\(categoryId\)/);
+  assert.match(route, /supplierId, personId, partnerId, clientId, investmentName/);
+  assert.match(route, /recordBusinessDocumentPayment\(uid, businessId, 'obligations'/);
+  assert.match(route, /recordBusinessDocumentPayment\(uid, businessId, 'invoices'/);
+  assert.match(server, /SUPPLIER_REQUIRED/);
+  assert.match(server, /PERSON_REQUIRED/);
+  assert.match(server, /PARTNER_REQUIRED/);
+  assert.match(server, /investmentName/);
+  assert.match(server, /salary: 'salaries'/);
+  assert.match(server, /commission: 'commissions'/);
+  assert.match(server, /paymentMethod/);
+  assert.match(options, /getBusinessCaptureOptions\(decoded\.uid, businessId\)/);
+  assert.match(server, /export async function getBusinessCaptureOptions/);
+  assert.match(server, /one access-context read for all the business records/i);
+});
+
+test('les imports SMS conservent les tiers choisis et les réutilisent lors d’une nouvelle tentative', () => {
+  const component = read('src/components/SmsImportCoordinator.jsx');
+  const route = read('src/app/api/sms-import/route.js');
+  assert.match(component, /persistedBusinessChoice/);
+  assert.match(component, /pendingBusinessIds/);
+  assert.match(component, /loadBusinessResources\(id\)/);
+  assert.match(component, /Fournisseur associé/);
+  assert.match(component, /Partenaire concerné/);
+  assert.match(component, /Obligation existante à régler/);
+  assert.match(route, /effectiveSupplierId/);
+  assert.match(route, /effectivePartnerId/);
+  assert.match(route, /businessInvoiceId: effectiveBusinessInvoiceId/);
+  assert.match(route, /recordBusinessDocumentPayment\(uid, effectiveBusinessId, 'invoices'/);
 });
