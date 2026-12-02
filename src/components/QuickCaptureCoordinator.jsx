@@ -23,6 +23,9 @@ function restoreOfflineCaptureDraft(item, confirmationMessage = '') {
     nativeCaptureId: String(item?.nativeCaptureId || ''),
     origin: 'offline',
     rawText: '',
+    scope: payload.scope === 'business' ? 'business' : 'personal',
+    businessId: String(payload.businessId || ''),
+    businessAccountId: String(payload.businessAccountId || ''),
     type: String(payload.type || 'expense'),
     amount: payload.amount == null ? '' : String(payload.amount),
     categoryId: String(payload.categoryId || ''),
@@ -82,6 +85,12 @@ export function QuickCaptureCoordinator() {
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [captureOptionsReady, setCaptureOptionsReady] = useState(false);
   const [optionsError, setOptionsError] = useState('');
+  const [businesses, setBusinesses] = useState([]);
+  const [businessesLoaded, setBusinessesLoaded] = useState(false);
+  const [businessesLoading, setBusinessesLoading] = useState(false);
+  const [businessAccounts, setBusinessAccounts] = useState({});
+  const [businessAccountsLoading, setBusinessAccountsLoading] = useState({});
+  const [businessOptionsError, setBusinessOptionsError] = useState('');
   const [voiceOptionsOpen, setVoiceOptionsOpen] = useState(false);
   const [voiceChatOpen, setVoiceChatOpen] = useState(false);
   const [voiceChatText, setVoiceChatText] = useState('');
@@ -132,7 +141,7 @@ export function QuickCaptureCoordinator() {
             await PataQuickCapture.clearPendingCapture({ id: item.nativeCaptureId }).catch(() => {});
           }
           synchronized += 1;
-          window.dispatchEvent(new Event('pata:income-balances-refresh'));
+          if (item.payload?.scope !== 'business') window.dispatchEvent(new Event('pata:income-balances-refresh'));
         }
         if (synchronized > 0 && active) {
           setNotice(synchronized + ' opération(s) sauvegardée(s) hors connexion synchronisée(s) avec Pata.');
@@ -172,6 +181,73 @@ export function QuickCaptureCoordinator() {
     })),
   ], [captureOptions.categories]);
 
+  const loadBusinesses = useCallback(async () => {
+    if (businessesLoaded) return businesses;
+    if (!user) return [];
+    setBusinessesLoading(true);
+    setBusinessOptionsError('');
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch('/api/businesses', {
+        headers: { Authorization: 'Bearer ' + token },
+        cache: 'no-store',
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de charger les entreprises.');
+      const rows = (Array.isArray(result.businesses) ? result.businesses : [])
+        .filter((business) => business.readOnly !== true && business.status !== 'archived');
+      setBusinesses(rows);
+      setBusinessesLoaded(true);
+      if (!rows.length) setBusinessOptionsError('Aucune entreprise modifiable n’est disponible sur ce compte.');
+      return rows;
+    } catch (loadError) {
+      setBusinessOptionsError(loadError?.message || 'Impossible de charger les entreprises.');
+      return [];
+    } finally {
+      setBusinessesLoading(false);
+    }
+  }, [user, businessesLoaded, businesses]);
+
+  const loadBusinessAccounts = useCallback(async (businessId) => {
+    const id = String(businessId || '').trim();
+    if (!id || !user) return [];
+    if (Array.isArray(businessAccounts[id])) return businessAccounts[id];
+    setBusinessOptionsError('');
+    setBusinessAccountsLoading((current) => ({ ...current, [id]: true }));
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch('/api/businesses/' + encodeURIComponent(id) + '/accounts', {
+        headers: { Authorization: 'Bearer ' + token },
+        cache: 'no-store',
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de charger les caisses de cette entreprise.');
+      const rows = (Array.isArray(result.accounts) ? result.accounts : []).filter((account) => account.active !== false);
+      setBusinessAccounts((current) => ({ ...current, [id]: rows }));
+      setDraft((current) => {
+        if (!current || current.scope !== 'business' || current.businessId !== id) return current;
+        const stillAvailable = rows.some((account) => account.id === current.businessAccountId);
+        const defaultAccount = rows.find((account) => account.id === 'main') || rows[0];
+        return !stillAvailable && defaultAccount
+          ? { ...current, businessAccountId: defaultAccount.id }
+          : current;
+      });
+      if (!rows.length) setBusinessOptionsError('Cette entreprise ne possède aucun compte ou aucune caisse active.');
+      return rows;
+    } catch (loadError) {
+      setBusinessOptionsError(loadError?.message || 'Impossible de charger les caisses de cette entreprise.');
+      return [];
+    } finally {
+      setBusinessAccountsLoading((current) => ({ ...current, [id]: false }));
+    }
+  }, [user, businessAccounts]);
+
+  useEffect(() => {
+    if (draft?.scope !== 'business') return;
+    if (!businessesLoaded) void loadBusinesses();
+    if (draft.businessId) void loadBusinessAccounts(draft.businessId);
+  }, [draft?.scope, draft?.businessId, businessesLoaded, loadBusinesses, loadBusinessAccounts]);
+
   const openDraft = useCallback((rawText = '', forcedType = '', nativeCaptureId = '', origin = 'manual', extracted = null, sharedImageData = '') => {
     const parsed = parseQuickCapture(rawText, new Date(), { categories: captureOptions.categories });
     const type = forcedType || parsed.type || 'expense';
@@ -181,6 +257,9 @@ export function QuickCaptureCoordinator() {
       nativeCaptureId,
       origin,
       rawText,
+      scope: 'personal',
+      businessId: '',
+      businessAccountId: '',
       type,
       manualTypeOverride: Boolean(forcedType),
       manualCategoryOverride: false,
@@ -485,6 +564,18 @@ export function QuickCaptureCoordinator() {
       setError('Choisis une catégorie avant de continuer.');
       return;
     }
+    if (draft.scope === 'business') {
+      const supportedBusinessOperation = draft.type === 'expense'
+        || (draft.type === 'income' && (draft.incomeFlowType || 'normal') === 'normal');
+      if (!supportedBusinessOperation) {
+        setError('Le compte entreprise est disponible pour les dépenses et revenus ordinaires. Les dettes et factures conservent leur parcours personnel.');
+        return;
+      }
+      if (!String(draft.businessId || '').trim() || !String(draft.businessAccountId || '').trim()) {
+        setError('Choisis l’entreprise et la caisse ou le compte qui doit recevoir cette opération.');
+        return;
+      }
+    }
     if (draft.type === 'income' && draft.incomeFlowType === 'normal' && !String(draft.source || '').trim()) {
       setError('Indique la source de ce revenu.');
       return;
@@ -530,7 +621,12 @@ export function QuickCaptureCoordinator() {
     try {
       let imageUrl = draft.imageUrl || '';
       offlinePayload = {
-        type: draft.type, amount, categoryId: draft.categoryId,
+        type: draft.type,
+        scope: draft.scope === 'business' ? 'business' : 'personal',
+        businessId: draft.scope === 'business' ? draft.businessId : '',
+        businessAccountId: draft.scope === 'business' ? draft.businessAccountId : '',
+        categoryLabel: categories.find((category) => category.id === draft.categoryId)?.label || draft.categoryId,
+        amount, categoryId: draft.categoryId,
         date: draft.date, source: draft.source, note: draft.note,
         name: draft.billName, billType: draft.billType, dueDate: draft.dueDate,
         frequency: draft.frequency, isVariable: draft.isVariable || amount === null,
@@ -585,7 +681,7 @@ export function QuickCaptureCoordinator() {
       if (draft.origin === 'image' || draft.origin === 'pdf' || draft.origin === 'share') {
         await PataQuickCapture.clearSharedContent().catch(() => {});
       }
-      if (draft.type !== 'bill') {
+      if (draft.scope !== 'business' && draft.type !== 'bill') {
         if (draft.type === 'debt_borrowed' || draft.type === 'debt_repayment' || (draft.type === 'income' && draft.incomeFlowType !== 'normal')) {
           // Les emprunts et remboursements sont des flux de dette, pas des revenus gagnés.
         } else {
@@ -595,10 +691,14 @@ export function QuickCaptureCoordinator() {
             date: draft.date || today(),
           }).catch(() => {});
         }
-        window.dispatchEvent(new Event('pata:income-balances-refresh'));
+        if (draft.scope !== 'business') window.dispatchEvent(new Event('pata:income-balances-refresh'));
       }
       if (result.budgetRecommendation) setBudgetPrompt(result.budgetRecommendation);
-      setNotice(result.budgetRecommendation
+      const savedBusiness = businesses.find((business) => business.id === draft.businessId);
+      const savedBusinessAccount = (businessAccounts[draft.businessId] || []).find((account) => account.id === draft.businessAccountId);
+      setNotice(result.business === true
+        ? 'Opération enregistrée dans ' + (savedBusiness?.name || 'l’entreprise sélectionnée') + ' · ' + (savedBusinessAccount?.name || 'compte professionnel') + '.'
+        : result.budgetRecommendation
         ? (result.budgetRecommendation.isSalary
           ? 'Salaire enregistré. Pata te recommande fortement de le répartir en budgets pour couvrir tout le mois.'
           : 'Revenu enregistré. Pense à le répartir en budgets pour protéger tes priorités.')
