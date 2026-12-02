@@ -162,13 +162,13 @@ export function QuickCaptureCoordinator() {
   const expenseCategories = useMemo(() => [
     ...EXPENSE_CATEGORIES.filter((item) => !['loan_given', 'debt_repayment'].includes(item.id)),
     ...(captureOptions.categories || []).filter((item) => item.type === 'expense').map((item) => ({
-      id: item.id, label: item.name, isCustom: true,
+      id: item.id, label: item.label || item.name || item.id, isCustom: true,
     })),
   ], [captureOptions.categories]);
   const incomeCategories = useMemo(() => [
     ...INCOME_CATEGORIES.filter((item) => !['debt_borrowed', 'debt_repayment_received'].includes(item.id)),
     ...(captureOptions.categories || []).filter((item) => item.type === 'income').map((item) => ({
-      id: item.id, label: item.name, isCustom: true,
+      id: item.id, label: item.label || item.name || item.id, isCustom: true,
     })),
   ], [captureOptions.categories]);
 
