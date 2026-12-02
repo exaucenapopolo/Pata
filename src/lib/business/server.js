@@ -319,9 +319,20 @@ function normalizeTransaction(input = {}) {
   }
   const paymentMethod = cleanText(input.paymentMethod, 40);
   const note = cleanText(input.note, 500);
-  const allowedMethods = ['cash', 'mtn_momo', 'orange_money', 'bank_transfer', 'card', 'other'];
+  const allowedMethods = ['cash', 'mtn_momo', 'orange_money', 'bank_transfer', 'card', 'other', 'fapshi'];
   if (paymentMethod && !allowedMethods.includes(paymentMethod)) throw new BusinessError('Moyen de paiement invalide.');
-  return { type, amount, date, month: date.slice(0, 7), title, categoryId: category.categoryId, categoryLabel: category.categoryLabel, paymentMethod, note };
+  const supplierId = cleanText(input.supplierId, 150);
+  const personId = cleanText(input.personId, 150);
+  const partnerId = cleanText(input.partnerId, 150);
+  const investmentName = cleanText(input.investmentName, 140);
+  const supplierCategory = ['purchases', 'supplier_payment', 'stock_replenishment', 'raw_materials'].includes(category.categoryId);
+  const payrollCategory = category.categoryId === 'salaries';
+  const partnerCategory = ['commissions', 'capital_contribution'].includes(category.categoryId);
+  if (supplierCategory && !supplierId && !title) throw new BusinessError('Sélectionne un fournisseur ou indique son nom.');
+  if (payrollCategory && !personId) throw new BusinessError('Sélectionne le membre du personnel concerné par ce paiement.');
+  if (partnerCategory && !partnerId && !title) throw new BusinessError('Sélectionne le partenaire concerné ou indique son nom.');
+  if (category.categoryId === 'equipment' && !investmentName && !title) throw new BusinessError('Indique où ou dans quoi cet investissement est réalisé.');
+  return { type, amount, date, month: date.slice(0, 7), title, categoryId: category.categoryId, categoryLabel: category.categoryLabel, paymentMethod, note, supplierId, personId, partnerId, investmentName };
 }
 
 export async function createBusinessTransaction(uid, businessId, input = {}) {
@@ -353,25 +364,40 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
   const accountRef = businessRef.collection('accounts').doc(accountId);
   const transactionRef = businessRef.collection('transactions').doc('txn_' + requestId);
   const monthRef = businessRef.collection('monthlySummaries').doc(normalized.month);
+  const supplierRef = normalized.supplierId ? businessRef.collection('suppliers').doc(validId(normalized.supplierId)) : null;
+  const personRef = normalized.personId ? businessRef.collection('people').doc(validId(normalized.personId)) : null;
+  const partnerRef = normalized.partnerId ? businessRef.collection('partners').doc(validId(normalized.partnerId)) : null;
   const budgetsQuery = normalized.type === 'expense'
     ? businessRef.collection('budgets').where('month', '==', normalized.month).limit(30)
     : null;
   let duplicate = false;
   await adminDb.runTransaction(async (transaction) => {
-    const [profileSnap, memberSnap, accountSnap, businessSnap, existingTransactionSnap, budgetsSnap] = await Promise.all([
+    const [profileSnap, memberSnap, accountSnap, businessSnap, existingTransactionSnap, budgetsSnap, supplierSnap, personSnap, partnerSnap] = await Promise.all([
       transaction.get(context.userRef), transaction.get(context.memberRef),
       transaction.get(accountRef), transaction.get(businessRef), transaction.get(transactionRef),
       budgetsQuery ? transaction.get(budgetsQuery) : Promise.resolve(null),
+      supplierRef ? transaction.get(supplierRef) : Promise.resolve(null),
+      personRef ? transaction.get(personRef) : Promise.resolve(null),
+      partnerRef ? transaction.get(partnerRef) : Promise.resolve(null),
     ]);
     if (!profileSnap.exists || !isPremium(profileSnap.data() || {})) premiumRequired();
     if (!memberSnap.exists || !['owner', 'admin', 'finance', 'manager'].includes(memberSnap.data()?.role || '')) throw new BusinessError('Tu ne disposes pas des droits nécessaires pour modifier cette entreprise.', 403, 'READ_ONLY');
     if (!businessSnap.exists || businessSnap.data()?.status === 'archived') throw new BusinessError('Entreprise indisponible.', 404);
     if (existingTransactionSnap.exists) { duplicate = true; return; }
     if (!accountSnap.exists || accountSnap.data()?.active === false) throw new BusinessError('Compte financier introuvable ou désactivé.');
+    if (supplierRef && (!supplierSnap?.exists)) throw new BusinessError('Le fournisseur sélectionné est introuvable dans cette entreprise.', 409, 'SUPPLIER_NOT_FOUND');
+    if (personRef && (!personSnap?.exists || personSnap.data()?.active === false)) throw new BusinessError('La personne sélectionnée est introuvable ou inactive.', 409, 'PERSON_NOT_FOUND');
+    if (partnerRef && (!partnerSnap?.exists)) throw new BusinessError('Le partenaire sélectionné est introuvable dans cette entreprise.', 409, 'PARTNER_NOT_FOUND');
     if (normalized.type === 'expense') assertReserveCoverage(businessSnap.data() || {}, normalized.amount);
     const signedAmount = normalized.type === 'income' ? normalized.amount : -normalized.amount;
     transaction.create(transactionRef, {
       ...normalized, accountId, flowType: 'normal', direction: normalized.type,
+      supplierName: cleanText(supplierSnap?.data()?.name || (normalized.supplierId ? '' : normalized.title), 120),
+      personName: cleanText(personSnap?.data()?.name || '', 120),
+      partnerName: cleanText(partnerSnap?.data()?.name || (normalized.partnerId ? '' : normalized.title), 120),
+      linkedEntityType: supplierRef ? 'supplier' : personRef ? 'person' : partnerRef ? 'partner' : normalized.investmentName ? 'investment' : '',
+      linkedEntityId: normalized.supplierId || normalized.personId || normalized.partnerId || '',
+      investmentName: normalized.investmentName || '',
       ...(receiptAllocation ? {
         allocationSummary: {
           percentAssigned: receiptAllocation.percentAssigned,
@@ -393,6 +419,9 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
         });
       });
     }
+    if (supplierRef && normalized.type === 'expense') transaction.update(supplierRef, { totalPaid: FieldValue.increment(normalized.amount), lastPaymentDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
+    if (personRef && normalized.type === 'expense') transaction.update(personRef, { totalPaid: FieldValue.increment(normalized.amount), lastPaymentDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
+    if (partnerRef && normalized.type === 'expense') transaction.update(partnerRef, { totalPaid: FieldValue.increment(normalized.amount), lastPaymentDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
     transaction.update(accountRef, { balance: FieldValue.increment(signedAmount), updatedAt: FieldValue.serverTimestamp() });
     transaction.update(businessRef, {
       cashBalance: FieldValue.increment(signedAmount),
