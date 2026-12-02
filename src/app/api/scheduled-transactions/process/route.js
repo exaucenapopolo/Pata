@@ -3,6 +3,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb, adminMessaging } from '@/lib/firebase/admin';
 import { sendPataWebPush } from '@/lib/notifications/webPush.mjs';
 import { createExpenseForUser } from '@/lib/ai/financialTools';
+import { createBusinessTransaction } from '@/lib/business/server';
 import { addScheduledFrequency, dateKeyInTimeZone, getScheduledOccurrenceId, isValidDateKey } from '@/lib/scheduling/scheduledTransactions.mjs';
 
 export const runtime = 'nodejs';
@@ -285,7 +286,25 @@ async function processOccurrence(userRef, uid, scheduleRef, schedule, occurrence
 
   try {
     let entity = {};
-    if (['expense', 'loan_given', 'debt_repayment'].includes(schedule.kind)) {
+    if (schedule.scope === 'business') {
+      if (!['expense', 'income'].includes(schedule.kind) || !schedule.businessId || !schedule.businessAccountId) {
+        throw new Error('La destination entreprise de cette opération programmée est invalide.');
+      }
+      const result = await createBusinessTransaction(uid, schedule.businessId, {
+        type: schedule.kind,
+        amount: schedule.amount,
+        date: occurrenceDate,
+        title: clean(schedule.source || schedule.note || schedule.categoryLabel || schedule.categoryId, 120),
+        source: clean(schedule.source || '', 120),
+        categoryId: clean(schedule.categoryId, 80),
+        categoryLabel: clean(schedule.categoryLabel || schedule.categoryId, 80),
+        accountId: clean(schedule.businessAccountId, 80),
+        paymentMethod: clean(schedule.paymentMethod || 'other', 40),
+        note: clean(schedule.note, 500),
+        requestId: 'schedule_' + occurrenceId,
+      });
+      entity = { businessTransactionId: result.id, businessId: schedule.businessId };
+    } else if (['expense', 'loan_given', 'debt_repayment'].includes(schedule.kind)) {
       entity = await createScheduledExpense(userRef, uid, schedule, occurrenceDate);
     } else {
       entity = await createScheduledIncome(userRef, schedule, occurrenceDate, occurrenceId);
@@ -303,7 +322,7 @@ async function processOccurrence(userRef, uid, scheduleRef, schedule, occurrence
         nextRunDate,
         lastRunDate: occurrenceDate,
         lastRunStatus: needsSource ? 'NEEDS_SOURCE' : 'SUCCESS',
-        lastEntityId: entity.expenseId || entity.incomeId || null,
+        lastEntityId: entity.expenseId || entity.incomeId || entity.businessTransactionId || null,
         updatedAt: FieldValue.serverTimestamp(),
         ...(recurring ? {} : { completedAt: FieldValue.serverTimestamp() }),
       });
@@ -314,7 +333,9 @@ async function processOccurrence(userRef, uid, scheduleRef, schedule, occurrence
     const body = needsSource
       ? amount + ' FCFA ont été enregistrés dans tes dépenses. Relie maintenant cette opération à une source de revenu.'
       : amount + ' FCFA · ' + clean(schedule.note || schedule.source || schedule.person || 'Opération programmée', 90) + '. Ton opération a été enregistrée à la date prévue.';
-    const target = needsSource ? '/expenses?linkSource=' + encodeURIComponent(entity.expenseId) : isExpense ? '/expenses' : schedule.kind === 'debt_borrowed' || schedule.kind === 'repayment_received' ? '/debts' : '/income';
+    const target = schedule.scope === 'business'
+      ? '/businesses/' + encodeURIComponent(schedule.businessId)
+      : needsSource ? '/expenses?linkSource=' + encodeURIComponent(entity.expenseId) : isExpense ? '/expenses' : schedule.kind === 'debt_borrowed' || schedule.kind === 'repayment_received' ? '/debts' : '/income';
     await sendScheduledNotification(userRef, profile, {
       id: 'scheduled-' + safeId(scheduleRef.id) + '-' + occurrenceDate,
       scheduleId: scheduleRef.id,
@@ -337,7 +358,9 @@ async function processOccurrence(userRef, uid, scheduleRef, schedule, occurrence
       date: occurrenceDate,
       title: 'Une opération programmée nécessite ton attention',
       body: 'Pata n’a pas pu enregistrer ' + clean(schedule.note || schedule.source || schedule.person || 'cette opération', 70) + ' : ' + clean(error.message || 'vérifie les informations et les fonds disponibles.', 110),
-      target: ['expense', 'loan_given', 'debt_repayment'].includes(schedule.kind) ? '/expenses' : '/income',
+      target: schedule.scope === 'business'
+        ? '/businesses/' + encodeURIComponent(schedule.businessId)
+        : ['expense', 'loan_given', 'debt_repayment'].includes(schedule.kind) ? '/expenses' : '/income',
     }).catch((notificationError) => console.warn('[PATA SCHEDULE FAILURE NOTIFICATION]', notificationError.message || notificationError));
     return { failed: true, error: error.message || 'Échec inconnu.' };
   }
