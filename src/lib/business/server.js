@@ -327,7 +327,7 @@ function normalizeTransaction(input = {}) {
   const investmentName = cleanText(input.investmentName, 140);
   const supplierCategory = ['purchases', 'supplier_payment', 'stock_replenishment', 'raw_materials'].includes(category.categoryId);
   const payrollCategory = category.categoryId === 'salaries';
-  const partnerCategory = ['commissions', 'capital_contribution'].includes(category.categoryId);
+  const partnerCategory = (type === 'expense' && category.categoryId === 'commissions') || (type === 'income' && category.categoryId === 'capital_contribution');
   if (supplierCategory && !supplierId && !title) throw new BusinessError('Sélectionne un fournisseur ou indique son nom.');
   if (payrollCategory && !personId) throw new BusinessError('Sélectionne le membre du personnel concerné par ce paiement.');
   if (partnerCategory && !partnerId && !title) throw new BusinessError('Sélectionne le partenaire concerné ou indique son nom.');
@@ -422,6 +422,7 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
     if (supplierRef && normalized.type === 'expense') transaction.update(supplierRef, { totalPaid: FieldValue.increment(normalized.amount), lastPaymentDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
     if (personRef && normalized.type === 'expense') transaction.update(personRef, { totalPaid: FieldValue.increment(normalized.amount), lastPaymentDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
     if (partnerRef && normalized.type === 'expense') transaction.update(partnerRef, { totalPaid: FieldValue.increment(normalized.amount), lastPaymentDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
+    if (partnerRef && normalized.type === 'income') transaction.update(partnerRef, { totalContributed: FieldValue.increment(normalized.amount), lastContributionDate: normalized.date, updatedAt: FieldValue.serverTimestamp() });
     transaction.update(accountRef, { balance: FieldValue.increment(signedAmount), updatedAt: FieldValue.serverTimestamp() });
     transaction.update(businessRef, {
       cashBalance: FieldValue.increment(signedAmount),
