@@ -180,6 +180,17 @@ test('les agents peuvent rechercher un compte Pata par nom ou par adresse e-mail
   assert.match(thread, /targetUserId: adminMode && !conversationId \? targetUser\?\.id/);
 });
 
+test('la boîte admin peut parcourir les conversations au-delà des 50 premières sans perdre celles déjà chargées', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  const inbox = read('src/components/admin/AdminSupportInbox.jsx');
+  assert.match(api, /orderBy\('updatedAt', 'desc'\)\.orderBy\(FieldPath\.documentId\(\), 'desc'\)/);
+  assert.match(api, /query\.startAfter\(new Timestamp\(/);
+  assert.match(api, /nextCursor/);
+  assert.match(inbox, /afterUpdatedAt=/);
+  assert.match(inbox, /Charger les conversations précédentes/);
+  assert.match(inbox, /current\.filter\(\(item\) => !freshIds\.has\(item\.id\)\)/);
+});
+
 test('la messagerie adapte la liste, conserve un retour visible et permet de changer de conseiller', () => {
   const inbox = read('src/components/admin/AdminSupportInbox.jsx');
   const thread = read('src/components/support/SupportThread.jsx');

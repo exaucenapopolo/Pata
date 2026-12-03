@@ -19,6 +19,9 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
   const [filter, setFilter] = useState('open');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState(null);
   const [error, setError] = useState('');
   const [composeOpen, setComposeOpen] = useState(false);
   const [recipientEmail, setRecipientEmail] = useState('');
@@ -39,12 +42,22 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
     return () => window.removeEventListener('popstate', readLocation);
   }, []);
 
-  const load = useCallback(async (quiet = false) => {
-    if (!quiet) setLoading(true);
+  const load = useCallback(async (quiet = false, cursor = null, append = false) => {
+    if (append) setLoadingMore(true);
+    else if (!quiet) setLoading(true);
     try {
-      const result = await api('support/conversations?limit=50');
+      const cursorQuery = cursor
+        ? '&afterId=' + encodeURIComponent(cursor.id) + '&afterUpdatedAt=' + encodeURIComponent(cursor.updatedAt)
+        : '';
+      const result = await api('support/conversations?limit=50' + cursorQuery);
       const next = result.conversations || [];
-      setItems(next);
+      setItems((current) => {
+        const freshIds = new Set(next.map((item) => item.id));
+        const preserved = current.filter((item) => !freshIds.has(item.id));
+        const merged = new Map(next.map((item) => [item.id, item]));
+        preserved.forEach((item) => { if (!merged.has(item.id)) merged.set(item.id, item); });
+        return [...merged.values()].sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0));
+      });
       setSelected((current) => {
         const match = next.find((item) => item.id === (requestedId || current?.id || selectedId));
         return match || current;
@@ -56,13 +69,21 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
         setSelectedId(next[0].id);
         setSelected(next[0]);
       }
+      setHasMore(result.hasMore === true);
+      setNextCursor(result.nextCursor || null);
       setError('');
     } catch (loadError) {
       setError(loadError.message || 'Impossible de charger les demandes de support.');
     } finally {
-      if (!quiet) setLoading(false);
+      if (append) setLoadingMore(false);
+      else if (!quiet) setLoading(false);
     }
   }, [api, requestedId, selectedId]);
+
+  const loadMore = () => {
+    if (!nextCursor || loadingMore) return;
+    void load(false, nextCursor, true);
+  };
 
   useEffect(() => {
     const sendPresence = () => {
@@ -287,6 +308,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
               </button>
             ))}
             {!loading && !visible.length && <div className="px-3 py-10 text-center"><LifeBuoy size={24} className="mx-auto text-slate-300"/><p className="mt-2 text-xs font-semibold text-slate-600">Aucune conversation</p><p className="mt-1 text-[10px] text-slate-400">Les nouveaux messages apparaîtront ici.</p></div>}
+            {hasMore && <button type="button" onClick={loadMore} disabled={loadingMore} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 px-3 text-[11px] font-semibold text-slate-600 transition hover:border-[#9dc9ae] hover:bg-[#f5faf6] disabled:opacity-50">{loadingMore ? <Loader2 size={14} className="animate-spin"/> : <RefreshCw size={14}/>} Charger les conversations précédentes</button>}
           </div>
           <div className="border-t border-slate-100 px-3 py-2.5"><button type="button" onClick={() => load()} disabled={loading} className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 disabled:opacity-50"><RefreshCw size={14} className={loading ? 'animate-spin' : ''}/> Actualiser</button></div>
         </aside>

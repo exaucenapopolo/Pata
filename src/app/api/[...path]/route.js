@@ -11783,10 +11783,40 @@ async function handleSupportConversations(request) {
     const url = new URL(request.url);
     const limit = Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 30));
     const collection = adminDb.collection('supportConversations');
-    const snapshot = adminMode
-      ? await collection.orderBy('updatedAt', 'desc').limit(limit).get()
-      : await collection.where('userId', '==', decoded.uid).limit(50).get();
-    const conversations = snapshot.docs.map(serializeSupportConversation)
+    const afterId = adminMode ? String(url.searchParams.get('afterId') || '').trim().slice(0, 150) : '';
+    const afterUpdatedAt = adminMode ? String(url.searchParams.get('afterUpdatedAt') || '').trim() : '';
+    let pageDocs = [];
+    let hasMore = false;
+    let nextCursor = null;
+
+    if (adminMode) {
+      let query = collection.orderBy('updatedAt', 'desc').orderBy(FieldPath.documentId(), 'desc');
+      if (afterId) {
+        const match = afterUpdatedAt.match(/^(\d{1,12}):(\d{1,9})$/);
+        if (!match || Number(match[2]) >= 1000000000) {
+          return errorResponse('Repère de pagination invalide. Actualise la liste des conversations.', 400);
+        }
+        query = query.startAfter(new Timestamp(Number(match[1]), Number(match[2])), afterId);
+      }
+      const snapshot = await query.limit(limit + 1).get();
+      hasMore = snapshot.size > limit;
+      pageDocs = snapshot.docs.slice(0, limit);
+      const lastDocument = pageDocs[pageDocs.length - 1];
+      const lastUpdatedAt = lastDocument?.data()?.updatedAt;
+      if (hasMore && lastDocument && lastUpdatedAt?.seconds != null && lastUpdatedAt?.nanoseconds != null) {
+        nextCursor = {
+          id: lastDocument.id,
+          updatedAt: String(lastUpdatedAt.seconds) + ':' + String(lastUpdatedAt.nanoseconds),
+        };
+      } else {
+        hasMore = false;
+      }
+    } else {
+      const snapshot = await collection.where('userId', '==', decoded.uid).limit(50).get();
+      pageDocs = snapshot.docs;
+    }
+
+    const conversations = pageDocs.map(serializeSupportConversation)
       .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))
       .slice(0, limit);
 
@@ -11811,12 +11841,13 @@ async function handleSupportConversations(request) {
       unreadCount: conversations.filter((item) => adminMode ? item.unreadForAdmin : item.unreadForUser).length,
       adminMode,
       staffRole: staffContext?.role || null,
+      hasMore,
+      nextCursor,
     });
   } catch (error) {
     return errorResponse(error.message || 'Impossible de charger les conversations du support.', 401);
   }
 }
-
 async function handleSupportMessages(request) {
   try {
     const decoded = await authenticate(request);
