@@ -569,8 +569,19 @@ export default function BudgetsPage() {
         const move = Math.min(remaining, Math.floor(Number(donor.remaining) || 0));
         if (!move) continue;
         const nextAmount = original - move;
-        await upsertBudget(user.uid, { categoryId: donor.id, amount: nextAmount, value: nextAmount, calculationType: 'amount', frequency: 'monthly', month, incomeSourceId: selectedIncome });
-        changed.push({ categoryId: donor.id, amount: original });
+        changed.push({
+          categoryId: donor.id,
+          amount: original,
+          value: donor.budgetValue,
+          calculationType: donor.budgetCalculationType,
+          frequency: donor.budgetFrequency,
+          budgetId: donor.budgetId,
+        });
+        if (nextAmount > 0) {
+          await upsertBudget(user.uid, { categoryId: donor.id, amount: nextAmount, value: nextAmount, calculationType: 'amount', frequency: 'monthly', month, incomeSourceId: selectedIncome });
+        } else {
+          await deleteBudget(user.uid, donor.budgetId);
+        }
         remaining -= move;
       }
       const moved = moveLimit - remaining;
@@ -582,7 +593,7 @@ export default function BudgetsPage() {
     } catch (error) {
       for (const row of changed.reverse()) {
         try {
-          await upsertBudget(user.uid, { categoryId: row.categoryId, amount: row.amount, value: row.amount, calculationType: 'amount', frequency: 'monthly', month, incomeSourceId: selectedIncome });
+          await upsertBudget(user.uid, { categoryId: row.categoryId, amount: row.amount, value: row.value ?? row.amount, calculationType: row.calculationType || 'amount', frequency: row.frequency || 'monthly', month, incomeSourceId: selectedIncome });
         } catch { /* rollback is best effort; surface the original error */ }
       }
       setReallocationMessage(error?.message || (isEnglish ? 'Rebalancing failed.' : 'Le rééquilibrage a échoué.'));
