@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { subscribeExpenses } from '@/lib/firestore/expenses';
 import { listOfflineFinancialOperations } from '@/lib/quickCapture/offlineQueue.mjs';
@@ -62,9 +62,17 @@ export function useExpenses(options = {}) {
     };
   }, [user?.uid, startDate, endDate]);
 
-  const visibleExpenses = [...offlineExpenses, ...expenses]
-    .filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index)
-    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const visibleExpenses = useMemo(() => {
+    const seen = new Set();
+    return [...offlineExpenses, ...expenses]
+      .filter((item) => {
+        const id = String(item.id || '');
+        if (!id || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      })
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  }, [offlineExpenses, expenses]);
 
   return { expenses: visibleExpenses, loading };
 }
