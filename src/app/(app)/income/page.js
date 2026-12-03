@@ -297,10 +297,12 @@ export default function IncomePage() {
   }), [incomes]);
 
   useEffect(() => {
-    if (!selectedIncome?.id) return;
-    const latestIncome = incomesWithBalance.find((income) => income.id === selectedIncome.id);
-    if (latestIncome && latestIncome !== selectedIncome) setSelectedIncome(latestIncome);
-  }, [incomesWithBalance, selectedIncome, selectedIncome?.id, setSelectedIncome]);
+    setSelectedIncome((current) => {
+      if (!current?.id) return current;
+      const latestIncome = incomesWithBalance.find((income) => income.id === current.id);
+      return latestIncome && latestIncome !== current ? latestIncome : current;
+    });
+  }, [incomesWithBalance]);
 
   const incomeBalancesAvailable = balancesReady && incomesWithBalance.every((item) => item.balanceAvailable);
   const activeIncomes = useMemo(() => incomesWithBalance.filter((income) => income.balanceAvailable && isIncomeCountedAsSource(income) && !income.isExhausted), [incomesWithBalance]);

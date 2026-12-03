@@ -19,6 +19,19 @@ test('les états lus par le suivi du revenu sont initialisés avant son useEffec
 });
 
 
+test('la synchronisation du revenu sélectionné ne peut pas rouvrir une fiche déjà fermée', () => {
+  const syncStart = incomePage.indexOf('useEffect(() => {\n    setSelectedIncome((current) => {');
+  const syncEnd = incomePage.indexOf('}, [incomesWithBalance]);', syncStart);
+  const expensePage = fs.readFileSync(new URL('../src/app/(app)/expenses/page.js', import.meta.url), 'utf8');
+
+  assert.notEqual(syncStart, -1, 'effet de synchronisation sécurisée introuvable');
+  assert.notEqual(syncEnd, -1, 'fin de l’effet de synchronisation introuvable');
+  const syncEffect = incomePage.slice(syncStart, syncEnd);
+  assert.match(syncEffect, /if \(!current\?\.id\) return current;/);
+  assert.match(incomePage, /<Modal open=\{!!selectedIncome\} onClose=\{\(\) => setSelectedIncome\(null\)\}/);
+  assert.match(expensePage, /<Modal open=\{!!selectedExpense\} onClose=\{\(\) => setSelectedExpense\(null\)\}/);
+});
+
 test('les fenêtres de détail ne sont pas restaurées depuis le stockage local', () => {
   assert.match(incomePage, /const \[selectedIncome, setSelectedIncome\] = useState\(null\)/);
   assert.match(incomePage, /const \[open, setOpen\] = useState\(false\)/);

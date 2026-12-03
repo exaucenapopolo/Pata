@@ -50,13 +50,13 @@ export function Modal({ open, onClose, title, children, className, bodyClassName
         onPointerDown={(event) => event.stopPropagation()}
       >
         {!fullScreen && <div className="pata-modal-handle sm:hidden" aria-hidden="true" />}
-        <header className="relative z-20 flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-white px-4 py-3 sm:px-5">
+        <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5">
           <h2 id="pata-dialog-title" className="min-w-0 text-sm font-bold tracking-tight text-slate-900 sm:text-base">{title}</h2>
-          <button onClick={(event) => { event.preventDefault(); event.stopPropagation(); onCloseRef.current?.(); }} type="button" className="relative z-10 flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition-colors active:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400" aria-label="Fermer">
+          <button onClick={() => onCloseRef.current?.()} type="button" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition-colors active:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400" aria-label="Fermer">
             <X size={18} />
           </button>
         </header>
-        <div className={cn('relative z-0 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5', bodyClassName)}>{children}</div>
+        <div className={cn('min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5', bodyClassName)}>{children}</div>
       </section>
     </div>,
     document.body
