@@ -92,7 +92,7 @@ export function reformulateSupportMessage(input, style = 'correct') {
       const substitutions = [
         [/\bnéanmoins\b/gi, 'mais'],
         [/\bcependant\b/gi, 'mais'],
-        [/\bprocéder à\b/gi, 'faire'],
+        [/\bprocéder à(?=\s|$)/gi, 'faire'],
         [/\beffectuer\b/gi, 'faire'],
         [/\bau préalable\b/gi, 'avant'],
         [/\bdans les meilleurs délais\b/gi, 'rapidement'],
