@@ -45,7 +45,9 @@ export function OfflineFinancialSyncManager({ user }) {
       for (const record of rows) {
         if (record.status === 'needs_attention' && !manual) continue;
         const endpoint = record.kind === 'expense' ? '/api/expenses/add'
-          : record.kind === 'income' ? '/api/incomes/add' : '';
+          : record.kind === 'income' ? '/api/incomes/add'
+          : record.kind === 'cotisation_create' ? '/api/cotisations/create'
+          : record.kind === 'cotisation_join' ? '/api/cotisations/join' : '';
         if (!endpoint) continue;
         try {
           const response = await fetch(endpoint, {
@@ -56,17 +58,27 @@ export function OfflineFinancialSyncManager({ user }) {
           const result = await response.json().catch(() => ({}));
           if (response.ok && result.success && !result.confirmationRequired) {
             await removeOfflineFinancialOperation(record.id);
-            if (typeof window !== 'undefined') window.dispatchEvent(new Event('pata:income-balances-refresh'));
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new Event('pata:income-balances-refresh'));
+              window.dispatchEvent(new Event('pata:cotisations-refresh'));
+            }
             continue;
           }
           const message = result.message || result.error
             || (result.confirmationRequired ? 'Cette opération nécessite une confirmation en ligne.' : 'Le serveur n’a pas accepté cette opération.');
-          const needsAttention = result.confirmationRequired === true
-            || (response.status >= 400 && response.status < 500);
+          const waitingForOwnerSync = record.kind === 'cotisation_join' && response.status === 404;
+          const needsAttention = !waitingForOwnerSync && (
+            result.confirmationRequired === true
+            || (response.status >= 400 && response.status < 500)
+          );
           await updateOfflineFinancialOperation(record.id, {
             attempts: (Number(record.attempts) || 0) + 1,
-            status: needsAttention ? 'needs_attention' : 'pending',
-            lastError: String(message).slice(0, 300),
+            status: waitingForOwnerSync && (Number(record.attempts) || 0) >= 9
+              ? 'needs_attention'
+              : needsAttention ? 'needs_attention' : 'pending',
+            lastError: waitingForOwnerSync
+              ? 'Le groupe n’est pas encore disponible sur le serveur. La demande sera réessayée automatiquement.'
+              : String(message).slice(0, 300),
           });
         } catch (error) {
           await updateOfflineFinancialOperation(record.id, {
@@ -112,6 +124,9 @@ export function OfflineFinancialSyncManager({ user }) {
     window.addEventListener('offline', handleOffline);
     window.addEventListener('pata:offline-financial-queue-updated', handleQueueChanged);
     document.addEventListener('visibilitychange', handleVisibility);
+    const retryInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) void synchronize(false);
+    }, 60000);
 
     if (Capacitor.isNativePlatform()) {
       App.addListener('appStateChange', ({ isActive }) => {
@@ -129,6 +144,7 @@ export function OfflineFinancialSyncManager({ user }) {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('pata:offline-financial-queue-updated', handleQueueChanged);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(retryInterval);
     };
   }, [refreshQueue, synchronize, user?.uid]);
 
@@ -142,7 +158,7 @@ export function OfflineFinancialSyncManager({ user }) {
       </span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs font-bold text-slate-800">
-          {attentionCount ? attentionCount + ' opération(s) à vérifier' : pendingCount + ' opération(s) à synchroniser'}
+          {attentionCount ? attentionCount + ' action(s) à vérifier' : pendingCount + ' action(s) à synchroniser'}
         </p>
         <p className="truncate text-[10px] text-slate-500">
           {syncing ? 'Synchronisation en cours…' : online ? 'Enregistrées sur cet appareil' : 'Conservées ici jusqu’au retour du réseau'}

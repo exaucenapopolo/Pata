@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
 import { CloudinaryImageField } from '@/components/ui/CloudinaryImageField';
 import { Users, Plus, Copy, RefreshCw, Wallet, CalendarDays, ArrowDownToLine, Clock3, CheckCircle2, AlertCircle, ArrowUp, ArrowDown, PlayCircle, Save, Pin, MessageCircle, Send, Crown, Settings } from 'lucide-react';
+import { enqueueOfflineFinancialOperation, listOfflineFinancialOperations, saveOfflineSnapshot, getOfflineSnapshot } from '@/lib/quickCapture/offlineQueue.mjs';
 
 const currency = (value) => new Intl.NumberFormat(getPreferredLocale(), { maximumFractionDigits: 0 }).format(Number(value) || 0) + ' FCFA';
 const today = () => {
@@ -28,10 +29,80 @@ const statusLabels = {
 const cotisationPageCache = new Map();
 const COTISATION_PAGE_CACHE_TTL_MS = 30 * 1000;
 
+function createOfflineCotisationId() {
+  const random = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : Date.now().toString(36) + '_' + Math.random().toString(36).slice(2);
+  return String(random).replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function createOfflineInviteToken() {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
+  }
+  return (createOfflineCotisationId() + createOfflineCotisationId()).replace(/[^a-f0-9]/gi, '').slice(0, 48).padEnd(48, '0');
+}
+
+function mergePendingCotisationGroups(groups, operations, user) {
+  const pending = (operations || [])
+    .filter((item) => item.kind === 'cotisation_create')
+    .map((item) => ({
+      id: item.localId || item.id,
+      name: item.payload.name,
+      description: item.payload.description || '',
+      contributionAmount: Number(item.payload.contributionAmount) || 0,
+      frequency: item.payload.frequency,
+      startDate: item.payload.startDate,
+      dueDay: item.payload.dueDay,
+      expectedMembers: Number(item.payload.expectedMembers) || 2,
+      maxMembers: Number(item.payload.expectedMembers) || 2,
+      memberCount: 1,
+      graceDays: Number(item.payload.graceDays) || 0,
+      lateFeeType: item.payload.lateFeeType || 'none',
+      lateFeeValue: Number(item.payload.lateFeeValue) || 0,
+      ownerId: user?.uid || '',
+      ownerName: user?.displayName || 'Moi',
+      inviteToken: item.payload.inviteToken,
+      status: 'active',
+      startedAt: null,
+      isOwner: true,
+      offlinePending: true,
+      offlineStatus: item.status || 'pending',
+      offlineError: item.lastError || '',
+      detailsLoaded: true,
+      orderDefined: false,
+      members: [{
+        uid: user?.uid || 'local-owner',
+        displayName: user?.displayName || 'Moi',
+        photoURL: user?.photoURL || '',
+        isOwner: true,
+        roleLabel: 'Chef de la cotisation',
+        turnOrder: null,
+      }],
+      createdAt: item.capturedAt,
+      currentCycle: {
+        targetAmount: 0,
+        totalCollected: 0,
+        myRemaining: 0,
+        myStatus: 'NOT_STARTED',
+        payments: [],
+      },
+    }));
+  const byId = new Map((groups || []).map((group) => [group.id, group]));
+  for (const group of pending) {
+    if (!byId.has(group.id)) byId.set(group.id, group);
+  }
+  return [...byId.values()].sort((a, b) => Number(Boolean(b.offlinePending)) - Number(Boolean(a.offlinePending)));
+}
+
+
 export default function CotisationsPage() {
   const { user } = useAuth();
   const [groups, setGroups] = useState([]);
   const [history, setHistory] = useState([]);
+  const [offlineJoinCount, setOfflineJoinCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -132,45 +203,80 @@ export default function CotisationsPage() {
 
   const load = useCallback(async (force = false) => {
     if (!user) return;
+    const readLocal = async () => {
+      const [operations, snapshot] = await Promise.all([
+        listOfflineFinancialOperations(user.uid).catch(() => []),
+        getOfflineSnapshot(user.uid, 'cotisations').catch(() => null),
+      ]);
+      const baseGroups = snapshot?.groups || cotisationPageCache.get(user.uid)?.groups || [];
+      const nextHistory = snapshot?.history || cotisationPageCache.get(user.uid)?.history || [];
+      const merged = mergePendingCotisationGroups(baseGroups, operations, user);
+      setGroups(merged);
+      setPinnedGroups(merged.filter((group) => group.isPinned).map((group) => group.id));
+      setHistory(nextHistory);
+      setOfflineJoinCount(operations.filter((item) => item.kind === 'cotisation_join').length);
+      return { operations, snapshot, groups: merged, history: nextHistory };
+    };
+
     const cached = cotisationPageCache.get(user.uid);
     if (!force && cached && Date.now() - cached.fetchedAt < COTISATION_PAGE_CACHE_TTL_MS) {
-      setGroups(cached.groups);
-      setPinnedGroups(cached.groups.filter((group) => group.isPinned).map((group) => group.id));
-      setHistory(cached.history);
+      await readLocal();
       setLoading(false);
       return;
     }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      await readLocal();
+      setNotice('Mode hors connexion : tes groupes déjà consultés restent disponibles. Les créations et demandes en attente seront synchronisées au retour du réseau.');
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     try {
       const [groupsResult, historyResult] = await Promise.all([
         api('cotisations/list'),
         api('withdrawals/list'),
       ]);
-      let nextGroups = Array.isArray(groupsResult.groups) ? groupsResult.groups : [];
+      let serverGroups = Array.isArray(groupsResult.groups) ? groupsResult.groups : [];
 
       // Si un groupe est ouvert, actualise ses détails uniquement à lui.
       const activeDetailGroupId = expandedGroupIdRef.current;
-      if (activeDetailGroupId && nextGroups.some((group) => group.id === activeDetailGroupId)) {
+      if (activeDetailGroupId && serverGroups.some((group) => group.id === activeDetailGroupId)) {
         const detailResult = await api('cotisations/details?groupId=' + encodeURIComponent(activeDetailGroupId));
         const detail = (detailResult.groups || [])[0];
         if (detail) {
-          nextGroups = nextGroups.map((group) => group.id === activeDetailGroupId
+          serverGroups = serverGroups.map((group) => group.id === activeDetailGroupId
             ? { ...group, ...detail, detailsLoaded: true }
             : group);
         }
       }
 
       const nextHistory = (historyResult.withdrawals || []).filter((item) => item.withdrawalType === 'cotisation');
+      const operations = await listOfflineFinancialOperations(user.uid).catch(() => []);
+      const nextGroups = mergePendingCotisationGroups(serverGroups, operations, user);
       setGroups(nextGroups);
       setPinnedGroups(nextGroups.filter((group) => group.isPinned).map((group) => group.id));
       setHistory(nextHistory);
+      setOfflineJoinCount(operations.filter((item) => item.kind === 'cotisation_join').length);
       cotisationPageCache.set(user.uid, {
         fetchedAt: Date.now(),
-        groups: nextGroups,
+        groups: serverGroups,
         history: nextHistory,
       });
+      await saveOfflineSnapshot(user.uid, 'cotisations', {
+        groups: serverGroups,
+        history: nextHistory,
+      }).catch((cacheError) => console.warn('[PATA COTISATION CACHE]', cacheError?.message || cacheError));
     } catch (err) {
-      setError(err.message || 'Impossible de charger les cotisations.');
+      const local = await readLocal();
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setNotice('Mode hors connexion : tes données locales sont conservées. Les actions en attente seront synchronisées automatiquement.');
+      } else if (local.groups.length || local.history.length) {
+        setNotice('Impossible d’actualiser le serveur. Les dernières données enregistrées sur cet appareil restent affichées.');
+      } else {
+        setError(err.message || 'Impossible de charger les cotisations.');
+      }
     } finally {
       setLoading(false);
     }
@@ -178,6 +284,11 @@ export default function CotisationsPage() {
 
   const openGroupDetails = useCallback(async (group) => {
     if (!group?.id) return;
+    if (group.offlinePending) {
+      setExpandedGroups((current) => ({ ...current, [group.id]: true }));
+      setNotice('Ce groupe est enregistré sur cet appareil. Ses détails partagés seront disponibles après synchronisation.');
+      return;
+    }
     expandedGroupIdRef.current = group.id;
     if (group.detailsLoaded) {
       setExpandedGroups((current) => ({ ...current, [group.id]: true }));
@@ -206,6 +317,15 @@ export default function CotisationsPage() {
   }, [api, setExpandedGroups]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const refresh = () => { void load(true); };
+    window.addEventListener('pata:cotisations-refresh', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      window.removeEventListener('pata:cotisations-refresh', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [load]);
   useEffect(() => {
     if (typeof window === 'undefined' || !groups.length) return;
     const groupId = new URLSearchParams(window.location.search).get('group');
@@ -287,13 +407,40 @@ export default function CotisationsPage() {
     (async () => {
       setBusy('join');
       setError('');
+      const payload = { inviteToken };
       try {
-        const result = await api('cotisations/join', 'POST', { inviteToken });
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          const localId = 'cotisation_join_' + createOfflineCotisationId();
+          await enqueueOfflineFinancialOperation({
+            uid: user.uid,
+            kind: 'cotisation_join',
+            localId,
+            payload,
+          });
+          if (!active) return;
+          setOfflineJoinCount((count) => count + 1);
+          setNotice('Ta demande d’adhésion est conservée sur cet appareil. Elle sera confirmée dès que la connexion reviendra.');
+          return;
+        }
+        const result = await api('cotisations/join', 'POST', payload);
         if (!active) return;
         setNotice(result.message || 'Tu as rejoint le groupe.');
-        await load();
+        await load(true);
       } catch (err) {
-        if (active) setError(err.message || 'Impossible de rejoindre le groupe.');
+        if (active && (err instanceof TypeError || err?.name === 'AbortError' || (typeof navigator !== 'undefined' && !navigator.onLine))) {
+          try {
+            const localId = 'cotisation_join_' + createOfflineCotisationId();
+            await enqueueOfflineFinancialOperation({ uid: user.uid, kind: 'cotisation_join', localId, payload });
+            if (active) {
+              setOfflineJoinCount((count) => count + 1);
+              setNotice('Ta demande d’adhésion est conservée sur cet appareil et sera vérifiée à la reconnexion.');
+            }
+          } catch (queueError) {
+            if (active) setError(queueError.message || 'Impossible de conserver la demande sur cet appareil.');
+          }
+        } else if (active) {
+          setError(err.message || 'Impossible de rejoindre le groupe.');
+        }
       } finally {
         if (active) {
           setBusy('');
@@ -548,25 +695,58 @@ export default function CotisationsPage() {
     setError('');
     setNotice('');
     setBusy('create');
-    try {
-      const result = await api(editingGroupId ? 'cotisations/update' : 'cotisations/create', 'POST', {
-        ...(editingGroupId ? { groupId: editingGroupId } : {}),
-        ...groupForm, responsibilityAccepted,
-        contributionAmount: Number(groupForm.contributionAmount),
-        expectedMembers: Number(groupForm.expectedMembers),
-        dueDay: groupForm.frequency === 'monthly' ? Number(groupForm.dueDay) : null,
-        graceDays: Number(groupForm.graceDays),
-        lateFeeType: groupForm.lateFeeType,
-        lateFeeValue: Number(groupForm.lateFeeValue || 0),
+    const isEditing = Boolean(editingGroupId);
+    const clientCreationId = isEditing ? '' : createOfflineCotisationId();
+    const inviteToken = isEditing ? '' : createOfflineInviteToken();
+    const payload = {
+      ...(isEditing ? { groupId: editingGroupId } : { clientCreationId, inviteToken }),
+      ...groupForm,
+      responsibilityAccepted,
+      contributionAmount: Number(groupForm.contributionAmount),
+      expectedMembers: Number(groupForm.expectedMembers),
+      dueDay: groupForm.frequency === 'monthly' ? Number(groupForm.dueDay) : null,
+      graceDays: Number(groupForm.graceDays),
+      lateFeeType: groupForm.lateFeeType,
+      lateFeeValue: Number(groupForm.lateFeeValue || 0),
+    };
+    const saveDraftOffline = async () => {
+      const localId = 'cotisation_draft_' + clientCreationId;
+      await enqueueOfflineFinancialOperation({
+        uid: user.uid,
+        kind: 'cotisation_create',
+        localId,
+        payload,
       });
-      if (!editingGroupId) setCreatedInvite(result.inviteUrl || ''); else setCreatedInvite('');
-      setEditingGroupId(''); setResponsibilityAccepted(false);
-      setNotice(result.message || (editingGroupId ? 'Paramètres mis à jour.' : 'Ton groupe de cotisation a été créé. Tu peux maintenant inviter les membres.'));
+      setCreatedInvite(window.location.origin + '/invitation/cotisation/' + inviteToken);
+      setEditingGroupId('');
+      setResponsibilityAccepted(false);
+      setNotice('Groupe conservé sur cet appareil. Tu peux partager son lien ; la création et les adhésions seront confirmées à la synchronisation.');
       setShowCreate(false);
       setGroupForm({ name: '', description: '', contributionAmount: '', expectedMembers: '5', frequency: 'monthly', startDate: today(), dueDay: '30', graceDays: '1', lateFeeType: 'none', lateFeeValue: '' });
-      await load();
+      await load(true);
+    };
+    try {
+      if (!isEditing && typeof navigator !== 'undefined' && !navigator.onLine) {
+        await saveDraftOffline();
+        return;
+      }
+      const result = await api(isEditing ? 'cotisations/update' : 'cotisations/create', 'POST', payload);
+      if (!isEditing) setCreatedInvite(result.inviteUrl || ''); else setCreatedInvite('');
+      setEditingGroupId('');
+      setResponsibilityAccepted(false);
+      setNotice(result.message || (isEditing ? 'Paramètres mis à jour.' : 'Ton groupe de cotisation a été créé. Tu peux maintenant inviter les membres.'));
+      setShowCreate(false);
+      setGroupForm({ name: '', description: '', contributionAmount: '', expectedMembers: '5', frequency: 'monthly', startDate: today(), dueDay: '30', graceDays: '1', lateFeeType: 'none', lateFeeValue: '' });
+      await load(true);
     } catch (err) {
-      setError(err.message || 'Impossible de créer le groupe.');
+      const networkFailure = err instanceof TypeError || err?.name === 'AbortError'
+        || (typeof navigator !== 'undefined' && !navigator.onLine);
+      if (!isEditing && networkFailure) {
+        try { await saveDraftOffline(); }
+        catch (queueError) { setError(queueError.message || 'Impossible de conserver ce groupe sur cet appareil.'); }
+      } else {
+        setError(err.message || 'Impossible de créer le groupe.');
+      }
     } finally {
       setBusy('');
     }
@@ -579,7 +759,12 @@ export default function CotisationsPage() {
       if (navigator.share) await navigator.share({ title: 'Rejoins mon groupe de cotisation sur Pata', text: 'Voici le lien pour rejoindre notre groupe de cotisation.', url: inviteUrl });
       else {
         await navigator.clipboard.writeText(inviteUrl);
-        setNotice('Lien d’invitation copié.');
+        setNotice(group.offlinePending
+          ? 'Lien copié. Le groupe sera activé et les adhésions confirmées après synchronisation.'
+          : 'Lien d’invitation copié.');
+      }
+      if (group.offlinePending) {
+        setNotice('Lien partagé. Le groupe sera activé et les adhésions confirmées après synchronisation.');
       }
     } catch (err) {
       if (err.name !== 'AbortError') setError('Impossible de partager le lien. Essaie de le copier.');
@@ -709,6 +894,7 @@ export default function CotisationsPage() {
 
       {error && <div role="alert" className="flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle size={17} className="mt-0.5 shrink-0"/>{error}<button type="button" onClick={() => setError('')} className="ml-auto text-xs font-semibold">Fermer</button></div>}
       {notice && <div className="flex gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"><CheckCircle2 size={17} className="mt-0.5 shrink-0"/>{notice}<button type="button" onClick={() => setNotice('')} className="ml-auto text-xs font-semibold">Fermer</button></div>}
+      {offlineJoinCount > 0 && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">{offlineJoinCount} demande(s) d’adhésion conservée(s) sur cet appareil. Elles seront confirmées par le serveur dès que la connexion reviendra.</div>}
 
       {createdInvite && <section className="rounded-xl border border-brand-200 bg-brand-50 p-4"><p className="text-sm font-bold text-brand-900">Lien d’invitation prêt</p><p className="mt-1 break-all text-xs text-brand-800">{createdInvite}</p><Button variant="outline" className="mt-3" onClick={copyCreatedInvite}><Copy size={15}/> Copier le lien</Button></section>}
 
@@ -911,6 +1097,26 @@ export default function CotisationsPage() {
         {loading ? <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">Chargement des groupes…</div>
           : groups.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center"><Users size={28} className="mx-auto text-slate-400"/><h3 className="mt-3 text-sm font-bold text-slate-900">Aucun groupe pour le moment</h3><p className="mx-auto mt-1 max-w-md text-xs leading-5 text-slate-500">Crée ton premier groupe ou rejoins celui d’un proche à partir de son lien d’invitation.</p></div>
           : orderedGroups.map((group) => {
+            if (group.offlinePending) {
+              return (
+                <article key={group.id} className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm sm:p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-base font-bold tracking-tight text-slate-900">{group.name}</h3>
+                      <p className="mt-1 text-xs text-slate-500">{currency(group.contributionAmount)} par membre · {group.expectedMembers} participants prévus</p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-amber-800">En attente de synchronisation</span>
+                  </div>
+                  {group.description && <p className="mt-3 whitespace-pre-wrap text-sm leading-5 text-slate-600">{group.description}</p>}
+                  <p className="mt-3 rounded-xl bg-amber-50/70 px-3 py-2.5 text-xs leading-5 text-amber-950">
+                    Ce brouillon est conservé sur cet appareil. Le groupe et les adhésions ne seront actifs qu’après confirmation du serveur.
+                  </p>
+                  <button type="button" onClick={() => shareInvite(group)} className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#075b43] px-4 text-sm font-semibold text-white active:scale-[.99]">
+                    <Copy size={16}/> Partager le lien d’invitation
+                  </button>
+                </article>
+              );
+            }
             const cycle = group.currentCycle;
             const progress = cycle.targetAmount > 0 ? Math.min(100, Math.round((cycle.totalCollected / cycle.targetAmount) * 100)) : 0;
             const form = payForms[group.id] || {};

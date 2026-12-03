@@ -50,6 +50,8 @@ jobs:
         run: npm run test:available-income-sources
       - name: Tester les opérations financières hors connexion et leur synchronisation
         run: npm run test:offline-financial-operations
+      - name: Tester les brouillons et adhésions de cotisation hors connexion
+        run: npm run test:cotisation-offline
       - name: Tester la sélection multiple et la comptabilité des dépenses
         run: npm run test:expense-app-experience
       - name: Tester le clavier de montant Android et la restauration des champs

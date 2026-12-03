@@ -1,7 +1,8 @@
 const DB_NAME = 'pata-offline-operations';
 const STORE_NAME = 'operations';
 const FINANCIAL_STORE_NAME = 'financial_operations';
-const DB_VERSION = 2;
+const SNAPSHOT_STORE_NAME = 'snapshots';
+const DB_VERSION = 3;
 
 function openQueueDatabase() {
   if (typeof indexedDB === 'undefined') {
@@ -21,6 +22,11 @@ function openQueueDatabase() {
         store.createIndex('uid', 'uid', { unique: false });
         store.createIndex('kind', 'kind', { unique: false });
         store.createIndex('capturedAt', 'capturedAt', { unique: false });
+      }
+      if (!database.objectStoreNames.contains(SNAPSHOT_STORE_NAME)) {
+        const store = database.createObjectStore(SNAPSHOT_STORE_NAME, { keyPath: 'key' });
+        store.createIndex('uid', 'uid', { unique: false });
+        store.createIndex('updatedAt', 'updatedAt', { unique: false });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -102,7 +108,7 @@ export function notifyOfflineFinancialQueueChanged() {
 }
 
 export async function enqueueOfflineFinancialOperation({ uid, kind, localId, payload, capturedAt = new Date().toISOString() }) {
-  if (!uid || !['expense', 'income'].includes(kind) || !localId || !payload) {
+  if (!uid || !['expense', 'income', 'cotisation_create', 'cotisation_join'].includes(kind) || !localId || !payload) {
     throw new Error('Opération financière incomplète : impossible de la conserver hors connexion.');
   }
   const database = await openQueueDatabase();
@@ -178,6 +184,48 @@ export async function removeOfflineFinancialOperation(id) {
       transaction.onabort = () => reject(transaction.error || new Error('La suppression locale a été interrompue.'));
     });
     notifyOfflineFinancialQueueChanged();
+  } finally {
+    database.close();
+  }
+}
+
+
+export async function saveOfflineSnapshot(uid, name, value) {
+  if (!uid || !name || value === undefined) throw new Error('Cache local incomplet.');
+  const database = await openQueueDatabase();
+  try {
+    const transaction = database.transaction(SNAPSHOT_STORE_NAME, 'readwrite');
+    const completed = new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Impossible de conserver les données consultées.'));
+      transaction.onabort = () => reject(transaction.error || new Error('La sauvegarde locale a été interrompue.'));
+    });
+    completed.catch(() => {});
+    transaction.objectStore(SNAPSHOT_STORE_NAME).put({
+      key: String(uid) + ':' + String(name),
+      uid: String(uid),
+      name: String(name),
+      value,
+      updatedAt: new Date().toISOString(),
+    });
+    await completed;
+    return true;
+  } finally {
+    database.close();
+  }
+}
+
+export async function getOfflineSnapshot(uid, name, maxAgeMs = 30 * 24 * 60 * 60 * 1000) {
+  if (!uid || !name) return null;
+  const database = await openQueueDatabase();
+  try {
+    const transaction = database.transaction(SNAPSHOT_STORE_NAME, 'readonly');
+    const request = transaction.objectStore(SNAPSHOT_STORE_NAME).get(String(uid) + ':' + String(name));
+    const row = await requestResult(request);
+    if (!row) return null;
+    const updatedAt = Date.parse(row.updatedAt || '');
+    if (!Number.isFinite(updatedAt) || Date.now() - updatedAt > maxAgeMs) return null;
+    return row.value ?? null;
   } finally {
     database.close();
   }

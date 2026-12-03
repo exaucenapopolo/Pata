@@ -23,6 +23,8 @@ export default function CotisationInvitationPage({ params }) {
   const [group, setGroup] = useState(null);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
+  const [offlinePreview, setOfflinePreview] = useState(false);
+  const [offlineCanRequest, setOfflineCanRequest] = useState(false);
   const [error, setError] = useState('');
 
   const returnTo = useMemo(() => '/cotisations?invite=' + encodeURIComponent(token), [token]);
@@ -36,9 +38,32 @@ export default function CotisationInvitationPage({ params }) {
         const response = await fetch('/api/cotisations/invite?token=' + encodeURIComponent(token), { cache: 'no-store' });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) throw new Error(data.error || 'Cette invitation est introuvable.');
-        if (active) setGroup(data.group);
+        if (active) {
+          setGroup(data.group);
+          setOfflinePreview(false);
+          try {
+            localStorage.setItem('pata:cotisation:invite-preview:' + token, JSON.stringify({
+              savedAt: Date.now(),
+              group: data.group,
+            }));
+          } catch {}
+        }
       } catch (err) {
-        if (active) setError(err.message || 'Impossible de charger cette invitation.');
+        let cachedPreview = null;
+        try {
+          cachedPreview = JSON.parse(localStorage.getItem('pata:cotisation:invite-preview:' + token) || 'null');
+        } catch {}
+        if (active && cachedPreview?.group && Number.isFinite(Number(cachedPreview.savedAt))
+          && Date.now() - Number(cachedPreview.savedAt) <= 30 * 24 * 60 * 60 * 1000) {
+          setGroup(cachedPreview.group);
+          setOfflinePreview(true);
+          setError('');
+        } else if (active && typeof navigator !== 'undefined' && !navigator.onLine) {
+          setOfflineCanRequest(true);
+          setError('Tu es hors connexion. Tu peux conserver une demande d’adhésion ; le groupe et ta place seront vérifiés au retour du réseau.');
+        } else if (active) {
+          setError(err.message || 'Impossible de charger cette invitation.');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -76,6 +101,11 @@ export default function CotisationInvitationPage({ params }) {
           </div>
 
           <div className="space-y-5 p-4 sm:p-6">
+            {offlinePreview && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
+                Aperçu enregistré sur cet appareil. Les places disponibles et l’adhésion seront revérifiées dès le retour de la connexion.
+              </div>
+            )}
             {loading ? (
               <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500"><Loader2 size={18} className="animate-spin"/>Chargement de l’invitation…</div>
             ) : error ? (
@@ -148,6 +178,15 @@ export default function CotisationInvitationPage({ params }) {
                   </div>
                 )}
               </>
+            )}
+            {!loading && !group && offlineCanRequest && (
+              <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <p className="text-sm leading-5 text-amber-950">Le lien est conservé. Ta demande ne sera pas considérée comme une adhésion tant que Pata n’aura pas pu vérifier le groupe et confirmer ta place.</p>
+                <button type="button" onClick={acceptInvitation} disabled={authLoading || joining} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 text-sm font-semibold text-white active:scale-[.99] disabled:opacity-60">
+                  {joining ? <Loader2 size={17} className="animate-spin"/> : <ArrowRight size={17}/>}
+                  Mettre la demande en attente
+                </button>
+              </div>
             )}
           </div>
           <div className="border-t border-slate-100 bg-slate-50 px-4 py-4 text-center text-xs text-slate-500">

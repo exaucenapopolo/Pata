@@ -9702,13 +9702,38 @@ async function handleCotisationCreate(request) {
     if (maximumPayout > 500000) return errorResponse('Le total maximal possible de ce tour dépasse la limite autorisée de 500 000 FCFA. Réduis le montant, le nombre de participants ou la majoration.', 400);
 
     const userRef = adminDb.collection('users').doc(uid);
-    const groupRef = adminDb.collection('cotisationGroups').doc();
-    const inviteToken = randomBytes(24).toString('hex');
+    const clientCreationId = String(body.clientCreationId || '').trim().slice(0, 80);
+    if (body.clientCreationId && !/^[a-zA-Z0-9_-]{12,80}$/.test(clientCreationId)) {
+      return errorResponse('Identifiant de création du groupe invalide.', 400);
+    }
+    const suppliedInviteToken = String(body.inviteToken || '').trim().toLowerCase();
+    if (suppliedInviteToken && !/^[a-f0-9]{48}$/.test(suppliedInviteToken)) {
+      return errorResponse('Identifiant du lien d’invitation invalide.', 400);
+    }
+    const groupRef = clientCreationId
+      ? adminDb.collection('cotisationGroups').doc('pata_' + uid + '_' + clientCreationId)
+      : adminDb.collection('cotisationGroups').doc();
+    const inviteToken = suppliedInviteToken || randomBytes(24).toString('hex');
     const memberRef = groupRef.collection('members').doc(uid);
     const membershipRef = userRef.collection('cotisationMemberships').doc(groupRef.id);
     const owner = await adminDb.runTransaction(async (transaction) => {
-      const userSnap = await transaction.get(userRef);
+      const [userSnap, existingGroupSnap] = await Promise.all([
+        transaction.get(userRef),
+        transaction.get(groupRef),
+      ]);
       if (!userSnap.exists) throw new Error('Profil utilisateur introuvable.');
+      if (existingGroupSnap.exists) {
+        const existing = existingGroupSnap.data() || {};
+        if (!clientCreationId || existing.ownerId !== uid || existing.clientCreationId !== clientCreationId) {
+          throw new Error('Un groupe portant déjà cet identifiant existe. Actualise tes cotisations avant de recommencer.');
+        }
+        return {
+          name: String(userSnap.data()?.displayName || 'Organisateur'),
+          email: String(userSnap.data()?.email || ''),
+          inviteToken: String(existing.inviteToken || ''),
+          alreadyCreated: true,
+        };
+      }
       const userData = userSnap.data();
       const member = {
         uid,
@@ -9721,7 +9746,9 @@ async function handleCotisationCreate(request) {
         name, description: String(body.description || '').trim().slice(0, 500), contributionAmount: amount, frequency, startDate, dueDay,
         expectedMembers, maxMembers: expectedMembers, memberCount: 1,
         graceDays, lateFeeType, lateFeeValue,
-        ownerId: uid, inviteToken, status: 'active', startedAt: null,
+        ownerId: uid, inviteToken,
+        ...(clientCreationId ? { clientCreationId } : {}),
+        status: 'active', startedAt: null,
         orderConfirmedAt: null, orderConfirmedBy: null,
         responsibilityAcceptedAt: FieldValue.serverTimestamp(), responsibilityAcceptedBy: uid,
         membershipLockedCycle: null,
@@ -9732,14 +9759,17 @@ async function handleCotisationCreate(request) {
       return {
         name: String(userData.displayName || 'Organisateur'),
         email: String(userData.email || ''),
+        inviteToken,
+        alreadyCreated: false,
       };
     });
+    const finalInviteToken = owner.inviteToken || inviteToken;
     const appUrl = getPataAppUrl(request);
-    const inviteUrl = appUrl + '/invitation/cotisation/' + inviteToken;
+    const inviteUrl = appUrl + '/invitation/cotisation/' + finalInviteToken;
     const dueLabel = frequency === 'monthly' ? 'Le ' + dueDay + ' de chaque mois' : frequency === 'weekly' ? 'Tous les 7 jours à partir du ' + startDate : 'Chaque jour à partir du ' + startDate;
     const penaltyLabel = cotisationPenaltyLabel({ contributionAmount: amount, lateFeeType, lateFeeValue });
     let emailSent = false;
-    if (owner.email && owner.email.includes('@')) {
+    if (!owner.alreadyCreated && owner.email && owner.email.includes('@')) {
       try {
         await sendPataEmail({
           to: owner.email,
@@ -9756,7 +9786,18 @@ async function handleCotisationCreate(request) {
         console.error('[COTISATION CREATED EMAIL]', emailError.message || emailError);
       }
     }
-    return NextResponse.json({ success: true, groupId: groupRef.id, inviteUrl, emailSent, message: emailSent ? 'Groupe créé et e-mail de confirmation envoyé.' : 'Groupe créé. Le courriel de confirmation n’a pas pu être envoyé ; vérifie l’adresse e-mail du compte et la configuration Resend.' });
+    return NextResponse.json({
+      success: true,
+      groupId: groupRef.id,
+      inviteUrl,
+      emailSent,
+      alreadyCreated: owner.alreadyCreated === true,
+      message: owner.alreadyCreated
+        ? 'Ce groupe était déjà créé. Tu peux continuer à utiliser le même lien d’invitation.'
+        : emailSent
+          ? 'Groupe créé et e-mail de confirmation envoyé.'
+          : 'Groupe créé. Le courriel de confirmation n’a pas pu être envoyé ; vérifie l’adresse e-mail du compte et la configuration Resend.',
+    });
   } catch (error) { return errorResponse(error.message || 'Impossible de créer le groupe.', 400); }
 }
 
