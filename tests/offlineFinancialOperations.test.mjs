@@ -7,7 +7,7 @@ const read = (file) => fs.readFileSync(path.join(process.cwd(), file), 'utf8');
 
 test('la file financière possède un stockage IndexedDB distinct de Quick Capture', () => {
   const queue = read('src/lib/quickCapture/offlineQueue.mjs');
-  assert.match(queue, /const DB_VERSION = 2/);
+  assert.match(queue, /const DB_VERSION = 3/);
   assert.match(queue, /financial_operations/);
   assert.match(queue, /createIndex\('uid', 'uid'/);
   assert.match(queue, /enqueueOfflineFinancialOperation/);

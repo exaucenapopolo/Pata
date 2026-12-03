@@ -519,49 +519,60 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <section className="pata-dashboard-hero relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#075b43] via-[#08674b] to-[#0c8060] p-5 text-white shadow-lg shadow-emerald-950/10 sm:p-7">
+      <section className="pata-dashboard-hero relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#075b43] via-[#08674b] to-[#0c8060] p-4 text-white shadow-lg shadow-emerald-950/10 sm:p-6">
         <div className="pointer-events-none absolute -right-12 -top-16 h-56 w-56 rounded-full border-[28px] border-white/5" />
         <div className="pointer-events-none absolute -bottom-20 right-24 h-40 w-40 rounded-full border-[20px] border-white/5" />
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div><p className="text-xs font-semibold tracking-wide text-emerald-100">TON ESPACE FINANCIER</p><h1 className="mt-2 text-xl font-bold tracking-tight sm:text-2xl">Bonjour {userName}</h1><p className="mt-1 max-w-sm text-xs leading-5 text-emerald-100 sm:text-sm">{hasFinancialActivity ? (isEnglish ? 'Your key financial information, clear and easy to find.' : 'Tes repères financiers importants, faciles à retrouver.') : (isEnglish ? 'Start with one operation. Pata will help you organise the next steps.' : 'Commence par une opération. Pata t’aidera à organiser la suite.')}</p><p className="mt-2 text-[10px] font-medium text-emerald-100">Période comptée : {formatDate(startDate)} → {formatDate(endDate)}</p></div>
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-[.16em] text-emerald-100">Ton espace financier</p>
+            <h1 className="mt-1 text-xl font-extrabold tracking-tight sm:text-2xl">Bonjour {userName}</h1>
+            <p className="mt-1 text-[11px] text-emerald-100">{formatDate(startDate)} – {formatDate(endDate)}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
             <AssistantShortcut label="Conseil personnalisé" prompt={`Fais un bilan de ma situation financière Pata uniquement pour la période du ${startDate} au ${endDate} inclus. Calcule les revenus et dépenses en ne prenant aucune opération antérieure au ${startDate} ni postérieure au ${endDate}. Explique les points forts, les risques et trois actions prioritaires adaptées à cette période. Ne mélange jamais ce bilan avec les mois précédents et ne modifie aucune donnée.`} promptEn={`Review my Pata financial situation only for the period from ${startDate} through ${endDate}, inclusive. Count no income or expense dated before ${startDate} or after ${endDate}. Explain strengths, risks and three practical priorities for this period. Never mix this with previous months and do not change any data.`} />
-            <Link href="/reports" className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/15">Voir mon bilan <ChevronRight size={14}/></Link>
+            <Link href="/reports" aria-label="Voir mon bilan" className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white transition-colors active:bg-white/20"><ChevronRight size={19}/></Link>
           </div>
         </div>
-        <div className="relative mt-4 grid grid-cols-3 gap-2 border-t border-white/15 pt-3">
-          <div className="min-w-0 rounded-xl border border-white/15 bg-white/10 px-2.5 py-2.5 sm:px-3">
-            <p className="truncate text-[10px] font-medium text-emerald-100 sm:text-[11px]">Entrées de la période</p>
-            <p className="mt-1 break-words text-sm font-bold leading-tight tracking-tight sm:text-xl">{formatCurrency(periodIncomeTotal)}</p>
+
+        <div className="relative mt-5 rounded-2xl border border-white/15 bg-white/10 px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] font-semibold text-emerald-100">Disponible (dettes incluses)</p>
+            <span className="rounded-full bg-white/10 px-2.5 py-1 text-[9px] font-semibold text-emerald-50">Solde actuel</span>
           </div>
-          <div className="min-w-0 rounded-xl border border-white/15 bg-white/10 px-2.5 py-2.5 sm:px-3">
-            <p className="truncate text-[10px] font-medium text-emerald-100 sm:text-[11px]">Sorties de la période</p>
-            <p className="mt-1 break-words text-sm font-bold leading-tight tracking-tight sm:text-xl">{formatCurrency(periodExpenseTotal)}</p>
+          <p className="mt-1.5 break-words text-[26px] font-extrabold leading-tight tracking-[-.04em] sm:text-3xl">{globalBalance == null ? '—' : formatCurrency(globalBalance)}</p>
+        </div>
+
+        <div className="relative mt-2.5 grid grid-cols-2 gap-2">
+          <div className="min-w-0 rounded-xl border border-white/15 bg-white/10 px-3 py-2.5">
+            <p className="text-[10px] font-medium text-emerald-100">Entrées · période</p>
+            <p className="mt-1 break-words text-base font-bold leading-tight tracking-tight sm:text-lg">{formatCurrency(periodIncomeTotal)}</p>
           </div>
-          <div className="min-w-0 rounded-xl border border-white/20 bg-white/15 px-2.5 py-2.5 sm:px-3">
-            <p className="truncate text-[10px] font-semibold text-white sm:text-[11px]">Disponible (dettes incluses)</p>
-            <p className="mt-1 break-words text-sm font-bold leading-tight tracking-tight sm:text-xl">{globalBalance == null ? '—' : formatCurrency(globalBalance)}</p>
+          <div className="min-w-0 rounded-xl border border-white/15 bg-white/10 px-3 py-2.5">
+            <p className="text-[10px] font-medium text-emerald-100">Sorties · période</p>
+            <p className="mt-1 break-words text-base font-bold leading-tight tracking-tight sm:text-lg">{formatCurrency(periodExpenseTotal)}</p>
           </div>
         </div>
       </section>
       <section data-pata-tour="dashboard-overview">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">{hasFrequentDestinations ? (isEnglish ? 'Your usual spaces' : 'Tes espaces habituels') : (hasFinancialActivity ? (isEnglish ? 'Quick actions' : 'Actions rapides') : (isEnglish ? 'Start here' : 'Commencer ici'))}</h2>
-            <p className="mt-0.5 text-[10px] text-slate-400">{hasFrequentDestinations ? (isEnglish ? 'Shortcuts adapt to the pages you visit most.' : 'Tes raccourcis suivent les rubriques que tu consultes le plus.') : (hasFinancialActivity ? (isEnglish ? 'The essentials, one tap away.' : 'Les actions essentielles, en un toucher.') : (isEnglish ? 'Add your first operation to get started.' : 'Enregistre ta première opération pour commencer.'))}</p>
-          </div>
+          <h2 className="text-sm font-bold text-slate-900">
+            {hasFrequentDestinations
+              ? (isEnglish ? 'Your usual spaces' : 'Tes espaces habituels')
+              : (hasFinancialActivity ? (isEnglish ? 'Quick actions' : 'Actions rapides') : (isEnglish ? 'Start here' : 'Commencer ici'))}
+          </h2>
           {hasFrequentDestinations && <span className="shrink-0 rounded-full bg-brand-50 px-2.5 py-1 text-[9px] font-bold text-brand-700">{isEnglish ? 'For you' : 'Pour toi'}</span>}
         </div>
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           {dashboardQuickActions.map((item) => {
             const Icon = item.icon;
             return (
-              <Link key={item.href} href={item.href} className="pata-dashboard-quick-link group flex min-h-[94px] min-w-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_2px_10px_rgba(7,91,67,.035)] transition hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-md active:scale-[0.98] sm:min-h-[102px] sm:p-3.5">
-                <span className={'flex h-9 w-9 items-center justify-center rounded-xl ' + item.tone}><Icon size={18}/></span>
+              <Link key={item.href} href={item.href} className="pata-dashboard-quick-link group flex min-h-[84px] min-w-0 items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_2px_10px_rgba(7,91,67,.035)] transition-colors active:scale-[.98] sm:min-h-[92px] sm:p-3.5">
+                <span className={'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ' + item.tone}><Icon size={20}/></span>
                 <span className="min-w-0">
-                  <strong className="block truncate text-[11px] font-bold text-slate-900 sm:text-xs">{item.label}</strong>
-                  <span className="mt-0.5 block truncate text-[9px] text-slate-500 sm:text-[10px]">{item.description}</span>
+                  <strong className="block line-clamp-2 text-xs font-bold leading-4 text-slate-900 sm:text-sm">{item.label}</strong>
+                  <span className="mt-1 block text-[10px] text-slate-400">{isEnglish ? 'Open' : 'Ouvrir'}</span>
                 </span>
+                <ChevronRight size={15} className="ml-auto shrink-0 text-slate-300"/>
               </Link>
             );
           })}
@@ -593,7 +604,7 @@ export default function DashboardPage() {
           ].map(([value, label]) => (
             <button key={value} type="button" role="tab" aria-selected={dashboardView === value}
               onClick={() => changeDashboardView(value)}
-              className={'min-h-10 shrink-0 rounded-xl border px-3.5 text-xs font-semibold transition ' + (dashboardView === value ? 'border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-800')}>
+              className={'min-h-11 shrink-0 rounded-xl border px-3.5 text-xs font-semibold transition ' + (dashboardView === value ? 'border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-800')}>
               {label}
             </button>
           ))}
