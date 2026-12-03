@@ -140,7 +140,7 @@ export function reformulateSupportMessage(input, style = 'correct') {
       return shorten(compact, 42);
     }
     case 'detailed': {
-      const formal = formalizeFrench(corrected);
+      const formal = withGreeting(formalizeFrench(corrected));
       const exact = [
         [/^bonjour,\s*votre demande est bien reçue\.?$/i, 'Bonjour, nous confirmons la bonne réception de votre demande. Nous vous remercions pour les informations transmises.'],
         [/^bonjour,\s*nous avons bien reçu votre demande\.?$/i, 'Bonjour, votre demande nous est bien parvenue. Nous vous remercions de nous avoir contactés.'],
