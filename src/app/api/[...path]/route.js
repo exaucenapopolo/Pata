@@ -25,6 +25,7 @@ import { resolveAIReportPeriod } from '@/lib/ai/reportPeriod.mjs';
 import { sanitizeNotificationReply } from '@/lib/ai/notificationFormat.mjs';
 import { buildHelpKnowledgeContext } from '@/lib/ai/helpKnowledge.mjs';
 import { computeGoalPlan, GOAL_LATE_PENALTY_RATE, GOAL_PENALTY_EFFECTIVE_DATE } from '@/lib/goalCalc';
+import { getGoalPaymentReminder } from '@/lib/goalReminderSchedule.mjs';
 import { isValidCloudinaryAvatarUrl } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { SUPPORT_ADMIN_EMAIL, sanitizeSupportAttachments, sanitizeSupportText, buildSupportPreview } from '@/lib/support/policy.mjs';
 import { processFapshiBusinessPayment } from '@/lib/business/server';
@@ -3108,6 +3109,59 @@ async function handleNotificationScheduler(request, passNumber = 1) {
       } catch (billReminderError) {
         console.warn('[PATA BILL REMINDER]', userDoc.id, billReminderError.message || billReminderError);
       }
+      // Goal due alerts are independent of the non-essential retention quota.
+      if (userData.goalReminderCheckDate !== today || Number(userData.goalReminderPendingCount) > 0) {
+        try {
+          const goalsForReminder = await userDoc.ref.collection('goals').limit(20).get();
+          let pendingGoalReminderEmails = 0;
+          for (const goalDoc of goalsForReminder.docs) {
+            const goal = goalDoc.data() || {};
+            if (goal.closed || goal.withdrawnAt || goal.type !== 'goal') continue;
+            const cashSummary = await getGoalCashDepositSummary(goalDoc.ref);
+            if (cashSummary.unavailable) { skipped += 1; continue; }
+            const reminder = getGoalPaymentReminder({ goal, cashTotal: cashSummary.cashTotal, today });
+            if (!reminder) continue;
+            const retryEmailOnly = goal.lastReminderKey === reminder.reminderKey && goal.lastReminderEmailSent === false;
+            if (goal.lastReminderKey === reminder.reminderKey && !retryEmailOnly) continue;
+            const notificationId = 'goal-' + goalDoc.id + '-' + reminder.reminderKey;
+            const notification = {
+              title: reminder.title, body: reminder.body, target: '/goals', url: '/goals',
+              tag: 'pata-goal-' + goalDoc.id + '-' + reminder.reminderKey, source: 'goal_payment_reminder',
+            };
+            const pushResult = retryEmailOnly ? { fcmSent: 0, webPushSent: 0 }
+              : await sendPataPushToUser(userDoc.ref, notification, appUrl, userData).catch((pushError) => {
+                console.warn('[PATA GOAL REMINDER PUSH]', userDoc.id, goalDoc.id, pushError.message || pushError);
+                return { fcmSent: 0, webPushSent: 0 };
+              });
+            const pushSent = (Number(pushResult.fcmSent) || 0) + (Number(pushResult.webPushSent) || 0);
+            const emailEligible = userData.emailRemindersEnabled !== false && String(userData.email || '').trim().includes('@');
+            const emailSent = pushSent === 0 && emailEligible ? await sendRetentionEmailFallback({
+              userData, title: reminder.title, body: reminder.body, target: '/goals',
+              category: 'Objectif d’épargne',
+              idempotencyKey: 'pata-goal-reminder-' + userDoc.id + '-' + goalDoc.id + '-' + reminder.reminderKey,
+            }) : false;
+            if (emailEligible && pushSent === 0 && !emailSent) pendingGoalReminderEmails += 1;
+            if (retryEmailOnly) {
+              await userDoc.ref.collection('notifications').doc(notificationId).set({ emailSent, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+              const logId = createHash('sha256').update(userDoc.id + ':' + notificationId).digest('hex');
+              await adminDb.collection('notificationDeliveryLogs').doc(logId).set({ emailSent, updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => {});
+            } else {
+              await persistAutomaticNotificationDelivery(userDoc.ref, userData, notificationId, notification, { date: today, pushSent, emailSent, priority: 98 });
+            }
+            await goalDoc.ref.set({
+              lastReminderKey: reminder.reminderKey, lastReminderDate: today,
+              lastReminderAt: FieldValue.serverTimestamp(), lastReminderTitle: reminder.title,
+              lastReminderBody: reminder.body,
+              lastReminderEmailSent: emailEligible && pushSent === 0 ? emailSent : true,
+            }, { merge: true });
+            if (pushSent > 0 || emailSent) sent += 1; else failed += 1;
+          }
+          await userDoc.ref.set({ goalReminderCheckDate: today, goalReminderPendingCount: pendingGoalReminderEmails }, { merge: true });
+        } catch (goalReminderError) {
+          console.warn('[PATA GOAL REMINDER]', userDoc.id, goalReminderError.message || goalReminderError);
+        }
+      }
+
       const passDateField = eveningPass === 2 ? 'eveningRetentionPass2Date' : 'eveningRetentionPass1Date';
       if (userData[passDateField] === today
         || (eveningPass === 1 && userData.notificationsDailyDate === today)) {
@@ -3118,7 +3172,7 @@ async function handleNotificationScheduler(request, passNumber = 1) {
         const monthStart = `${month}-01`;
         const userExpensesRef = userDoc.ref.collection('expenses');
         const expenseSummaryRef = userDoc.ref.collection('budgetSpendSummaries').doc(month);
-        const [expenseSummarySnap, budgetsSnap, automationsSnap, goalsSnap, todayExpensesSnap, monthIncomesSnap, weeklyReportsSnap, recurringPatternsSnap] = await Promise.all([
+        const [expenseSummarySnap, budgetsSnap, automationsSnap, todayExpensesSnap, monthIncomesSnap, weeklyReportsSnap, recurringPatternsSnap] = await Promise.all([
           expenseSummaryRef.get(),
           userDoc.ref.collection('budgets').where('month', '==', month).get(),
           // Les historiques antérieurs n'interviennent pas dans les rappels du jour.
@@ -3127,7 +3181,6 @@ async function handleNotificationScheduler(request, passNumber = 1) {
             .where('lastRunAt', '>=', todayStartIso)
             .where('lastRunAt', '<', nextDayStartIso)
             .get(),
-          userDoc.ref.collection('goals').limit(20).get(),
           userExpensesRef.where('date', '==', today).get(),
           userDoc.ref.collection('incomes').where('date', '>=', monthStart).where('date', '<=', today).get(),
           userDoc.ref.collection('weekly_reports').orderBy('weekStart', 'desc').limit(1).get(),
@@ -3210,31 +3263,6 @@ async function handleNotificationScheduler(request, passNumber = 1) {
         const automationIssues = runsToday.filter((item) => ['SKIPPED', 'ERROR'].includes(String(item.lastRunStatus || '').toUpperCase()));
         const topCategory = Object.entries(categoryTotals).sort((left, right) => right[1] - left[1])[0] || null;
         const automationRuns = runsToday.filter((item) => item.lastRunStatus === 'EXECUTED');
-        const savingsReminders = [];
-        for (const goalDoc of goalsSnap.docs) {
-          const goal = goalDoc.data() || {};
-          if (goal.closed || goal.withdrawnAt || goal.type !== 'goal' || !Number(goal.frequencyDays)) continue;
-          const depositsSnap = await goalDoc.ref.collection('deposits').orderBy('createdAt', 'desc').limit(1).get();
-          const latestDeposit = depositsSnap.docs[0]?.data() || {};
-          const anchorDate = String(latestDeposit.date || goal.startDate || today).slice(0, 10);
-          const anchor = new Date(anchorDate + 'T00:00:00Z');
-          const current = new Date(today + 'T00:00:00Z');
-          const daysSinceDeposit = Number.isNaN(anchor.getTime()) ? 0 : Math.floor((current.getTime() - anchor.getTime()) / 86400000);
-          const lastReminderDate = String(goal.lastRetentionReminderDate || '').slice(0, 10);
-          const reminderCooldownDays = Math.max(3, Number(goal.frequencyDays) || 3);
-          if (daysSinceDeposit >= Math.max(1, Number(goal.frequencyDays))
-            && daysBetweenDateKeys(lastReminderDate, today) >= reminderCooldownDays) {
-            savingsReminders.push({
-              id: goalDoc.id, ref: goalDoc.ref,
-              name: String(goal.name || 'ton objectif'),
-              frequencyDays: Number(goal.frequencyDays),
-              daysSinceDeposit,
-              targetAmount: Math.max(0, Number(goal.targetAmount) || 0),
-              dueDate: String(goal.dueDate || goal.targetDate || ''),
-            });
-          }
-        }
-
         const candidates = [];
         const smartCandidates = [];
         const expenseRecoveryReminder = buildExpenseRecoveryNotification({
@@ -3291,18 +3319,6 @@ async function handleNotificationScheduler(request, passNumber = 1) {
               profileUpdate: { lastAutomationRetentionDate: today },
             });
           }
-        }
-        if (savingsReminders.length) {
-          const goal = savingsReminders.sort((a, b) => b.daysSinceDeposit - a.daysSinceDeposit)[0];
-          const targetText = goal.targetAmount > 0 ? ' Ton objectif est de ' + goal.targetAmount.toLocaleString('fr-FR') + ' FCFA.' : '';
-          const dateText = /^\\d{4}-\\d{2}-\\d{2}$/.test(goal.dueDate) ? ' Échéance prévue : ' + goal.dueDate + '.' : '';
-          candidates.push({
-            key: 'goal:' + goal.id + ':' + today, topic: 'savings_goal', priority: 90,
-            title: 'Ton objectif d’épargne attend un versement',
-            body: 'Tu avais prévu d’alimenter « ' + goal.name + ' » tous les ' + goal.frequencyDays + ' jour(s). Ton dernier versement remonte à ' + goal.daysSinceDeposit + ' jour(s).' + targetText + dateText + ' Prépare le prochain versement à ton rythme.',
-            target: '/goals', source: 'savings_goal_reminder',
-            goalRef: goal.ref,
-          });
         }
         const monthlyTopCategory = Object.entries(categoryTotals).sort((a, b) => b[1] - a[1])[0] || null;
         if (monthlyTopCategory && (Number(todayCategoryTotals[monthlyTopCategory[0]]) || 0) > 0) {
