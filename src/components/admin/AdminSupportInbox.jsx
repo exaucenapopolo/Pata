@@ -30,6 +30,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
   const [recipientLoading, setRecipientLoading] = useState(false);
   const [assignedAgentId, setAssignedAgentId] = useState(SUPPORT_AGENTS[0].id);
   const [assignmentLoading, setAssignmentLoading] = useState(false);
+  const [statusLoading, setStatusLoading] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -202,6 +203,21 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
     }
   };
 
+  const toggleConversationStatus = async () => {
+    if (!selectedId || !selected || statusLoading) return;
+    const nextStatus = selected.status === 'closed' ? 'open' : 'closed';
+    setStatusLoading(true);
+    setError('');
+    try {
+      await api(nextStatus === 'closed' ? 'support/close' : 'support/reopen', 'POST', { conversationId: selectedId });
+      onConversationUpdated({ ...selected, status: nextStatus });
+    } catch (statusError) {
+      setError(statusError.message || 'Impossible de modifier le statut de cette conversation.');
+    } finally {
+      setStatusLoading(false);
+    }
+  };
+
   const requestStaffAccess = async (event) => {
     event.preventDefault();
     const email = inviteEmail.trim().toLowerCase();
@@ -242,18 +258,20 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
 
   return (
     <section className={embedded ? 'pata-admin-support-inbox flex h-full min-h-0 flex-col gap-3' : 'space-y-4'}>
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#dce9df] bg-white px-3 py-3 shadow-sm sm:px-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eaf4ed] text-[#075b43]"><MessageSquarePlus size={20}/></span>
-          <div className="min-w-0"><h1 className="truncate text-base font-bold text-slate-900 sm:text-lg">Conversations clients</h1><p className="text-[11px] text-slate-500">Historique et messages des utilisateurs</p></div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-slate-100 px-2.5 py-1.5 text-[10px] font-semibold text-slate-700">{unread} non lu(s)</span>
-          <button type="button" onClick={() => { setInviteOpen((value) => !value); setInviteFeedback(''); }} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"><MailPlus size={14}/> Ajouter un membre</button>
-          <button type="button" onClick={startCompose} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#0b5c46] px-3 text-xs font-semibold text-white hover:bg-[#064b38]"><MessageSquarePlus size={15}/> Nouvelle discussion</button>
-          {onExit && <button type="button" onClick={onExit} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50" aria-label="Fermer le support et revenir à l’application"><X size={14}/> Fermer le support</button>}
-        </div>
-      </header>
+      {!selectedId && !composeOpen && (
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#dce9df] bg-white px-3 py-3 shadow-sm sm:px-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eaf4ed] text-[#075b43]"><MessageSquarePlus size={20}/></span>
+            <div className="min-w-0"><h1 className="truncate text-base font-bold text-slate-900 sm:text-lg">Support</h1><p className="text-[11px] text-slate-500">Gestion des demandes et des échanges</p></div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-slate-100 px-2.5 py-1.5 text-[10px] font-semibold text-slate-700" aria-label="Nombre de conversations non lues">{unread} conversation(s) non lue(s)</span>
+            <button type="button" onClick={() => { setInviteOpen((value) => !value); setInviteFeedback(''); }} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"><MailPlus size={14}/> Ajouter un membre</button>
+            <button type="button" onClick={startCompose} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#0b5c46] px-3 text-xs font-semibold text-white hover:bg-[#064b38]"><MessageSquarePlus size={15}/> Nouvelle discussion</button>
+            {onExit && <button type="button" onClick={onExit} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50" aria-label="Fermer le support et revenir à l’application"><X size={14}/> Fermer le support</button>}
+          </div>
+        </header>
+      )}
 
       {inviteOpen && (
         <div className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
@@ -272,8 +290,71 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
 
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</p>}
 
-      <div className="grid min-h-0 flex-1 gap-3 overflow-hidden lg:grid-cols-[minmax(260px,350px)_minmax(0,1fr)]">
-        <aside className={(selectedId || composeOpen ? 'hidden lg:flex' : 'flex') + ' h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm'}>
+      {selectedId ? (
+        <div className="min-h-0 flex-1 overflow-hidden bg-white">
+          <SupportThread
+            key={selectedId}
+            user={user}
+            conversationId={selectedId}
+            conversation={selected}
+            adminMode
+            adminFullscreen
+            apiOverride={api}
+            onBack={backToList}
+            onConversationUpdated={onConversationUpdated}
+            adminHeaderAddon={(
+              <>
+                <label className="flex min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5">
+                  <img src={selected?.supportAgentAvatar || getSupportAgent(selectedId).avatar} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover"/>
+                  <span className="min-w-0"><span className="block text-[9px] font-semibold text-slate-500">Conseiller attribué</span><select aria-label="Conseiller attribué" value={selected?.supportAgentId || getSupportAgent(selectedId).id} onChange={(event) => void assignSupportAgent(event.target.value)} disabled={assignmentLoading} className="max-w-[170px] bg-transparent text-[11px] font-semibold text-slate-800 outline-none disabled:opacity-60">{SUPPORT_AGENTS.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></span>
+                </label>
+                <button type="button" onClick={() => void toggleConversationStatus()} disabled={statusLoading} className={'inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-[11px] font-semibold transition disabled:opacity-50 ' + (selected?.status === 'closed' ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'bg-rose-50 text-rose-700 hover:bg-rose-100')}>{statusLoading ? <Loader2 size={14} className="animate-spin"/> : selected?.status === 'closed' ? <RefreshCw size={14}/> : <X size={14}/>} {selected?.status === 'closed' ? 'Réouvrir' : 'Clôturer'}</button>
+              </>
+            )}
+          />
+        </div>
+      ) : composeOpen ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+          {recipient ? (
+            <SupportThread
+              key={'new-to-' + recipient.id}
+              user={user}
+              targetUser={recipient}
+              supportAgentId={assignedAgentId}
+              adminMode
+              adminFullscreen
+              apiOverride={api}
+              autoFocusReply
+              onBack={backToList}
+              onConversationCreated={onCreated}
+              onConversationUpdated={onConversationUpdated}
+              adminHeaderAddon={(
+                <label className="flex min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5">
+                  <img src={SUPPORT_AGENTS.find((agent) => agent.id === assignedAgentId)?.avatar || SUPPORT_AGENTS[0].avatar} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover"/>
+                  <span className="min-w-0"><span className="block text-[9px] font-semibold text-slate-500">Conseiller attribué</span><select aria-label="Conseiller attribué" value={assignedAgentId} onChange={(event) => setAssignedAgentId(event.target.value)} className="max-w-[170px] bg-transparent text-[11px] font-semibold text-slate-800 outline-none">{SUPPORT_AGENTS.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></span>
+                </label>
+              )}
+            />
+          ) : (
+            <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <header className="flex shrink-0 items-center gap-3 border-b border-slate-100 px-3 py-3 sm:px-4">
+                <button type="button" onClick={backToList} aria-label="Retour aux conversations" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50"><ArrowLeft size={19}/></button>
+                <div className="min-w-0 flex-1"><h2 className="text-sm font-bold text-slate-900">Nouvelle discussion</h2><p className="text-[11px] text-slate-500">Choisir un utilisateur Pata</p></div>
+              </header>
+              <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+                <form onSubmit={findRecipient} className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-[#f8faf8] p-4">
+                  <label htmlFor="support-recipient-email" className="block text-xs font-semibold text-slate-800">Nom ou adresse e-mail du client</label>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row"><input id="support-recipient-email" type="search" required minLength={2} value={recipientEmail} onChange={(event) => { setRecipientEmail(event.target.value); setRecipient(null); setRecipientResults([]); }} placeholder="Rechercher un nom ou un e-mail…" className="h-11 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#0b5c46]"/><button type="submit" disabled={recipientLoading || recipientEmail.trim().length < 2} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-xs font-semibold text-white disabled:opacity-50">{recipientLoading ? <Loader2 size={15} className="animate-spin"/> : <Search size={15}/>} Rechercher</button></div>
+                  <p className="mt-2 text-[10px] text-slate-500">Tu peux rechercher avec le nom, le prénom ou l’adresse e-mail. Seuls les comptes correspondants sont affichés.</p>
+                </form>
+                {recipientResults.length > 0 && <div className="mx-auto mt-3 max-w-xl space-y-2" aria-label="Résultats de recherche">{recipientResults.map((person) => <button key={person.id} type="button" onClick={() => setRecipient(person)} className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-[#b9d9c5] hover:bg-[#f5faf6]">{person.photoURL ? <img src={person.photoURL} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover"/> : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#edf4ef] text-sm font-bold text-[#0b5c46]">{String(person.displayName || 'U').trim().slice(0,1).toUpperCase()}</span>}<span className="min-w-0 flex-1"><strong className="block truncate text-sm text-slate-900">{person.displayName}</strong><span className="block truncate text-xs text-slate-500">{person.email || 'Adresse e-mail non renseignée'}</span></span><Check size={18} className="text-[#0b684c]"/></button>)}</div>}
+              </div>
+            </section>
+          )}
+        </div>
+      ) : (
+        <div className="grid min-h-0 flex-1 gap-3 overflow-hidden lg:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
+        <aside className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-100 p-3">
             <div className="relative"><Search size={15} className="absolute left-3 top-2.5 text-slate-400"/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un client…" aria-label="Rechercher une conversation" className="h-9 w-full rounded-lg border border-slate-200 pl-9 pr-3 text-xs outline-none focus:border-[#0b5c46]"/></div>
             <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">{[['open','Ouvertes'],['waiting','À traiter'],['replied','Répondues'],['all','Toutes']].map(([id, label]) => <button key={id} type="button" onClick={() => setFilter(id)} aria-pressed={filter === id} className={'rounded-lg px-1.5 py-2 text-[10px] font-semibold ' + (filter === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>{label}</button>)}</div>
@@ -293,61 +374,13 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
           </div>
           <div className="border-t border-slate-100 px-3 py-2.5"><button type="button" onClick={() => load()} disabled={loading} className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 disabled:opacity-50"><RefreshCw size={14} className={loading ? 'animate-spin' : ''}/> Actualiser</button></div>
         </aside>
-
-        <div className={(selectedId || composeOpen ? 'flex' : 'hidden lg:flex') + ' h-full min-h-0 min-w-0 flex-col'}>
-          {composeOpen ? (
-            <section className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <header className="flex items-center gap-3 border-b border-slate-100 px-3 py-3 sm:px-4"><div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]"><UserRound size={18}/></div><div className="min-w-0 flex-1"><h2 className="text-sm font-bold text-slate-900">Nouvelle conversation</h2><p className="text-[11px] text-slate-500">Écrire directement à un utilisateur Pata</p></div><button type="button" onClick={backToList} aria-label="Fermer la nouvelle conversation" className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-[10px] font-semibold text-slate-600 hover:bg-slate-50"><X size={14}/> Fermer</button></header>
-              <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-                <form onSubmit={findRecipient} className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-[#f8faf8] p-4">
-                  <label htmlFor="support-recipient-email" className="block text-xs font-semibold text-slate-800">Nom ou adresse e-mail du client</label>
-                  <div className="mt-2 flex flex-col gap-2 sm:flex-row"><input id="support-recipient-email" type="search" required minLength={2} value={recipientEmail} onChange={(event) => { setRecipientEmail(event.target.value); setRecipient(null); setRecipientResults([]); }} placeholder="Rechercher un nom ou un e-mail…" className="h-11 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#0b5c46]"/><button type="submit" disabled={recipientLoading || recipientEmail.trim().length < 2} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-xs font-semibold text-white disabled:opacity-50">{recipientLoading ? <Loader2 size={15} className="animate-spin"/> : <Search size={15}/>} Rechercher</button></div>
-                  <p className="mt-2 text-[10px] text-slate-500">Tu peux rechercher avec le nom, le prénom ou l’adresse e-mail. Seuls les comptes correspondants sont affichés.</p>
-                </form>
-                {recipientResults.length > 0 && !recipient && <div className="mx-auto mt-3 max-w-lg space-y-2" aria-label="Résultats de recherche">{recipientResults.map((person) => <button key={person.id} type="button" onClick={() => setRecipient(person)} className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-[#b9d9c5] hover:bg-[#f5faf6]">{person.photoURL ? <img src={person.photoURL} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover"/> : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#edf4ef] text-sm font-bold text-[#0b5c46]">{String(person.displayName || 'U').trim().slice(0,1).toUpperCase()}</span>}<span className="min-w-0 flex-1"><strong className="block truncate text-sm text-slate-900">{person.displayName}</strong><span className="block truncate text-xs text-slate-500">{person.email || 'Adresse e-mail non renseignée'}</span></span><CheckCheck size={18} className="text-[#0b684c]"/></button>)}</div>}
-                {recipient && <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-[#c9e1d0] bg-[#f0f7f2] p-4"><div className="flex items-center gap-3">{recipient.photoURL ? <img src={recipient.photoURL} alt={recipient.displayName} className="h-11 w-11 shrink-0 rounded-full object-cover"/> : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-sm font-bold text-[#0b5c46]">{String(recipient.displayName || 'U').trim().slice(0,1).toUpperCase()}</span>}<div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-slate-900">{recipient.displayName}</p><p className="truncate text-xs text-slate-600">{recipient.email}</p></div><CheckCheck size={19} className="text-[#0b684c]"/></div><p className="mt-3 text-xs leading-5 text-slate-600">Le message sera enregistré dans sa conversation Pata et il recevra une notification.</p><button type="button" onClick={() => { setRecipient(null); }} className="mt-3 text-[11px] font-semibold text-[#0b5c46] underline">Changer d’utilisateur</button></div>}
-                {recipient && <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-slate-200 bg-white p-3"><p className="mb-2 text-xs font-semibold text-slate-800">Choisir le conseiller qui prendra cette discussion</p><div className="grid grid-cols-3 gap-2">{SUPPORT_AGENTS.map((agent) => <button key={agent.id} type="button" onClick={() => setAssignedAgentId(agent.id)} aria-pressed={assignedAgentId === agent.id} className={'flex min-w-0 flex-col items-center gap-1 rounded-xl border p-2 text-center ' + (assignedAgentId === agent.id ? 'border-[#0b7657] bg-[#eff7f1]' : 'border-slate-200 bg-white')}><img src={agent.avatar} alt={agent.name} className="h-10 w-10 rounded-full object-cover"/><strong className="text-[10px] text-slate-800">{agent.name}</strong><span className="text-[9px] text-slate-500">{agent.role}</span></button>)}</div></div>}
-                {recipient && <div className="mx-auto mt-3 h-[68vh] min-h-[360px] max-h-[680px] max-w-lg overflow-hidden rounded-2xl"><SupportThread key={'new-to-' + recipient.id} user={user} targetUser={recipient} supportAgentId={assignedAgentId} adminMode apiOverride={api} autoFocusReply onBack={backToList} onConversationCreated={onCreated} onConversationUpdated={onConversationUpdated}/></div>}
-              </div>
-            </section>
-          ) : selectedId ? (
-            <section className="flex h-full min-h-0 flex-1 flex-col">
-              <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
-                                <div className="relative min-w-0 flex-1">
-                  <button type="button" onClick={() => setAgentPickerOpen((value) => !value)} aria-expanded={agentPickerOpen} aria-label="Choisir un conseiller avec sa photo" disabled={assignmentLoading} className="flex min-h-10 max-w-full items-center gap-2 rounded-xl px-1.5 py-1 text-left transition hover:bg-slate-50 disabled:opacity-60">
-                    <img src={selected?.supportAgentAvatar || getSupportAgent(selectedId).avatar} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-white shadow-sm"/>
-                    <span className="min-w-0"><span className="block text-[9px] font-semibold text-slate-500">Conseiller attribué</span><strong className="block max-w-[145px] truncate text-xs text-slate-800">{selected?.supportAgentName || getSupportAgent(selectedId).name}</strong></span>
-                    <ChevronDown size={15} className="shrink-0 text-slate-400"/>
-                  </button>
-                  {agentPickerOpen && (
-                    <div className="absolute left-0 top-[calc(100%+8px)] z-40 w-[min(270px,calc(100vw-32px))] max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl">
-                      <p className="px-2 pb-2 pt-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">Choisir un conseiller</p>
-                      <div className="space-y-1">
-                        {SUPPORT_AGENTS.map((agent) => {
-                          const isAssigned = (selected?.supportAgentId || getSupportAgent(selectedId).id) === agent.id;
-                          return (
-                            <button key={agent.id} type="button" onClick={() => void assignSupportAgent(agent.id)} disabled={assignmentLoading} aria-pressed={isAssigned} className={'flex w-full items-center gap-3 rounded-xl p-2 text-left transition ' + (isAssigned ? 'bg-[#eff7f1] ring-1 ring-[#b9d9c5]' : 'hover:bg-slate-50')}>
-                              <img src={agent.avatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover"/>
-                              <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-slate-900">{agent.name}</strong><span className="mt-0.5 block truncate text-[10px] text-slate-500">{agent.role}</span></span>
-                              {isAssigned && <Check size={16} className="shrink-0 text-[#0b684c]"/>}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div><div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-                  <span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (selected?.status === 'closed' ? 'bg-slate-100 text-slate-600' : 'bg-[#eef7f0] text-[#0b684c]')}>{selected?.status === 'closed' ? 'Clôturée' : 'Ouverte'}</span>
-                  <button type="button" onClick={backToList} title="Fermer l’affichage de cette conversation" aria-label="Fermer la conversation et revenir à la liste" className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-[10px] font-semibold text-slate-600 transition-colors hover:bg-slate-50"><X size={14}/> Fermer</button>
-                </div>
-              </div>
-              <SupportThread key={selectedId} user={user} conversationId={selectedId} conversation={selected} adminMode apiOverride={api} onBack={backToList} onConversationUpdated={onConversationUpdated}/>
-            </section>
-          ) : (
-            <div className="grid h-full min-h-0 flex-1 place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center"><div><LifeBuoy size={34} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Choisis une conversation</p><p className="mt-1 text-xs text-slate-500">Les messages et les pièces jointes s’afficheront ici.</p><button type="button" onClick={startCompose} className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-xs font-semibold text-white"><MessageSquarePlus size={15}/> Écrire à un utilisateur</button></div></div>
-          )}
+          <div className="hidden min-h-0 flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center lg:flex">
+            <LifeBuoy size={34} className="mx-auto text-slate-300"/>
+            <p className="mt-4 text-sm font-semibold text-slate-700">Choisis une conversation</p>
+            <p className="mt-1 text-xs text-slate-500">Les messages et les pièces jointes s’afficheront ici.</p>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

@@ -13,6 +13,14 @@ const formatTime = (value) => {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
 
+const timestampMillis = (value) => {
+  if (typeof value === 'number') return value;
+  if (value && typeof value.toMillis === 'function') return value.toMillis();
+  if (value && typeof value.seconds === 'number') return value.seconds * 1000 + (Number(value.nanoseconds) || 0) / 1e6;
+  const parsed = Date.parse(value || '');
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 function ChatAvatar({ src, name, className = 'h-9 w-9' }) {
   if (src) return <img src={src} alt={name || 'Photo de profil'} loading="lazy" className={className + ' shrink-0 rounded-full border border-white/80 object-cover shadow-sm'}/>;
   return <span aria-label={name || 'Utilisateur'} className={className + ' flex shrink-0 items-center justify-center rounded-full border border-white/80 bg-[#eaf4ed] text-xs font-bold text-[#075b43] shadow-sm'}>{String(name || 'U').trim().slice(0, 1).toUpperCase()}</span>;
@@ -64,7 +72,7 @@ async function uploadSupportFile(file) {
   };
 }
 
-export function SupportThread({ user, conversationId = '', conversation = null, targetUser = null, supportAgentId = '', adminMode = false, apiOverride = null, autoFocusReply = false, onBack = null, onConversationCreated, onConversationUpdated }) {
+export function SupportThread({ user, conversationId = '', conversation = null, targetUser = null, supportAgentId = '', adminMode = false, adminFullscreen = false, adminHeaderAddon = null, apiOverride = null, autoFocusReply = false, onBack = null, onConversationCreated, onConversationUpdated }) {
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -130,11 +138,18 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
         query.set('afterCreatedAt', cursor.timestamp);
       }
       const result = await api('support/messages?' + query.toString());
+      const counterpartSeenAt = adminMode ? result.conversation?.lastSeenByUserAt : result.conversation?.lastSeenByAdminAt;
+      const counterpartSeenMillis = timestampMillis(counterpartSeenAt);
+      const ownRole = adminMode ? 'admin' : 'user';
       setMessages((current) => {
-        if (result.reset || initial) return result.messages || [];
-        const byId = new Map(current.map((item) => [item.id, item]));
+        const byId = new Map((result.reset || initial ? [] : current).map((item) => [item.id, item]));
         (result.messages || []).forEach((item) => byId.set(item.id, item));
-        return [...byId.values()].sort((a, b) => Date.parse(a.createdAt || 0) - Date.parse(b.createdAt || 0));
+        return [...byId.values()]
+          .map((message) => message.senderRole === ownRole && !message.readAt
+            && counterpartSeenMillis > 0 && counterpartSeenMillis >= timestampMillis(message.createdAt)
+            ? { ...message, readAt: counterpartSeenAt }
+            : message)
+          .sort((a, b) => Date.parse(a.createdAt || 0) - Date.parse(b.createdAt || 0));
       });
       if (result.cursorMode !== 'after') setHasMoreBefore(result.hasMoreBefore === true);
       if (result.lastMessageId && result.lastMessageCursor && result.cursorMode !== 'before') {
@@ -147,7 +162,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     } finally {
       setLoading(false);
     }
-  }, [api, conversationId, cursor.id, cursor.timestamp, onConversationUpdated]);
+  }, [adminMode, api, conversationId, cursor.id, cursor.timestamp, onConversationUpdated]);
 
   const loadOlderMessages = useCallback(async () => {
     if (!conversationId || !hasMoreBefore || loadingOlder || !messages.length) return;
@@ -166,10 +181,18 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
         beforeCreatedAt: oldest.cursor,
       });
       const result = await api('support/messages?' + query.toString());
+      const counterpartSeenAt = adminMode ? result.conversation?.lastSeenByUserAt : result.conversation?.lastSeenByAdminAt;
+      const counterpartSeenMillis = timestampMillis(counterpartSeenAt);
+      const ownRole = adminMode ? 'admin' : 'user';
       setMessages((current) => {
         const byId = new Map(current.map((item) => [item.id, item]));
         (result.messages || []).forEach((item) => byId.set(item.id, item));
-        return [...byId.values()].sort((a, b) => Date.parse(a.createdAt || 0) - Date.parse(b.createdAt || 0));
+        return [...byId.values()]
+          .map((message) => message.senderRole === ownRole && !message.readAt
+            && counterpartSeenMillis > 0 && counterpartSeenMillis >= timestampMillis(message.createdAt)
+            ? { ...message, readAt: counterpartSeenAt }
+            : message)
+          .sort((a, b) => Date.parse(a.createdAt || 0) - Date.parse(b.createdAt || 0));
       });
       setHasMoreBefore(result.hasMoreBefore === true);
     } catch (olderError) {
@@ -178,7 +201,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     } finally {
       setLoadingOlder(false);
     }
-  }, [api, conversationId, hasMoreBefore, loadingOlder, messages]);
+  }, [adminMode, api, conversationId, hasMoreBefore, loadingOlder, messages]);
 
   useEffect(() => {
     setMessages([]);
@@ -464,8 +487,8 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const messageCount = useMemo(() => messages.length, [messages.length]);
 
   return (
-    <section className="pata-support-thread flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white md:min-h-0 md:rounded-2xl md:border md:border-slate-200 md:shadow-sm">
-      <header className="pata-chat-header relative flex shrink-0 items-center gap-3 border-b border-slate-100 bg-white px-3 py-3 sm:px-4">
+    <section className={'pata-support-thread flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white ' + (adminFullscreen ? 'min-h-0' : 'md:min-h-0 md:rounded-2xl md:border md:border-slate-200 md:shadow-sm')}>
+      <header className="pata-chat-header relative flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-100 bg-white px-3 py-3 sm:gap-3 sm:px-4">
         {onBack && <button type="button" onClick={onBack} aria-label="Retour aux conversations" className="pata-chat-back flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors hover:bg-slate-50 active:bg-emerald-50"><ArrowLeft size={21}/></button>}
         {adminMode ? (
           <ChatAvatar src={userPhotoURL} name={targetUser?.displayName || conversation?.userName || 'Utilisateur'} className="h-11 w-11"/>
@@ -482,6 +505,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
           </button>
         )}
         {adminMode && conversation?.status && <span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (conversation.status === 'closed' ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-700')}>{conversation.status === 'closed' ? 'Clôturée' : 'Ouverte'}</span>}
+        {adminMode && adminHeaderAddon && <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-2 sm:ml-auto sm:w-auto sm:border-0 sm:pt-0">{adminHeaderAddon}</div>}
         {wallpaperPickerOpen && !adminMode && (
           <div className="pata-wallpaper-picker absolute right-2 top-[calc(100%-2px)] z-30 w-[min(290px,calc(100vw-24px))] rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">
             <div className="mb-2 flex items-center justify-between gap-2">

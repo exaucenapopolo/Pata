@@ -11738,6 +11738,8 @@ function serializeSupportConversation(document) {
     lastMessageAt: supportTimestamp(data.lastMessageAt || data.updatedAt),
     createdAt: supportTimestamp(data.createdAt),
     updatedAt: supportTimestamp(data.updatedAt),
+    lastSeenByAdminAt: supportTimestamp(data.lastSeenByAdminAt),
+    lastSeenByUserAt: supportTimestamp(data.lastSeenByUserAt),
     unreadForAdmin: data.unreadForAdmin === true,
     unreadForUser: data.unreadForUser === true,
     messageCount: Math.max(0, Number(data.messageCount) || 0),
@@ -11937,9 +11939,20 @@ async function handleSupportMessages(request) {
       ...(writes > 0 ? { [adminMode ? 'lastSeenByAdminAt' : 'lastSeenByUserAt']: now } : {}),
     };
 
+    const timestampMillis = (value) => {
+      if (value && typeof value.toMillis === 'function') return value.toMillis();
+      if (value && typeof value.seconds === 'number') return value.seconds * 1000 + (Number(value.nanoseconds) || 0) / 1e6;
+      if (typeof value === 'number') return value;
+      const parsed = Date.parse(value || '');
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const counterpartSeenAt = adminMode ? conversation.lastSeenByUserAt : conversation.lastSeenByAdminAt;
+    const counterpartSeenMillis = timestampMillis(counterpartSeenAt);
     const messages = docs.map((document) => {
       const data = document.data() || {};
       const createdAt = data.createdAt;
+      const readAtFromConversation = counterpartSeenMillis > 0 && counterpartSeenMillis >= timestampMillis(createdAt)
+        ? counterpartSeenAt : null;
       return {
         id: document.id,
         senderUid: String(data.senderUid || ''),
@@ -11963,7 +11976,7 @@ async function handleSupportMessages(request) {
         createdAt: supportTimestamp(createdAt),
         deliveredAt: supportTimestamp(data.deliveredAt),
         notificationSentAt: supportTimestamp(data.notificationSentAt),
-        readAt: supportTimestamp(data.readAt),
+        readAt: supportTimestamp(data.readAt || readAtFromConversation),
         cursor: createdAt?.seconds != null && createdAt?.nanoseconds != null
           ? String(createdAt.seconds) + ':' + String(createdAt.nanoseconds) : '',
       };

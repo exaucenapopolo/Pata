@@ -62,21 +62,30 @@ test('la progression de navigation reste animée sans masquer ni bloquer les pag
   assert.match(styles, /\.pata-route-progress \{[^}]*pointer-events:\s*none/);
 });
 
-test('l’espace équipe du support est construit en plein écran avec une liste et un fil extensibles', () => {
+test('la liste du support reste séparée des conversations affichées en plein écran', () => {
   const page = read('src/app/support/page.js');
   const inbox = read('src/components/admin/AdminSupportInbox.jsx');
+  const thread = read('src/components/support/SupportThread.jsx');
   assert.match(page, /pata-support-page flex h-\[100dvh\]/);
   assert.match(inbox, /pata-admin-support-inbox flex h-full min-h-0 flex-col/);
-  assert.match(inbox, /grid min-h-0 flex-1 gap-3 overflow-hidden/);
-  assert.match(inbox, /Conversations clients/);
+  assert.match(inbox, /Nombre de conversations non lues/);
+  assert.match(inbox, /!selectedId && !composeOpen/);
+  assert.match(inbox, /adminFullscreen/);
+  assert.match(thread, /adminFullscreen \\? 'min-h-0'/);
 });
 
-test('le support a des boutons séparés pour fermer la vue et quitter le module', () => {
+test('le retour et le statut de discussion sont distincts de la fermeture du module support', () => {
   const inbox = read('src/components/admin/AdminSupportInbox.jsx');
   const page = read('src/app/support/page.js');
-  assert.match(inbox, /title="Fermer l’affichage de cette conversation"/);
+  const api = read('src/app/api/[...path]/route.js');
+  assert.match(inbox, /onBack=\{backToList\}/);
   assert.match(inbox, /Fermer le support/);
+  assert.match(inbox, /Clôturer/);
+  assert.match(inbox, /Réouvrir/);
+  assert.match(api, /'support\/close': \\{ POST: handleSupportClose \\}/);
+  assert.match(api, /'support\/reopen': \\{ POST: handleSupportReopen \\}/);
   assert.match(page, /router\.back\(\)/);
+  assert.doesNotMatch(inbox, /title="Fermer l’affichage de cette conversation"/);
   assert.doesNotMatch(inbox, /else if \(!selectedId && next\[0\]\)/);
 });
 
@@ -97,4 +106,15 @@ test('la reformulation locale offre un aperçu modifiable avant validation', () 
   assert.match(thread, /Utiliser cette version/);
   assert.match(thread, /reformulateSupportMessage/);
   assert.match(helper, /SUPPORT_REWRITE_OPTIONS/);
+});
+
+test('les accusés de lecture se synchronisent même lorsque le fil ne reçoit aucun nouveau message', () => {
+  const thread = read('src/components/support/SupportThread.jsx');
+  const api = read('src/app/api/[...path]/route.js');
+  assert.match(thread, /counterpartSeenAt/);
+  assert.match(thread, /counterpartSeenMillis >= timestampMillis\(message\.createdAt\)/);
+  assert.match(api, /lastSeenByAdminAt: supportTimestamp\(data\.lastSeenByAdminAt\)/);
+  assert.match(api, /lastSeenByUserAt: supportTimestamp\(data\.lastSeenByUserAt\)/);
+  assert.match(api, /counterpartSeenMillis >= timestampMillis\(createdAt\)/);
+  assert.match(api, /supportTimestamp\(data\.readAt \|\| readAtFromConversation\)/);
 });
