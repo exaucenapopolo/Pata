@@ -1,11 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, CheckCheck, FileText, Loader2, MoreVertical, Paperclip, Palette, Reply, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, FileText, Loader2, MoreVertical, Paperclip, Palette, Reply, Send, Trash2, X } from 'lucide-react';
 import { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { SUPPORT_ATTACHMENT_MAX_BYTES, SUPPORT_ATTACHMENT_MAX_COUNT } from '@/lib/support/policy.mjs';
 import { getSupportAgent, SUPPORT_AGENTS, SUPPORT_WALLPAPERS } from '@/lib/support/agents.mjs';
-import { reformulateSupportMessage, SUPPORT_REWRITE_OPTIONS } from '@/lib/support/localRewriter.mjs';
 
 const formatTime = (value) => {
   if (!value) return '';
@@ -79,9 +78,6 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const [replyTo, setReplyTo] = useState(null);
   const [messageActionsId, setMessageActionsId] = useState('');
   const [deletingMessageId, setDeletingMessageId] = useState('');
-  const [rewriteOpen, setRewriteOpen] = useState(false);
-  const [rewriteStyle, setRewriteStyle] = useState('professional');
-  const [rewritePreview, setRewritePreview] = useState('');
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(Boolean(conversationId));
@@ -209,8 +205,6 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     setMessageActionsId('');
     setText('');
     setAttachments([]);
-    setRewriteOpen(false);
-    setRewritePreview('');
     if (pressTimerRef.current) window.clearTimeout(pressTimerRef.current);
     pointerStartRef.current = null;
     pendingMessageIdRef.current = '';
@@ -296,27 +290,6 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     return () => document.removeEventListener('keydown', closeOnEscape);
   }, [wallpaperPickerOpen]);
 
-
-  const openLocalRewrite = () => {
-    if (!text.trim()) return;
-    setRewriteStyle('professional');
-    setRewritePreview(reformulateSupportMessage(text, 'professional'));
-    setRewriteOpen(true);
-    setError('');
-  };
-
-  const applyLocalRewrite = () => {
-    const clean = String(rewritePreview || '').trim();
-    if (!clean) return;
-    setText(clean);
-    setRewriteOpen(false);
-    window.requestAnimationFrame(() => messageInputRef.current?.focus());
-  };
-
-  const selectRewriteStyle = (style) => {
-    setRewriteStyle(style);
-    setRewritePreview(reformulateSupportMessage(text, style));
-  };
 
   const selectWallpaper = (wallpaperId) => {
     setWallpaper(wallpaperId);
@@ -451,8 +424,6 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
       setAttachments([]);
       setReplyTo(null);
       setMessageActionsId('');
-      setRewriteOpen(false);
-      setRewritePreview('');
       if (!conversationId && result.conversation?.id) {
         if (!adminMode && user?.uid) {
           try {
@@ -635,41 +606,6 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
             <p className="truncate text-[11px] text-slate-600">{replyTo.text}</p>
           </div>
           <button type="button" onClick={() => setReplyTo(null)} aria-label="Annuler la réponse" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-white"><X size={15}/></button>
-        </div>
-      )}
-      {adminMode && (
-        <div className="relative z-20 shrink-0 border-t border-slate-100 bg-white px-3 pt-2 sm:px-4">
-          <div className="flex justify-end">
-            <button type="button" onClick={() => rewriteOpen ? setRewriteOpen(false) : openLocalRewrite()} disabled={!text.trim()} aria-expanded={rewriteOpen} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#c9e1d0] bg-[#f2f8f4] px-3 text-[11px] font-semibold text-[#0b684c] transition hover:bg-[#e7f3eb] disabled:opacity-40">
-              <Sparkles size={14}/> Reformuler
-            </button>
-          </div>
-          {rewriteOpen && (
-            <div className="mb-2 rounded-2xl border border-[#c9e1d0] bg-white p-3 shadow-lg">
-              <div className="mb-2 flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-800">Assistant d’écriture Pata</p>
-                  <p className="mt-0.5 text-[10px] text-slate-500">Réécriture guidée par les règles du support Pata · sans ajout de délais ni de statuts</p>
-                </div>
-                <button type="button" onClick={() => setRewriteOpen(false)} aria-label="Fermer l’assistant de reformulation" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100"><X size={15}/></button>
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {SUPPORT_REWRITE_OPTIONS.map((option) => (
-                  <button key={option.id} type="button" onClick={() => selectRewriteStyle(option.id)} aria-pressed={rewriteStyle === option.id} className={'min-h-8 rounded-lg border px-1.5 py-1 text-[9px] font-semibold transition ' + (rewriteStyle === option.id ? 'border-[#0b7657] bg-[#eff7f1] text-[#075b43]' : 'border-slate-200 text-slate-600 hover:bg-slate-50')}>
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-              <label className="mt-2 block">
-                <span className="mb-1 block text-[10px] font-semibold text-slate-600">Aperçu modifiable avant l’envoi</span>
-                <textarea value={rewritePreview} onChange={(event) => setRewritePreview(event.target.value)} rows={3} maxLength={3000} className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs leading-5 text-slate-800 outline-none focus:border-[#0b7657]"/>
-              </label>
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <span className="text-[9px] text-slate-400">Le texte original reste dans le brouillon jusqu’à validation.</span>
-                <button type="button" onClick={applyLocalRewrite} disabled={!rewritePreview.trim()} className="h-9 shrink-0 rounded-full bg-[#075b43] px-3 text-[10px] font-semibold text-white disabled:opacity-40">Utiliser cette version</button>
-              </div>
-            </div>
-          )}
         </div>
       )}
       <form onSubmit={send} className="pata-chat-composer flex shrink-0 items-end gap-2 border-t border-slate-100 bg-white px-3 py-2.5 sm:px-4">
