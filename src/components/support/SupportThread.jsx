@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, CheckCheck, FileText, Loader2, Paperclip, Palette, Send, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, FileText, Loader2, Paperclip, Palette, Send, X } from 'lucide-react';
 import { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { SUPPORT_ATTACHMENT_MAX_BYTES, SUPPORT_ATTACHMENT_MAX_COUNT } from '@/lib/support/policy.mjs';
 import { getSupportAgent, SUPPORT_AGENTS, SUPPORT_WALLPAPERS } from '@/lib/support/agents.mjs';
@@ -11,6 +11,11 @@ const formatTime = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
+
+function ChatAvatar({ src, name, className = 'h-9 w-9' }) {
+  if (src) return <img src={src} alt={name || 'Photo de profil'} loading="lazy" className={className + ' shrink-0 rounded-full border border-white/80 object-cover shadow-sm'}/>;
+  return <span aria-label={name || 'Utilisateur'} className={className + ' flex shrink-0 items-center justify-center rounded-full border border-white/80 bg-[#eaf4ed] text-xs font-bold text-[#075b43] shadow-sm'}>{String(name || 'U').trim().slice(0, 1).toUpperCase()}</span>;
+}
 
 const messageReceipt = (message, adminMode) => {
   if (message.readAt) return { label: (adminMode ? 'Lu par le client' : 'Lu par Pata') + ' · ' + formatTime(message.readAt), read: true };
@@ -58,7 +63,7 @@ async function uploadSupportFile(file) {
   };
 }
 
-export function SupportThread({ user, conversationId = '', conversation = null, targetUser = null, adminMode = false, apiOverride = null, autoFocusReply = false, onBack = null, onConversationCreated, onConversationUpdated }) {
+export function SupportThread({ user, conversationId = '', conversation = null, targetUser = null, supportAgentId = '', adminMode = false, apiOverride = null, autoFocusReply = false, onBack = null, onConversationCreated, onConversationUpdated }) {
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -79,7 +84,8 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const scrollRef = useRef(null);
   const preserveScrollRef = useRef(null);
   const conversationKey = conversationId || 'new';
-  const supportAgent = useMemo(() => getSupportAgent(conversationId || user?.uid || 'new-support'), [conversationId, user?.uid]);
+  const supportAgent = useMemo(() => SUPPORT_AGENTS.find((agent) => agent.id === (conversation?.supportAgentId || supportAgentId)) || getSupportAgent(conversationId || user?.uid || 'new-support'), [conversation?.supportAgentId, supportAgentId, conversationId, user?.uid]);
+  const userPhotoURL = conversation?.userPhotoURL || targetUser?.photoURL || user?.photoURL || '';
   const wallpaperStorageKey = useMemo(() => 'pata-support-wallpaper:v1:' + (user?.uid || 'guest') + ':' + (conversationId || 'new'), [conversationId, user?.uid]);
 
   const api = useCallback(async (path, method = 'GET', body = null) => {
@@ -287,6 +293,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
       const result = await api('support/messages', 'POST', {
         conversationId: conversationId || undefined,
         targetUserId: adminMode && !conversationId ? targetUser?.id : undefined,
+        supportAgentId: adminMode && !conversationId ? supportAgentId : undefined,
         clientMessageId: pendingMessageIdRef.current,
         text: cleanText,
         attachments,
@@ -324,31 +331,23 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const title = adminMode ? (targetUser?.displayName || conversation?.userName || 'Utilisateur Pata') : supportAgent.name;
   const subtitle = adminMode
     ? (targetUser?.email || conversation?.userEmail || 'Conversation avec un utilisateur')
-    : (adminOnline ? 'En ligne · Équipe Pata' : 'Équipe Pata · Nous te répondrons ici');
+    : 'Support client Pata';
 
   const messageCount = useMemo(() => messages.length, [messages.length]);
 
   return (
     <section className="pata-support-thread flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white md:min-h-0 md:rounded-2xl md:border md:border-slate-200 md:shadow-sm">
       <header className="pata-chat-header relative flex shrink-0 items-center gap-3 border-b border-slate-100 bg-white px-3 py-3 sm:px-4">
-        {onBack && <button type="button" onClick={onBack} aria-label="Retour aux conversations" className="pata-chat-back flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors active:bg-emerald-50 md:hidden"><ArrowLeft size={21}/></button>}
+        {onBack && <button type="button" onClick={onBack} aria-label="Retour aux conversations" className="pata-chat-back flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors hover:bg-slate-50 active:bg-emerald-50"><ArrowLeft size={21}/></button>}
         {adminMode ? (
-          <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]">
-            <ShieldCheck size={21}/>
-            <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500"/>
-          </div>
+          <ChatAvatar src={userPhotoURL} name={targetUser?.displayName || conversation?.userName || 'Utilisateur'} className="h-11 w-11"/>
         ) : (
-          <div className="pata-support-agent-stack shrink-0" aria-label="Équipe d'assistance Pata">
-            {SUPPORT_AGENTS.map((agent, index) => (
-              <img key={agent.id} src={agent.avatar} alt={agent.name} loading="lazy" style={{ zIndex: SUPPORT_AGENTS.length - index, marginLeft: index ? '-11px' : '0' }}/>
-            ))}
-            <span className={'pata-support-agent-presence ' + (adminOnline ? 'is-online' : '')}/>
-          </div>
+          <ChatAvatar src={supportAgent.avatar} name={supportAgent.name} className="h-11 w-11"/>
         )}
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-bold tracking-tight text-slate-900">{title}</h2>
           <p className="truncate text-xs text-slate-500">{subtitle}</p>
-          {!adminMode && <p className="mt-0.5 truncate text-[10px] text-slate-400">Amina · David · Esther · Équipe Pata</p>}
+          {!adminMode && <p className="mt-0.5 truncate text-[10px] font-medium text-[#0b684c]">{supportAgent.role} · Support Pata</p>}
         </div>
         {!adminMode && (
           <button type="button" onClick={() => setWallpaperPickerOpen((value) => !value)} aria-label="Choisir le fond de la conversation" aria-expanded={wallpaperPickerOpen} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 active:bg-emerald-50">
@@ -378,16 +377,11 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
       <div ref={scrollRef} data-wallpaper={adminMode ? 'savings' : wallpaper} className="pata-chat-wallpaper min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5">
         {!conversationId && !adminMode && (
           <div className="pata-chat-welcome mx-auto flex max-w-[90%] flex-col items-center gap-2 py-3 text-center">
-            <div className="mb-1 flex items-center justify-center">
-              {SUPPORT_AGENTS.map((agent, index) => (
-                <img key={agent.id} src={agent.avatar} alt={agent.name} loading="lazy" style={{ zIndex: SUPPORT_AGENTS.length - index, marginLeft: index ? '-13px' : '0' }}/>
-              ))}
-            </div>
-            <span className="rounded-full border border-emerald-900/10 bg-white/90 px-3 py-1 text-[10px] font-bold tracking-wide text-[#075b43] shadow-sm">ÉQUIPE PATA</span>
+            <ChatAvatar src={supportAgent.avatar} name={supportAgent.name} className="h-14 w-14"/>
+            <span className="rounded-full border border-emerald-900/10 bg-white/90 px-3 py-1 text-[10px] font-bold tracking-wide text-[#075b43] shadow-sm">SUPPORT PATA</span>
             <div className="pata-chat-bubble pata-chat-bubble-incoming rounded-[20px] rounded-tl-md px-4 py-3 text-left">
               <p className="text-sm font-semibold text-slate-800">Bonjour, bienvenue chez Pata.</p>
-              <p className="mt-1 text-[13px] leading-5 text-slate-600">{supportAgent.name} est ton interlocutrice. David et Esther font aussi partie de l’équipe qui suit les demandes.</p>
-              <p className="mt-1 text-[13px] leading-5 text-slate-600">{supportAgent.name} prend en charge cette discussion. Toute l’équipe Pata peut également te répondre ici.</p>
+              <p className="mt-1 text-[13px] leading-5 text-slate-600">{supportAgent.name} ({supportAgent.role.toLowerCase()}) prend en charge cette discussion. Tu peux lui écrire directement ici.</p>
             </div>
           </div>
         )}
@@ -401,10 +395,13 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
         {conversationId && !loading && !messageCount && <p className="py-8 text-center text-xs text-slate-500">Aucun message dans cette conversation.</p>}
         {messages.map((message) => {
           const own = adminMode ? message.senderRole === 'admin' : message.senderRole === 'user';
+          const senderName = message.senderName || (message.senderRole === 'admin' ? supportAgent.name : (conversation?.userName || targetUser?.displayName || 'Utilisateur'));
+          const senderPhotoURL = message.senderPhotoURL || (message.senderRole === 'admin' ? supportAgent.avatar : userPhotoURL);
           return (
-            <div key={message.id} className={'flex ' + (own ? 'justify-end' : 'justify-start')}>
-              <article className={'pata-chat-bubble max-w-[86%] rounded-[20px] px-3.5 py-2.5 sm:max-w-[78%] ' + (own ? 'pata-chat-bubble-own rounded-br-md bg-[#dff2e6] text-slate-900' : 'pata-chat-bubble-incoming rounded-bl-md border border-white/80 bg-white text-slate-800')}>
-                {adminMode && !own && <p className="mb-1 text-[10px] font-bold text-slate-500">{message.senderName || 'Utilisateur'}</p>}
+            <div key={message.id} className={'flex items-end gap-2 ' + (own ? 'justify-end' : 'justify-start')}>
+              {!own && <ChatAvatar src={senderPhotoURL} name={senderName}/>}
+              <article className={'pata-chat-bubble max-w-[82%] rounded-[20px] px-3.5 py-2.5 sm:max-w-[78%] ' + (own ? 'pata-chat-bubble-own rounded-br-md bg-[#dff2e6] text-slate-900' : 'pata-chat-bubble-incoming rounded-bl-md border border-white/80 bg-white text-slate-800')}>
+                {!own && <p className="mb-1 text-[10px] font-bold text-slate-500">{adminMode ? senderName : (supportAgent.name + ' · Support Pata')}</p>}
                 {message.text && <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.55]">{message.text}</p>}
                 {message.attachments?.length > 0 && (
                   <div className="mt-2 space-y-2">
@@ -424,6 +421,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
                   })()}
                 </div>
               </article>
+              {own && <ChatAvatar src={senderPhotoURL} name={senderName}/>}
             </div>
           );
         })}
