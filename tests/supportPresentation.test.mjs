@@ -71,7 +71,7 @@ test('la liste du support reste séparée des conversations affichées en plein 
   assert.match(inbox, /Nombre de conversations non lues/);
   assert.match(inbox, /!selectedId && !composeOpen/);
   assert.match(inbox, /adminFullscreen/);
-  assert.match(thread, /adminFullscreen \\? 'min-h-0'/);
+  assert.ok(thread.includes("adminFullscreen ? 'min-h-0'"));
 });
 
 test('le retour et le statut de discussion sont distincts de la fermeture du module support', () => {
