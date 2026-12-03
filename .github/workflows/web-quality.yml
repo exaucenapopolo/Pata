@@ -44,6 +44,8 @@ jobs:
         run: npm run test:notifications
       - name: Tester les conversations du support, les pièces jointes et les actions de réponse
         run: npm run test:support
+      - name: Vérifier la présentation mobile du support, ses fonds et les accès flottants
+        run: npm run test:support-presentation
       - name: Tester la saisie rapide et les expressions locales
         run: npm run test:quick-capture
       - name: Tester les sources de revenus disponibles dans Quick Capture

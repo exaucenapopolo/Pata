@@ -218,11 +218,11 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
   };
 
   return (
-    <section className={embedded ? 'space-y-3' : 'space-y-4'}>
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#dce9df] bg-white px-3 py-3 shadow-sm sm:px-4">
+    <section className={embedded ? 'pata-admin-support-inbox flex h-full min-h-0 flex-col gap-3' : 'space-y-4'}>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#dce9df] bg-white px-3 py-3 shadow-sm sm:px-4">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eaf4ed] text-[#075b43]"><MessageSquarePlus size={20}/></span>
-          <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#0b5c46]">PATA · ÉQUIPE</p><h1 className="truncate text-base font-bold text-slate-900 sm:text-lg">Boîte de réception</h1><p className="text-[11px] text-slate-500">Les demandes et réponses des utilisateurs, au même endroit</p></div>
+          <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#0b5c46]">PATA · ÉQUIPE</p><h1 className="truncate text-base font-bold text-slate-900 sm:text-lg">Support Pata</h1><p className="text-[11px] text-slate-500">Conversations de l’équipe avec les utilisateurs</p></div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#eef7f0] px-2.5 py-1.5 text-[10px] font-semibold text-[#0b684c]"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"/>Support actif</span>
@@ -231,7 +231,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
         </div>
       </header>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
         <div className="flex items-center gap-2 text-[11px] text-slate-600"><ShieldCheck size={15} className="text-[#0b5c46]"/>Accès limité aux conversations du support</div>
         <button type="button" onClick={() => { setInviteOpen((value) => !value); setInviteFeedback(''); }} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"><MailPlus size={14}/> Ajouter un membre</button>
         {inviteOpen && (
@@ -249,8 +249,8 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
 
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</p>}
 
-      <div className="grid min-h-[min(76dvh,820px)] gap-3 lg:grid-cols-[minmax(260px,350px)_minmax(0,1fr)]">
-        <aside className={(selectedId || composeOpen ? 'hidden lg:flex' : 'flex') + ' min-h-[65dvh] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm'}>
+      <div className="grid min-h-0 flex-1 gap-3 overflow-hidden lg:grid-cols-[minmax(260px,350px)_minmax(0,1fr)]">
+        <aside className={(selectedId || composeOpen ? 'hidden lg:flex' : 'flex') + ' h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm'}>
           <div className="border-b border-slate-100 p-3">
             <div className="relative"><Search size={15} className="absolute left-3 top-2.5 text-slate-400"/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un client…" aria-label="Rechercher une conversation" className="h-9 w-full rounded-lg border border-slate-200 pl-9 pr-3 text-xs outline-none focus:border-[#0b5c46]"/></div>
             <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">{[['open','Ouvertes'],['waiting','À traiter'],['replied','Répondues'],['all','Toutes']].map(([id, label]) => <button key={id} type="button" onClick={() => setFilter(id)} aria-pressed={filter === id} className={'rounded-lg px-1.5 py-2 text-[10px] font-semibold ' + (filter === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>{label}</button>)}</div>
@@ -270,9 +270,9 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
           <div className="border-t border-slate-100 px-3 py-2.5"><button type="button" onClick={() => load()} disabled={loading} className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 disabled:opacity-50"><RefreshCw size={14} className={loading ? 'animate-spin' : ''}/> Actualiser</button></div>
         </aside>
 
-        <div className={(selectedId || composeOpen ? 'block' : 'hidden lg:block') + ' min-w-0'}>
+        <div className={(selectedId || composeOpen ? 'flex' : 'hidden lg:flex') + ' h-full min-h-0 min-w-0 flex-col'}>
           {composeOpen ? (
-            <section className="flex min-h-[min(76dvh,820px)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <section className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <header className="flex items-center gap-3 border-b border-slate-100 px-3 py-3 sm:px-4"><button type="button" onClick={backToList} className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden" aria-label="Retour aux conversations"><ArrowLeft size={17}/></button><div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]"><UserRound size={18}/></div><div><h2 className="text-sm font-bold text-slate-900">Nouvelle conversation</h2><p className="text-[11px] text-slate-500">Écrire directement à un utilisateur Pata</p></div></header>
               <div className="flex-1 p-4 sm:p-6">
                 <form onSubmit={findRecipient} className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-[#f8faf8] p-4">
@@ -285,12 +285,12 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
               </div>
             </section>
           ) : selectedId ? (
-            <section className="flex min-h-[min(76dvh,820px)] flex-col">
+            <section className="flex h-full min-h-0 flex-1 flex-col">
               <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5"><div className="flex min-w-0 items-center gap-2"><button type="button" onClick={backToList} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden" aria-label="Retour à la liste"><ArrowLeft size={17}/></button><div className="min-w-0"><p className="truncate text-xs font-semibold text-slate-800">{selected?.userName || 'Utilisateur Pata'}</p><p className="truncate text-[10px] text-slate-500">{selected?.userEmail || 'Conversation client'}</p></div></div><div className="flex shrink-0 items-center gap-1.5"><span className={'hidden rounded-full px-2 py-1 text-[10px] font-semibold sm:inline-flex ' + (selected?.status === 'closed' ? 'bg-slate-100 text-slate-600' : 'bg-[#eef7f0] text-[#0b684c]')}>{selected?.status === 'closed' ? 'Clôturée' : 'Ouverte'}</span>{selected?.status === 'closed' ? <button type="button" onClick={reopenConversation} className="h-9 rounded-lg border border-[#c9e1d0] px-2.5 text-[10px] font-semibold text-[#0b684c] hover:bg-[#eff7f1]">Réouvrir</button> : <button type="button" onClick={closeConversation} className="h-9 rounded-lg border border-slate-200 px-2.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Clôturer</button>}</div></div>
               <SupportThread key={selectedId} user={user} conversationId={selectedId} conversation={selected} adminMode apiOverride={api} onConversationUpdated={onConversationUpdated}/>
             </section>
           ) : (
-            <div className="grid min-h-[min(76dvh,820px)] place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center"><div><LifeBuoy size={34} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Choisis une conversation</p><p className="mt-1 text-xs text-slate-500">Les messages et les pièces jointes s’afficheront ici.</p><button type="button" onClick={startCompose} className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-xs font-semibold text-white"><MessageSquarePlus size={15}/> Écrire à un utilisateur</button></div></div>
+            <div className="grid h-full min-h-0 flex-1 place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center"><div><LifeBuoy size={34} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Choisis une conversation</p><p className="mt-1 text-xs text-slate-500">Les messages et les pièces jointes s’afficheront ici.</p><button type="button" onClick={startCompose} className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-xs font-semibold text-white"><MessageSquarePlus size={15}/> Écrire à un utilisateur</button></div></div>
           )}
         </div>
       </div>

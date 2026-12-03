@@ -145,19 +145,26 @@ html.dark .pata-loading-orbit circle { stroke:#72c89b; }
   position: fixed;
   inset: 0;
   z-index: 1400;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgba(245, 248, 246, .97);
-  backdrop-filter: blur(7px);
-  -webkit-backdrop-filter: blur(7px);
+  display: block;
+  width: 100vw;
+  height: 100dvh;
+  min-height: 100dvh;
+  padding: 0;
+  overflow: hidden;
+  background: #f5f8f6;
+  isolation: isolate;
 }
 .pata-navigation-loading-overlay .pata-loading-screen {
-  width: min(100%, 520px);
-  min-height: 52vh;
-  border-radius: 24px;
+  display: grid;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
+  max-width: none;
+  border-radius: 0;
+  padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
 }
-html.dark .pata-navigation-loading-overlay { background: rgba(16, 26, 22, .97); }
+html.dark .pata-navigation-loading-overlay { background: #101a16; }
 
 /* Thin navigation progress line retained for older routes that still use it. */
 .pata-route-progress { position:fixed; top:0; left:0; z-index:1000; width:100%; height:3px; pointer-events:none; overflow:hidden; opacity:1; transition:opacity .18s ease; }
@@ -1115,4 +1122,86 @@ html.dark .pata-chat-composer .bg-slate-50 { background: #14221b !important; bor
 html.dark .pata-modal-sheet header button[aria-label="Fermer"] {
   background: #263b30 !important;
   color: #d4e3d8 !important;
+}
+
+
+/* Conversation themes: three quiet finance-inspired wallpapers, all using Pata's existing palette. */
+.pata-chat-wallpaper[data-wallpaper="savings"] {
+  background-color: #f1f7f2;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='136' height='136' viewBox='0 0 136 136'%3E%3Cg fill='none' stroke='%23075b43' stroke-opacity='.12' stroke-width='1.25'%3E%3Ccircle cx='24' cy='25' r='11'/%3E%3Ccircle cx='24' cy='25' r='6'/%3E%3Cpath d='M21 22h6m-6 6h6M81 15h35a5 5 0 0 1 5 5v24H81a7 7 0 0 1-7-7V22a7 7 0 0 1 7-7Z'/%3E%3Cpath d='M74 27h40m-28-6v5m9-5v5m9-5v5'/%3E%3Cpath d='M18 91c8-8 21-8 29 0m-24 4h19m-15 6h11m-8-16v-6m-7 4 7-7 7 7'/%3E%3Ccircle cx='102' cy='102' r='12'/%3E%3Ccircle cx='102' cy='102' r='6'/%3E%3Cpath d='M99 99h6m-6 6h6'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 136px 136px;
+}
+.pata-chat-wallpaper[data-wallpaper="wallet"] {
+  background-color: #f2f7f8;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='148' height='148' viewBox='0 0 148 148'%3E%3Cg fill='none' stroke='%23075b43' stroke-opacity='.115' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='14' y='19' width='48' height='33' rx='7'/%3E%3Cpath d='M14 28h48M46 36h16v11H46a5 5 0 0 1 0-11Z'/%3E%3Ccircle cx='51' cy='41.5' r='1.5'/%3E%3Crect x='88' y='18' width='43' height='27' rx='4' transform='rotate(8 88 18)'/%3E%3Cpath d='m98 28 20 3m-19 4 12 2'/%3E%3Ccircle cx='32' cy='111' r='13'/%3E%3Ccircle cx='32' cy='111' r='7'/%3E%3Cpath d='M29 108h6m-6 6h6M88 91h41v31H88zM96 99h25m-25 7h17'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 148px 148px;
+}
+.pata-chat-wallpaper[data-wallpaper="growth"] {
+  background-color: #f5f5ef;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='144' height='144' viewBox='0 0 144 144'%3E%3Cg fill='none' stroke='%23075b43' stroke-opacity='.11' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 49V18h43v31m-34-1V37h9v11m7 0V29h9v19'/%3E%3Cpath d='m20 37 11-9 9 4 13-13m-7 0h7v7'/%3E%3Ccircle cx='106' cy='33' r='14'/%3E%3Ccircle cx='106' cy='33' r='7'/%3E%3Cpath d='M103 30h6m-6 6h6M17 103c11-16 27-16 38 0-11 15-27 15-38 0Z'/%3E%3Cpath d='M43 103c-5-7-12-10-19-9m59 20h38m-38-9h27m-27-9h17'/%3E%3Cpath d='m88 83 7-8 7 8m-7-8v27'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 144px 144px;
+}
+.pata-support-agent-stack {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 78px;
+  height: 48px;
+  padding-left: 1px;
+}
+.pata-support-agent-stack img,
+.pata-chat-welcome > div img {
+  width: 39px;
+  height: 39px;
+  flex: 0 0 39px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #e5eee8;
+  box-shadow: 0 1px 5px rgba(14, 52, 31, .13);
+}
+.pata-support-agent-presence {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 11px;
+  height: 11px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #a5b3aa;
+}
+.pata-support-agent-presence.is-online { background: #16a36a; }
+.pata-chat-welcome > div img { width: 46px; height: 46px; flex-basis: 46px; }
+.pata-wallpaper-picker { animation: pata-wallpaper-pop .16s ease-out both; }
+.pata-wallpaper-option { min-width: 0; transition: border-color .16s ease, background .16s ease, transform .16s ease; }
+.pata-wallpaper-option:active { transform: scale(.97); }
+.pata-wallpaper-option.is-selected { background: #eff7f1; box-shadow: 0 0 0 1px rgba(7, 91, 67, .12); }
+.pata-wallpaper-preview { border: 1px solid rgba(7, 91, 67, .12); }
+@keyframes pata-wallpaper-pop {
+  from { opacity: 0; transform: translateY(-4px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+html.dark .pata-wallpaper-picker {
+  background: #18251f !important;
+  border-color: #365344 !important;
+}
+html.dark .pata-wallpaper-picker .text-slate-800,
+html.dark .pata-wallpaper-picker .text-slate-700 { color: #e7f0e9 !important; }
+html.dark .pata-wallpaper-picker .text-slate-400 { color: #a8b9ae !important; }
+html.dark .pata-wallpaper-option.is-selected { background: #203b2d !important; }
+html.dark .pata-chat-wallpaper[data-wallpaper="savings"] {
+  background-color: #14221b;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='136' height='136' viewBox='0 0 136 136'%3E%3Cg fill='none' stroke='%239acbab' stroke-opacity='.15' stroke-width='1.25'%3E%3Ccircle cx='24' cy='25' r='11'/%3E%3Ccircle cx='24' cy='25' r='6'/%3E%3Cpath d='M21 22h6m-6 6h6M81 15h35a5 5 0 0 1 5 5v24H81a7 7 0 0 1-7-7V22a7 7 0 0 1 7-7Z'/%3E%3Cpath d='M74 27h40m-28-6v5m9-5v5m9-5v5'/%3E%3Cpath d='M18 91c8-8 21-8 29 0m-24 4h19m-15 6h11m-8-16v-6m-7 4 7-7 7 7'/%3E%3Ccircle cx='102' cy='102' r='12'/%3E%3Ccircle cx='102' cy='102' r='6'/%3E%3Cpath d='M99 99h6m-6 6h6'/%3E%3C/g%3E%3C/svg%3E");
+}
+html.dark .pata-chat-wallpaper[data-wallpaper="wallet"] {
+  background-color: #14221b;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='148' height='148' viewBox='0 0 148 148'%3E%3Cg fill='none' stroke='%239acbab' stroke-opacity='.15' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='14' y='19' width='48' height='33' rx='7'/%3E%3Cpath d='M14 28h48M46 36h16v11H46a5 5 0 0 1 0-11Z'/%3E%3Ccircle cx='51' cy='41.5' r='1.5'/%3E%3Crect x='88' y='18' width='43' height='27' rx='4' transform='rotate(8 88 18)'/%3E%3Cpath d='m98 28 20 3m-19 4 12 2'/%3E%3Ccircle cx='32' cy='111' r='13'/%3E%3Ccircle cx='32' cy='111' r='7'/%3E%3Cpath d='M29 108h6m-6 6h6M88 91h41v31H88zM96 99h25m-25 7h17'/%3E%3C/g%3E%3C/svg%3E");
+}
+html.dark .pata-chat-wallpaper[data-wallpaper="growth"] {
+  background-color: #14221b;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='144' height='144' viewBox='0 0 144 144'%3E%3Cg fill='none' stroke='%239acbab' stroke-opacity='.15' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 49V18h43v31m-34-1V37h9v11m7 0V29h9v19'/%3E%3Cpath d='m20 37 11-9 9 4 13-13m-7 0h7v7'/%3E%3Ccircle cx='106' cy='33' r='14'/%3E%3Ccircle cx='106' cy='33' r='7'/%3E%3Cpath d='M103 30h6m-6 6h6M17 103c11-16 27-16 38 0-11 15-27 15-38 0Z'/%3E%3Cpath d='M43 103c-5-7-12-10-19-9m59 20h38m-38-9h27m-27-9h17'/%3E%3Cpath d='m88 83 7-8 7 8m-7-8v27'/%3E%3C/g%3E%3C/svg%3E");
+}
+@media (prefers-reduced-motion: reduce) {
+  .pata-wallpaper-picker { animation: none !important; }
+  .pata-wallpaper-option { transition: none !important; }
 }

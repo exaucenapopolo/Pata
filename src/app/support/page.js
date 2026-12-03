@@ -7,6 +7,7 @@ import { ArrowLeft, LifeBuoy, Loader2, MessageSquarePlus, ShieldCheck } from 'lu
 import { useAuth } from '@/hooks/useAuth';
 import { SupportThread } from '@/components/support/SupportThread';
 import { AdminSupportInbox } from '@/components/admin/AdminSupportInbox';
+import { getSupportAgent } from '@/lib/support/agents.mjs';
 
 const dateLabel = (value) => {
   if (!value) return '';
@@ -38,7 +39,7 @@ export default function SupportPage() {
   }, []);
 
   const api = useCallback(async (path, method = 'GET', body = null) => {
-    if (!user) throw new Error('Connecte-toi pour utiliser le service client.');
+    if (!user) throw new Error('Connecte-toi pour utiliser le support.');
     const token = await user.getIdToken();
     const response = await fetch('/api/' + path, {
       method,
@@ -72,7 +73,7 @@ export default function SupportPage() {
       setSelectedId((current) => requestedId || current || next[0]?.id || '');
       setError('');
     } catch (loadError) {
-      setError(loadError.message || 'Impossible de retrouver tes conversations.');
+      setError(loadError.message || 'Impossible de retrouver tes conversations de support.');
     } finally {
       if (!quiet) setLoading(false);
     }
@@ -144,7 +145,7 @@ export default function SupportPage() {
       <main className="grid min-h-screen place-items-center bg-[#f5f8f6] px-4 py-10">
         <section className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-sm">
           <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#eaf4ed] text-[#075b43]"><LifeBuoy size={27}/></span>
-          <h1 className="mt-5 text-xl font-bold text-slate-900">Service client Pata</h1>
+          <h1 className="mt-5 text-xl font-bold text-slate-900">Support Pata</h1>
           <p className="mt-2 text-sm leading-6 text-slate-600">Connecte-toi à ton compte pour démarrer une conversation et retrouver tes échanges avec notre équipe.</p>
           <Link href="/login?next=%2Fsupport" className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#0b5c46] text-sm font-semibold text-white">Se connecter</Link>
           <Link href="/" className="mt-3 inline-flex text-xs font-semibold text-slate-500 hover:text-slate-800">Retour à Pata</Link>
@@ -155,8 +156,8 @@ export default function SupportPage() {
 
   if (supportStaff) {
     return (
-      <main className="min-h-[100dvh] bg-[#f2f7f3] px-2 py-3 sm:px-5 sm:py-5">
-        <div className="mx-auto w-full max-w-[1500px]">
+      <main className="pata-support-page flex h-[100dvh] flex-col overflow-hidden bg-[#f2f7f3] px-0 py-0">
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-none flex-1 flex-col">
           <AdminSupportInbox api={api} user={user} embedded />
         </div>
       </main>
@@ -170,8 +171,8 @@ export default function SupportPage() {
           <div className="flex min-w-0 items-center gap-3">
             <Link href="/dashboard" aria-label="Retour à Pata" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors active:bg-emerald-50"><ArrowLeft size={19}/></Link>
             <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#0b5c46]">PATA · ASSISTANCE</p>
-              <h1 className="truncate text-xl font-bold tracking-tight text-slate-900">Messages</h1>
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#0b5c46]">PATA · SUPPORT</p>
+              <h1 className="truncate text-xl font-bold tracking-tight text-slate-900">Messagerie</h1>
             </div>
           </div>
           <button type="button" onClick={() => selectConversation('')} className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-[#075b43] px-4 text-xs font-semibold text-white shadow-sm transition-transform active:scale-[.98]"><MessageSquarePlus size={17}/> Nouveau</button>
@@ -186,16 +187,16 @@ export default function SupportPage() {
             <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-2 sm:p-3">
               {conversations.map((item) => (
                 <button key={item.id} type="button" onClick={() => selectConversation(item.id)} aria-current={selectedId === item.id ? 'true' : undefined} className={'flex min-h-[76px] w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors active:bg-emerald-50 ' + (selectedId === item.id ? 'bg-[#eff7f1]' : 'hover:bg-slate-50')}>
-                  <span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]">
-                    <ShieldCheck size={21}/>
+                  <span className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+                    <img src={getSupportAgent(item.id).avatar} alt="" loading="lazy" className="h-11 w-11 rounded-full border-2 border-white object-cover shadow-sm"/>
                     {item.unreadForUser && <span className="absolute right-0 top-0 h-3 w-3 rounded-full border-2 border-white bg-[#0b8f61]"/>}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center justify-between gap-2">
-                      <strong className="truncate text-sm font-semibold text-slate-900">{item.status === 'closed' ? 'Conversation clôturée' : 'Assistance Pata'}</strong>
+                      <strong className="truncate text-sm font-semibold text-slate-900">{getSupportAgent(item.id).name}</strong>
                       <time className="shrink-0 text-[10px] text-slate-400">{dateLabel(item.updatedAt)}</time>
                     </span>
-                    <span className="mt-1 block truncate text-xs text-slate-500">{item.lastMessagePreview || 'Écris ton premier message'}</span>
+                    <span className="mt-1 block truncate text-xs text-slate-500">{item.status === 'closed' ? 'Conversation clôturée' : item.lastMessagePreview || 'Écris ton premier message'}</span>
                   </span>
                 </button>
               ))}

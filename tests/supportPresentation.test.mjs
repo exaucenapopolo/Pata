@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const read = (file) => fs.readFileSync(path.join(process.cwd(), file), 'utf8');
+
+test('le support propose trois profils illustratifs avec des avatars de la même équipe', () => {
+  const agents = read('src/lib/support/agents.mjs');
+  assert.match(agents, /SUPPORT_AGENTS/);
+  assert.match(agents, /id: 'amina'/);
+  assert.match(agents, /id: 'david'/);
+  assert.match(agents, /id: 'esther'/);
+  assert.equal((agents.match(/images\.pexels\.com\/photos\//g) || []).length, 3);
+  assert.match(agents, /getSupportAgent/);
+});
+
+test('les conversations côté utilisateur affichent un interlocuteur nommé et plusieurs avatars', () => {
+  const page = read('src/app/support/page.js');
+  const thread = read('src/components/support/SupportThread.jsx');
+  assert.match(page, /getSupportAgent\(item\.id\)\.name/);
+  assert.match(page, /getSupportAgent\(item\.id\)\.avatar/);
+  assert.doesNotMatch(page, /Service client Pata/);
+  assert.match(thread, /const title = adminMode \?/);
+  assert.match(thread, /supportAgent\.name/);
+  assert.match(thread, /SUPPORT_AGENTS\.map/);
+});
+
+test('les trois fonds financiers sont sélectionnables et conservés par utilisateur et conversation', () => {
+  const agents = read('src/lib/support/agents.mjs');
+  const thread = read('src/components/support/SupportThread.jsx');
+  const styles = read('src/app/theme-overrides.css');
+  assert.equal((agents.match(/id: '(savings|wallet|growth)'/g) || []).length, 3);
+  assert.match(thread, /wallpaperStorageKey/);
+  assert.match(thread, /localStorage\.getItem\(wallpaperStorageKey\)/);
+  assert.match(thread, /localStorage\.setItem\(wallpaperStorageKey, wallpaper\)/);
+  assert.match(thread, /SUPPORT_WALLPAPERS\.map/);
+  assert.match(thread, /data-wallpaper=\{adminMode \? 'savings' : wallpaper\}/);
+  assert.match(styles, /\.pata-chat-wallpaper\[data-wallpaper="savings"\]/);
+  assert.match(styles, /\.pata-chat-wallpaper\[data-wallpaper="wallet"\]/);
+  assert.match(styles, /\.pata-chat-wallpaper\[data-wallpaper="growth"\]/);
+});
+
+test('les boutons flottants IA et support ont des positions distinctes sur Android et PWA', () => {
+  const assistant = read('src/components/ai/AssistantButton.jsx');
+  const support = read('src/components/support/SupportLauncher.jsx');
+  assert.match(assistant, /right-\[5\.35rem\]/);
+  assert.match(assistant, /z-\[96\]/);
+  assert.match(support, /right-4/);
+  assert.match(support, /z-\[95\]/);
+  assert.match(support, /Support Pata/);
+});
+
+test('l’animation de navigation occupe le viewport au lieu de rester dans une carte', () => {
+  const progress = read('src/components/layout/AppNavigationProgress.jsx');
+  const styles = read('src/app/theme-overrides.css');
+  assert.match(progress, /<AppLoadingScreen \/>/);
+  assert.doesNotMatch(progress, /<AppLoadingScreen compact/);
+  assert.match(styles, /\.pata-navigation-loading-overlay \{[\s\S]*?position: fixed;[\s\S]*?inset: 0;[\s\S]*?width: 100vw;[\s\S]*?height: 100dvh;/);
+  assert.match(styles, /\.pata-navigation-loading-overlay \.pata-loading-screen \{[\s\S]*?width: 100%;[\s\S]*?height: 100dvh;[\s\S]*?border-radius: 0;/);
+});
+
+test('l’espace équipe du support est construit en plein écran avec une liste et un fil extensibles', () => {
+  const page = read('src/app/support/page.js');
+  const inbox = read('src/components/admin/AdminSupportInbox.jsx');
+  assert.match(page, /pata-support-page flex h-\[100dvh\]/);
+  assert.match(inbox, /pata-admin-support-inbox flex h-full min-h-0 flex-col/);
+  assert.match(inbox, /grid min-h-0 flex-1 gap-3 overflow-hidden/);
+  assert.match(inbox, /Support Pata/);
+});

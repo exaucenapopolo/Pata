@@ -89,5 +89,5 @@ export function AppNavigationProgress() {
   }, [pathname]);
 
   if (state === 'idle') return null;
-  return <div className="pata-navigation-loading-overlay" role="status" aria-live="polite"><AppLoadingScreen compact /></div>;
+  return <div className="pata-navigation-loading-overlay" role="status" aria-live="polite"><AppLoadingScreen /></div>;
 }

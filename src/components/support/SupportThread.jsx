@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, CheckCheck, FileText, Loader2, Paperclip, Send, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, FileText, Loader2, Paperclip, Palette, Send, ShieldCheck, X } from 'lucide-react';
 import { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { SUPPORT_ATTACHMENT_MAX_BYTES, SUPPORT_ATTACHMENT_MAX_COUNT } from '@/lib/support/policy.mjs';
+import { getSupportAgent, SUPPORT_AGENTS, SUPPORT_WALLPAPERS } from '@/lib/support/agents.mjs';
 
 const formatTime = (value) => {
   if (!value) return '';
@@ -66,6 +67,9 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const [loading, setLoading] = useState(Boolean(conversationId));
   const [error, setError] = useState('');
   const [adminOnline, setAdminOnline] = useState(false);
+  const [wallpaper, setWallpaper] = useState('savings');
+  const [wallpaperPickerOpen, setWallpaperPickerOpen] = useState(false);
+  const [wallpaperHydrated, setWallpaperHydrated] = useState(false);
   const [cursor, setCursor] = useState({ id: '', timestamp: '' });
   const [hasMoreBefore, setHasMoreBefore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -76,6 +80,8 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const scrollRef = useRef(null);
   const preserveScrollRef = useRef(null);
   const conversationKey = conversationId || 'new';
+  const supportAgent = useMemo(() => getSupportAgent(conversationId || user?.uid || 'new-support'), [conversationId, user?.uid]);
+  const wallpaperStorageKey = useMemo(() => 'pata-support-wallpaper:v1:' + (user?.uid || 'guest') + ':' + (conversationId || 'new'), [conversationId, user?.uid]);
 
   const api = useCallback(async (path, method = 'GET', body = null) => {
     if (typeof apiOverride === 'function') return apiOverride(path, method, body);
@@ -209,6 +215,42 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     return undefined;
   }, [autoFocusReply, conversationId]);
 
+  useEffect(() => {
+    setWallpaperHydrated(false);
+    setWallpaperPickerOpen(false);
+    if (adminMode || typeof window === 'undefined') {
+      setWallpaper('savings');
+      setWallpaperHydrated(true);
+      return undefined;
+    }
+    try {
+      const saved = window.localStorage.getItem(wallpaperStorageKey);
+      setWallpaper(SUPPORT_WALLPAPERS.some((item) => item.id === saved) ? saved : 'savings');
+    } catch {
+      setWallpaper('savings');
+    }
+    setWallpaperHydrated(true);
+    return undefined;
+  }, [adminMode, wallpaperStorageKey]);
+
+  useEffect(() => {
+    if (!wallpaperHydrated || adminMode || !user?.uid || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(wallpaperStorageKey, wallpaper);
+    } catch {
+      // La conversation reste utilisable si le stockage des préférences est indisponible.
+    }
+  }, [adminMode, user?.uid, wallpaper, wallpaperHydrated, wallpaperStorageKey]);
+
+  useEffect(() => {
+    if (!wallpaperPickerOpen) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setWallpaperPickerOpen(false);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [wallpaperPickerOpen]);
+
   const addFiles = async (event) => {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
@@ -255,7 +297,16 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
       pendingMessageSignatureRef.current = '';
       setText('');
       setAttachments([]);
-      if (!conversationId && result.conversation?.id) onConversationCreated?.(result.conversation);
+      if (!conversationId && result.conversation?.id) {
+        if (!adminMode && user?.uid) {
+          try {
+            window.localStorage.setItem('pata-support-wallpaper:v1:' + user.uid + ':' + result.conversation.id, wallpaper);
+          } catch {
+            // La conversation reste utilisable si le stockage des préférences est indisponible.
+          }
+        }
+        onConversationCreated?.(result.conversation);
+      }
       if (result.message) {
         setMessages((current) => [...current, result.message]);
         setCursor({
@@ -272,35 +323,73 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     }
   };
 
-  const title = adminMode ? (targetUser?.displayName || conversation?.userName || 'Utilisateur Pata') : 'Service client Pata';
+  const title = adminMode ? (targetUser?.displayName || conversation?.userName || 'Utilisateur Pata') : supportAgent.name;
   const subtitle = adminMode
     ? (targetUser?.email || conversation?.userEmail || 'Conversation avec un utilisateur')
-    : (adminOnline ? 'Équipe disponible' : 'Nous te répondrons dès que possible');
+    : (adminOnline ? 'En ligne · Équipe Pata' : 'Équipe Pata · Nous te répondrons ici');
 
   const messageCount = useMemo(() => messages.length, [messages.length]);
 
   return (
     <section className="pata-support-thread flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white md:min-h-[min(72dvh,760px)] md:rounded-2xl md:border md:border-slate-200 md:shadow-sm">
-      <header className="pata-chat-header flex shrink-0 items-center gap-3 border-b border-slate-100 bg-white px-3 py-3 sm:px-4">
+      <header className="pata-chat-header relative flex shrink-0 items-center gap-3 border-b border-slate-100 bg-white px-3 py-3 sm:px-4">
         {onBack && <button type="button" onClick={onBack} aria-label="Retour aux conversations" className="pata-chat-back flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors active:bg-emerald-50 md:hidden"><ArrowLeft size={21}/></button>}
-        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]">
-          <ShieldCheck size={21}/>
-          <span className={'absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white ' + (adminMode ? 'bg-emerald-500' : adminOnline ? 'bg-emerald-500' : 'bg-slate-300')}/>
-        </div>
+        {adminMode ? (
+          <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]">
+            <ShieldCheck size={21}/>
+            <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500"/>
+          </div>
+        ) : (
+          <div className="pata-support-agent-stack shrink-0" aria-label="Équipe d'assistance Pata">
+            {SUPPORT_AGENTS.map((agent, index) => (
+              <img key={agent.id} src={agent.avatar} alt={agent.name} loading="lazy" style={{ zIndex: SUPPORT_AGENTS.length - index, marginLeft: index ? '-11px' : '0' }}/>
+            ))}
+            <span className={'pata-support-agent-presence ' + (adminOnline ? 'is-online' : '')}/>
+          </div>
+        )}
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-bold tracking-tight text-slate-900">{title}</h2>
           <p className="truncate text-xs text-slate-500">{subtitle}</p>
+          {!adminMode && <p className="mt-0.5 truncate text-[10px] text-slate-400">Amina · David · Esther · Équipe Pata</p>}
         </div>
+        {!adminMode && (
+          <button type="button" onClick={() => setWallpaperPickerOpen((value) => !value)} aria-label="Choisir le fond de la conversation" aria-expanded={wallpaperPickerOpen} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 active:bg-emerald-50">
+            <Palette size={20}/>
+          </button>
+        )}
         {adminMode && conversation?.status && <span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (conversation.status === 'closed' ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-700')}>{conversation.status === 'closed' ? 'Clôturée' : 'Ouverte'}</span>}
+        {wallpaperPickerOpen && !adminMode && (
+          <div className="pata-wallpaper-picker absolute right-2 top-[calc(100%-2px)] z-30 w-[min(290px,calc(100vw-24px))] rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-800">Fond de discussion</p>
+              <button type="button" onClick={() => setWallpaperPickerOpen(false)} aria-label="Fermer le choix du fond" className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 active:bg-slate-100"><X size={16}/></button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {SUPPORT_WALLPAPERS.map((option) => (
+                <button key={option.id} type="button" onClick={() => { setWallpaper(option.id); setWallpaperPickerOpen(false); }} aria-pressed={wallpaper === option.id} className={'pata-wallpaper-option rounded-xl border p-1.5 text-left ' + (wallpaper === option.id ? 'is-selected border-[#0b7657]' : 'border-slate-200')}>
+                  <span className={'pata-wallpaper-preview pata-chat-wallpaper block h-12 rounded-lg'} data-wallpaper={option.id}/>
+                  <span className="mt-1.5 block text-[10px] font-semibold text-slate-700">{option.label}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-[10px] leading-4 text-slate-400">Ton choix est conservé sur cet appareil pour cette conversation.</p>
+          </div>
+        )}
       </header>
 
-      <div ref={scrollRef} className="pata-chat-wallpaper min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5">
+      <div ref={scrollRef} data-wallpaper={adminMode ? 'savings' : wallpaper} className="pata-chat-wallpaper min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5">
         {!conversationId && !adminMode && (
-          <div className="mx-auto flex max-w-[88%] flex-col items-center gap-2 py-2 text-center">
-            <span className="rounded-full border border-emerald-900/10 bg-white/90 px-3 py-1 text-[10px] font-bold tracking-wide text-[#075b43] shadow-sm">PATA · ASSISTANCE</span>
+          <div className="pata-chat-welcome mx-auto flex max-w-[90%] flex-col items-center gap-2 py-3 text-center">
+            <div className="mb-1 flex items-center justify-center">
+              {SUPPORT_AGENTS.map((agent, index) => (
+                <img key={agent.id} src={agent.avatar} alt={agent.name} loading="lazy" style={{ zIndex: SUPPORT_AGENTS.length - index, marginLeft: index ? '-13px' : '0' }}/>
+              ))}
+            </div>
+            <span className="rounded-full border border-emerald-900/10 bg-white/90 px-3 py-1 text-[10px] font-bold tracking-wide text-[#075b43] shadow-sm">ÉQUIPE PATA</span>
             <div className="pata-chat-bubble pata-chat-bubble-incoming rounded-[20px] rounded-tl-md px-4 py-3 text-left">
               <p className="text-sm font-semibold text-slate-800">Bonjour, bienvenue chez Pata.</p>
-              <p className="mt-1 text-[13px] leading-5 text-slate-600">Décris-nous simplement ce dont tu as besoin. Notre équipe te répondra ici.</p>
+              <p className="mt-1 text-[13px] leading-5 text-slate-600">{supportAgent.name} est ton interlocutrice. David et Esther font aussi partie de l’équipe qui suit les demandes.</p>
+              <p className="mt-1 text-[13px] leading-5 text-slate-600">{supportAgent.name} prend en charge cette discussion. Toute l’équipe Pata peut également te répondre ici.</p>
             </div>
           </div>
         )}
