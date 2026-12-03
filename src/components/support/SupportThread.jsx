@@ -66,7 +66,6 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(Boolean(conversationId));
   const [error, setError] = useState('');
-  const [adminOnline, setAdminOnline] = useState(false);
   const [wallpaper, setWallpaper] = useState('savings');
   const [wallpaperPickerOpen, setWallpaperPickerOpen] = useState(false);
   const [wallpaperHydrated, setWallpaperHydrated] = useState(false);
@@ -115,7 +114,6 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
         query.set('afterCreatedAt', cursor.timestamp);
       }
       const result = await api('support/messages?' + query.toString());
-      setAdminOnline(result.adminOnline === true);
       setMessages((current) => {
         if (result.reset || initial) return result.messages || [];
         const byId = new Map(current.map((item) => [item.id, item]));

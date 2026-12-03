@@ -168,19 +168,43 @@ test('les accès agents sont validés sur le serveur et séparés de la session 
   assert.match(api, /'support\/team\/request'/);
 });
 
-test('les agents peuvent démarrer une discussion vers un compte Pata par e-mail exact', () => {
+test('les agents peuvent rechercher un compte Pata par nom ou par adresse e-mail', () => {
   const api = read('src/app/api/[...path]/route.js');
   const inbox = read('src/components/admin/AdminSupportInbox.jsx');
   const thread = read('src/components/support/SupportThread.jsx');
   assert.match(api, /async function handleSupportUserLookup/);
   assert.match(api, /targetUserIdInput/);
-  assert.match(inbox, /support\/users\?email=/);
+  assert.match(inbox, /support\/users\?q=/);
+  assert.match(api, /searchName/);
+  assert.match(api, /searchTokens/);
   assert.match(thread, /targetUserId: adminMode && !conversationId \? targetUser\?\.id/);
 });
 
-test('la messagerie adapte la liste et la discussion aux écrans mobiles et bureau', () => {
+test('la messagerie adapte la liste, conserve un retour visible et permet de changer de conseiller', () => {
   const inbox = read('src/components/admin/AdminSupportInbox.jsx');
+  const thread = read('src/components/support/SupportThread.jsx');
   assert.match(inbox, /selectedId \|\| composeOpen \? 'hidden lg:flex' : 'flex'/);
   assert.match(inbox, /Retour à la liste/);
   assert.match(inbox, /Répondues/);
+  assert.match(inbox, /support\/assign/);
+  assert.match(inbox, /SUPPORT_AGENTS\.map/);
+  assert.match(thread, /pata-chat-back/);
+  assert.doesNotMatch(thread, /pata-chat-back[^\n]*md:hidden/);
+});
+
+test('les photos de profil et le conseiller attribué sont persistés dans les conversations et messages', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  const thread = read('src/components/support/SupportThread.jsx');
+  assert.match(api, /userPhotoURL: isValidCloudinaryAvatarUrl\(data\.userPhotoURL\)/);
+  assert.match(api, /senderPhotoURL: messageSenderPhotoURL/);
+  assert.match(api, /supportAgentId: assignedAgent\.id/);
+  assert.match(api, /async function handleSupportAssign/);
+  assert.match(api, /'support\/assign': \{ POST: handleSupportAssign \}/);
+  assert.match(thread, /ChatAvatar src=\{userPhotoURL\}/);
+  assert.match(thread, /message\.senderPhotoURL/);
+});
+
+test('les notifications de réponse indiquent Support Pata et le nom du conseiller', () => {
+  const api = read('src/app/api/[...path]/route.js');
+  assert.match(api, /title: \('Support Pata · ' \+ String\(conversationData\.supportAgentName/);
 });

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, LifeBuoy, Loader2, MessageSquarePlus, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, LifeBuoy, Loader2, MessageSquarePlus } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { SupportThread } from '@/components/support/SupportThread';
 import { AdminSupportInbox } from '@/components/admin/AdminSupportInbox';
@@ -188,12 +188,12 @@ export default function SupportPage() {
               {conversations.map((item) => (
                 <button key={item.id} type="button" onClick={() => selectConversation(item.id)} aria-current={selectedId === item.id ? 'true' : undefined} className={'flex min-h-[76px] w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors active:bg-emerald-50 ' + (selectedId === item.id ? 'bg-[#eff7f1]' : 'hover:bg-slate-50')}>
                   <span className="relative flex h-12 w-12 shrink-0 items-center justify-center">
-                    <img src={getSupportAgent(item.id).avatar} alt="" loading="lazy" className="h-11 w-11 rounded-full border-2 border-white object-cover shadow-sm"/>
+                    <img src={item.supportAgentAvatar || getSupportAgent(item.id).avatar} alt={item.supportAgentName || getSupportAgent(item.id).name} loading="lazy" className="h-11 w-11 rounded-full border-2 border-white object-cover shadow-sm"/>
                     {item.unreadForUser && <span className="absolute right-0 top-0 h-3 w-3 rounded-full border-2 border-white bg-[#0b8f61]"/>}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center justify-between gap-2">
-                      <strong className="truncate text-sm font-semibold text-slate-900">{getSupportAgent(item.id).name}</strong>
+                      <strong className="truncate text-sm font-semibold text-slate-900">{item.supportAgentName || getSupportAgent(item.id).name}</strong>
                       <time className="shrink-0 text-[10px] text-slate-400">{dateLabel(item.updatedAt)}</time>
                     </span>
                     <span className="mt-1 block truncate text-xs text-slate-500">{item.status === 'closed' ? 'Conversation clôturée' : item.lastMessagePreview || 'Écris ton premier message'}</span>
@@ -202,7 +202,7 @@ export default function SupportPage() {
               ))}
               {!conversations.length && (
                 <div className="flex h-full min-h-[260px] flex-col items-center justify-center px-7 py-10 text-center">
-                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]"><ShieldCheck size={26}/></span>
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]"><LifeBuoy size={26}/></span>
                   <p className="mt-4 text-base font-bold text-slate-900">Aucun message pour le moment</p>
                   <p className="mt-1 max-w-xs text-sm leading-5 text-slate-500">Commence une conversation avec notre équipe. Tes échanges resteront ici.</p>
                   <button type="button" onClick={() => selectConversation('')} className="mt-5 inline-flex h-12 items-center gap-2 rounded-full bg-[#075b43] px-5 text-sm font-semibold text-white shadow-sm active:scale-[.98]"><MessageSquarePlus size={17}/> Écrire au support</button>

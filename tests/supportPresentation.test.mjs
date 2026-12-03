@@ -15,15 +15,17 @@ test('le support propose trois profils illustratifs avec des avatars de la même
   assert.match(agents, /getSupportAgent/);
 });
 
-test('les conversations côté utilisateur affichent un interlocuteur nommé et plusieurs avatars', () => {
+test('les conversations côté utilisateur affichent le conseiller attribué et les avatars des interlocuteurs', () => {
   const page = read('src/app/support/page.js');
   const thread = read('src/components/support/SupportThread.jsx');
-  assert.match(page, /getSupportAgent\(item\.id\)\.name/);
-  assert.match(page, /getSupportAgent\(item\.id\)\.avatar/);
-  assert.doesNotMatch(page, /Service client Pata/);
+  assert.match(page, /item\.supportAgentName \|\| getSupportAgent\(item\.id\)\.name/);
+  assert.match(page, /item\.supportAgentAvatar \|\| getSupportAgent\(item\.id\)\.avatar/);
+  assert.doesNotMatch(page, /ShieldCheck/);
   assert.match(thread, /const title = adminMode \?/);
   assert.match(thread, /supportAgent\.name/);
-  assert.match(thread, /SUPPORT_AGENTS\.map/);
+  assert.match(thread, /ChatAvatar src=\{supportAgent\.avatar\}/);
+  assert.match(thread, /message\.senderPhotoURL/);
+  assert.doesNotMatch(thread, /ShieldCheck/);
 });
 
 test('les trois fonds financiers sont sélectionnables et conservés par utilisateur et conversation', () => {
@@ -66,5 +68,5 @@ test('l’espace équipe du support est construit en plein écran avec une liste
   assert.match(page, /pata-support-page flex h-\[100dvh\]/);
   assert.match(inbox, /pata-admin-support-inbox flex h-full min-h-0 flex-col/);
   assert.match(inbox, /grid min-h-0 flex-1 gap-3 overflow-hidden/);
-  assert.match(inbox, /Support Pata/);
+  assert.match(inbox, /Conversations clients/);
 });

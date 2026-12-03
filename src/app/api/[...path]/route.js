@@ -28,6 +28,7 @@ import { computeGoalPlan, GOAL_LATE_PENALTY_RATE, GOAL_PENALTY_EFFECTIVE_DATE } 
 import { getGoalPaymentReminder } from '@/lib/goalReminderSchedule.mjs';
 import { isValidCloudinaryAvatarUrl } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { SUPPORT_ADMIN_EMAIL, sanitizeSupportAttachments, sanitizeSupportText, buildSupportPreview } from '@/lib/support/policy.mjs';
+import { SUPPORT_AGENTS, getSupportAgent } from '@/lib/support/agents.mjs';
 import { processFapshiBusinessPayment } from '@/lib/business/server';
 import { COTISATION_CHAT_PACK_PRICE, COTISATION_CHAT_PACK_SIZE, summarizeCotisationChatQuota, consumeCotisationChatQuota, sanitizeCotisationChatMessage, cotisationChatExpiry } from '@/lib/cotisations/chatPolicy.mjs';
 import {
@@ -6757,8 +6758,8 @@ async function handleProfileActivity(request) {
       adminDb.collection('userDirectory').doc(decoded.uid).set({
         displayName,
         searchName,
-        photoURL: typeof profile.photoURL === 'string' && profile.photoURL.startsWith('https://res.cloudinary.com/')
-          ? profile.photoURL.slice(0, 2048) : '',
+        searchTokens: [...new Set(searchName.split(' ').filter(Boolean))],
+        photoURL: isValidCloudinaryAvatarUrl(profile.photoURL) ? profile.photoURL.slice(0, 2048) : '',
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true }),
     ]);
@@ -11719,11 +11720,17 @@ function supportTimestamp(value) {
 
 function serializeSupportConversation(document) {
   const data = document.data() || {};
+  const assignedAgent = SUPPORT_AGENTS.find((agent) => agent.id === data.supportAgentId) || getSupportAgent(document.id);
   return {
     id: document.id,
     userId: String(data.userId || ''),
     userName: String(data.userName || 'Utilisateur Pata').slice(0, 100),
     userEmail: String(data.userEmail || '').slice(0, 180),
+    userPhotoURL: isValidCloudinaryAvatarUrl(data.userPhotoURL) ? data.userPhotoURL : '',
+    supportAgentId: assignedAgent.id,
+    supportAgentName: String(data.supportAgentName || assignedAgent.name).slice(0, 100),
+    supportAgentRole: String(data.supportAgentRole || assignedAgent.role).slice(0, 100),
+    supportAgentAvatar: assignedAgent.avatar,
     status: data.status === 'closed' ? 'closed' : 'open',
     lastMessagePreview: String(data.lastMessagePreview || '').slice(0, 160),
     lastMessageSender: data.lastMessageSender === 'admin' ? 'admin' : 'user',
@@ -11782,6 +11789,22 @@ async function handleSupportConversations(request) {
     const conversations = snapshot.docs.map(serializeSupportConversation)
       .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))
       .slice(0, limit);
+
+    if (adminMode) {
+      await Promise.all(conversations.map(async (conversation) => {
+        const directorySnap = await adminDb.collection('userDirectory').doc(conversation.userId).get().catch(() => null);
+        const directory = directorySnap?.exists ? directorySnap.data() || {} : {};
+        if (!conversation.userPhotoURL && isValidCloudinaryAvatarUrl(directory.photoURL)) {
+          conversation.userPhotoURL = directory.photoURL;
+        }
+        if (!conversation.userPhotoURL) {
+          const profileSnap = await adminDb.collection('users').doc(conversation.userId).get().catch(() => null);
+          const profile = profileSnap?.exists ? profileSnap.data() || {} : {};
+          if (isValidCloudinaryAvatarUrl(profile.photoURL)) conversation.userPhotoURL = profile.photoURL;
+        }
+      }));
+    }
+
     return NextResponse.json({
       success: true,
       conversations,
@@ -11861,8 +11884,23 @@ async function handleSupportMessages(request) {
       writes += 1;
     }
     if (writes > 0) await batch.commit();
+    const userDirectorySnap = await adminDb.collection('userDirectory').doc(String(conversation.userId || '')).get().catch(() => null);
+    const userDirectory = userDirectorySnap?.exists ? userDirectorySnap.data() || {} : {};
+    let userPhotoURL = isValidCloudinaryAvatarUrl(conversation.userPhotoURL)
+      ? conversation.userPhotoURL
+      : (isValidCloudinaryAvatarUrl(userDirectory.photoURL) ? userDirectory.photoURL : '');
+    if (!userPhotoURL) {
+      const userProfileSnap = await adminDb.collection('users').doc(String(conversation.userId || '')).get().catch(() => null);
+      const userProfile = userProfileSnap?.exists ? userProfileSnap.data() || {} : {};
+      if (isValidCloudinaryAvatarUrl(userProfile.photoURL)) userPhotoURL = userProfile.photoURL;
+    }
+    const assignedAgent = SUPPORT_AGENTS.find((agent) => agent.id === conversation.supportAgentId) || getSupportAgent(conversationId);
     const responseConversationData = {
       ...conversation,
+      userPhotoURL,
+      supportAgentId: assignedAgent.id,
+      supportAgentName: conversation.supportAgentName || assignedAgent.name,
+      supportAgentRole: conversation.supportAgentRole || assignedAgent.role,
       [unreadField]: false,
       ...(writes > 0 ? { [adminMode ? 'lastSeenByAdminAt' : 'lastSeenByUserAt']: now } : {}),
     };
@@ -11874,7 +11912,11 @@ async function handleSupportMessages(request) {
         id: document.id,
         senderUid: String(data.senderUid || ''),
         senderRole: data.senderRole === 'admin' ? 'admin' : 'user',
-        senderName: String(data.senderName || (data.senderRole === 'admin' ? 'Support Pata' : 'Utilisateur')).slice(0, 100),
+        senderName: String(data.senderName || (data.senderRole === 'admin' ? assignedAgent.name : 'Utilisateur')).slice(0, 100),
+        senderPhotoURL: data.senderRole === 'admin'
+          ? (SUPPORT_AGENTS.find((agent) => agent.id === data.senderAgentId)?.avatar || (data.senderPhotoURL || assignedAgent.avatar))
+          : (isValidCloudinaryAvatarUrl(data.senderPhotoURL) ? data.senderPhotoURL : userPhotoURL),
+        senderAgentId: String(data.senderAgentId || (data.senderRole === 'admin' ? assignedAgent.id : '')),
         text: String(data.text || '').slice(0, 3000),
         attachments: Array.isArray(data.attachments) ? data.attachments.slice(0, 5) : [],
         createdAt: supportTimestamp(createdAt),
@@ -11921,24 +11963,59 @@ async function handleSupportUserLookup(request) {
   try {
     const decoded = await authenticate(request);
     if (!(await getSupportStaffContext(decoded))) return errorResponse('Accès réservé à l’équipe du support.', 403);
-    const email = normalizeSupportStaffEmail(new URL(request.url).searchParams.get('email'));
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return errorResponse('Saisis une adresse e-mail valide pour retrouver un compte Pata.', 400);
+    const url = new URL(request.url);
+    const rawQuery = String(url.searchParams.get('q') || url.searchParams.get('email') || '').trim().slice(0, 120);
+    if (rawQuery.length < 2) return errorResponse('Saisis au moins deux caractères pour rechercher un utilisateur.', 400);
+
+    const normalizeSearch = (value) => String(value || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLocaleLowerCase('fr-FR').replace(/\s+/g, ' ').trim();
+    const normalized = normalizeSearch(rawQuery);
+    const usersById = new Map();
+    const addUser = async (uid, directory = {}) => {
+      if (!uid || usersById.has(uid)) return;
+      const profileSnap = await adminDb.collection('users').doc(uid).get().catch(() => null);
+      const profile = profileSnap?.exists ? profileSnap.data() || {} : {};
+      const displayName = String(profile.displayName || directory.displayName || 'Utilisateur Pata').slice(0, 100);
+      const photoURL = isValidCloudinaryAvatarUrl(profile.photoURL)
+        ? profile.photoURL : (isValidCloudinaryAvatarUrl(directory.photoURL) ? directory.photoURL : '');
+      usersById.set(uid, {
+        id: uid,
+        displayName,
+        email: normalizeSupportStaffEmail(profile.email || directory.email || ''),
+        photoURL,
+      });
+    };
+
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawQuery)) {
+      const account = await adminAuth.getUserByEmail(normalizeSupportStaffEmail(rawQuery)).catch(() => null);
+      if (account) {
+        const directorySnap = await adminDb.collection('userDirectory').doc(account.uid).get().catch(() => null);
+        await addUser(account.uid, directorySnap?.exists ? directorySnap.data() || {} : {});
+      }
+    } else {
+      const directory = adminDb.collection('userDirectory');
+      const prefixQuery = directory.orderBy('searchName').startAt(normalized).endAt(normalized + '\uf8ff').limit(20).get().catch(() => null);
+      const tokenQuery = directory.where('searchTokens', 'array-contains', normalized).limit(20).get().catch(() => null);
+      const emailQuery = adminDb.collection('users').orderBy('email')
+        .startAt(normalizeSupportStaffEmail(rawQuery)).endAt(normalizeSupportStaffEmail(rawQuery) + '\uf8ff')
+        .limit(20).get().catch(() => null);
+      const profileNameQuery = adminDb.collection('users').orderBy('displayName')
+        .startAt(rawQuery).endAt(rawQuery + '\uf8ff').limit(20).get().catch(() => null);
+      const [prefixSnap, tokenSnap, emailSnap, profileNameSnap] = await Promise.all([prefixQuery, tokenQuery, emailQuery, profileNameQuery]);
+      for (const document of [...(prefixSnap?.docs || []), ...(tokenSnap?.docs || [])]) {
+        await addUser(document.id, document.data() || {});
+      }
+      for (const document of [...(emailSnap?.docs || []), ...(profileNameSnap?.docs || [])]) {
+        await addUser(document.id, { displayName: document.data()?.displayName, email: document.data()?.email, photoURL: document.data()?.photoURL });
+      }
     }
-    const account = await adminAuth.getUserByEmail(email).catch(() => null);
-    if (!account) return NextResponse.json({ success: true, user: null });
-    const profileSnap = await adminDb.collection('users').doc(account.uid).get().catch(() => null);
-    const profile = profileSnap?.exists ? profileSnap.data() || {} : {};
-    return NextResponse.json({
-      success: true,
-      user: {
-        id: account.uid,
-        displayName: String(profile.displayName || account.displayName || email.split('@')[0]).slice(0, 100),
-        email: normalizeSupportStaffEmail(account.email || email),
-      },
-    });
+
+    const users = [...usersById.values()].slice(0, 20)
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
+    return NextResponse.json({ success: true, users, user: users.length === 1 ? users[0] : null });
   } catch (error) {
-    return errorResponse(error.message || 'Impossible de rechercher ce compte.', 400);
+    return errorResponse(error.message || 'Impossible de rechercher cet utilisateur.', 400);
   }
 }
 
@@ -12069,6 +12146,10 @@ async function handleSupportSend(request) {
 
     const text = sanitizeSupportText(body.text);
     const attachments = sanitizeSupportAttachments(body.attachments);
+    const requestedSupportAgent = adminMode && body.supportAgentId
+      ? SUPPORT_AGENTS.find((agent) => agent.id === String(body.supportAgentId))
+      : null;
+    if (adminMode && body.supportAgentId && !requestedSupportAgent) return errorResponse('Le profil du conseiller choisi est invalide.', 400);
     if (!text && !attachments.length) return errorResponse('Écris un message ou joins un fichier avant de l’envoyer.', 400);
 
     const profileRef = adminDb.collection('users').doc(decoded.uid);
@@ -12115,12 +12196,21 @@ async function handleSupportSend(request) {
       const userProfileSnap = adminMode ? await transaction.get(adminDb.collection('users').doc(targetUid)) : profileSnap;
       if (adminMode && !userProfileSnap.exists) throw new Error('Le profil de cet utilisateur est introuvable.');
       const userProfile = userProfileSnap?.exists ? userProfileSnap.data() || {} : {};
+      const assignedAgent = requestedSupportAgent || SUPPORT_AGENTS.find((agent) => agent.id === current.supportAgentId) || getSupportAgent(conversationRef.id);
+      const userPhotoURL = isValidCloudinaryAvatarUrl(userProfile.photoURL) ? userProfile.photoURL : '';
+      const messageSenderName = adminMode ? assignedAgent.name : senderName;
+      const messageSenderPhotoURL = adminMode ? assignedAgent.avatar : userPhotoURL;
       const unreadForAdmin = role === 'user';
       const unreadForUser = role === 'admin';
       const next = {
         userId: targetUid,
         userName: String(current.userName || userProfile.displayName || 'Utilisateur Pata').slice(0, 100),
         userEmail: String(current.userEmail || (adminMode ? userProfile.email || '' : actorEmail) || userProfile.email || '').slice(0, 180),
+        userPhotoURL,
+        supportAgentId: assignedAgent.id,
+        supportAgentName: assignedAgent.name,
+        supportAgentRole: assignedAgent.role,
+        supportAgentAvatar: assignedAgent.avatar,
         // Any new message reopens a previously closed thread so it returns to the active inbox.
         status: 'open',
         lastMessagePreview: preview,
@@ -12136,7 +12226,9 @@ async function handleSupportSend(request) {
       transaction.create(messageRef, {
         senderUid: decoded.uid,
         senderRole: role,
-        senderName,
+        senderName: messageSenderName,
+        senderPhotoURL: messageSenderPhotoURL,
+        senderAgentId: adminMode ? assignedAgent.id : '',
         senderEmail: actorEmail,
         text,
         attachments,
@@ -12144,7 +12236,7 @@ async function handleSupportSend(request) {
         deliveredAt: null,
         readAt: null,
       });
-      return { ...current, ...next, id: conversationRef.id, targetUid, userProfile, userName: next.userName, userEmail: next.userEmail };
+      return { ...current, ...next, id: conversationRef.id, targetUid, userProfile, senderName: messageSenderName, senderPhotoURL: messageSenderPhotoURL, senderAgentId: adminMode ? assignedAgent.id : '', userName: next.userName, userEmail: next.userEmail };
     });
 
     if (conversationData.duplicate) {
@@ -12159,6 +12251,8 @@ async function handleSupportSend(request) {
           senderUid: String(existing.senderUid || decoded.uid),
           senderRole: existing.senderRole === 'admin' ? 'admin' : 'user',
           senderName: String(existing.senderName || senderName),
+          senderPhotoURL: String(existing.senderPhotoURL || ''),
+          senderAgentId: String(existing.senderAgentId || ''),
           text: String(existing.text || ''),
           attachments: Array.isArray(existing.attachments) ? existing.attachments : [],
           createdAt: supportTimestamp(createdAt),
@@ -12214,7 +12308,7 @@ async function handleSupportSend(request) {
       const recipientRef = adminDb.collection('users').doc(String(conversationData.userId || ''));
       const recipientSnap = await recipientRef.get().catch(() => null);
       notificationDelivered = await persistSupportNotification(recipientRef, recipientSnap?.exists ? recipientSnap.data() || {} : {}, {
-        title: 'Réponse du service client Pata',
+        title: ('Support Pata · ' + String(conversationData.supportAgentName || 'Équipe client')).slice(0, 80),
         body: String(preview || 'Une pièce jointe a été envoyée.').slice(0, 220),
         conversationId: conversationRef.id,
         messageId: messageRef.id,
@@ -12232,7 +12326,9 @@ async function handleSupportSend(request) {
         id: messageRef.id,
         senderUid: decoded.uid,
         senderRole: role,
-        senderName,
+        senderName: conversationData.senderName || senderName,
+        senderPhotoURL: conversationData.senderPhotoURL || '',
+        senderAgentId: conversationData.senderAgentId || '',
         text,
         attachments,
         createdAt: now.toDate().toISOString(),
@@ -12270,6 +12366,49 @@ async function handleSupportPresence(request) {
   }
 }
 
+async function handleSupportAssign(request) {
+  try {
+    const decoded = await authenticate(request);
+    if (!(await getSupportStaffContext(decoded))) return errorResponse('Accès réservé à l’équipe du support.', 403);
+    const body = await request.json().catch(() => ({}));
+    const conversationId = supportConversationId(body.conversationId);
+    const agent = SUPPORT_AGENTS.find((item) => item.id === String(body.supportAgentId || ''));
+    if (!agent) return errorResponse('Choisis un profil du support valide.', 400);
+
+    const conversationRef = adminDb.collection('supportConversations').doc(conversationId);
+    const snapshot = await conversationRef.get();
+    if (!snapshot.exists) return errorResponse('Cette conversation n’existe plus.', 404);
+    await conversationRef.set({
+      supportAgentId: agent.id,
+      supportAgentName: agent.name,
+      supportAgentRole: agent.role,
+      supportAgentAvatar: agent.avatar,
+      assignedByUid: decoded.uid,
+      assignedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    const updated = await conversationRef.get();
+    const updatedData = updated.data() || {};
+    const directorySnap = await adminDb.collection('userDirectory').doc(String(updatedData.userId || '')).get().catch(() => null);
+    const directory = directorySnap?.exists ? directorySnap.data() || {} : {};
+    let assignedUserPhotoURL = isValidCloudinaryAvatarUrl(updatedData.userPhotoURL)
+      ? updatedData.userPhotoURL
+      : (isValidCloudinaryAvatarUrl(directory.photoURL) ? directory.photoURL : '');
+    if (!assignedUserPhotoURL) {
+      const profileSnap = await adminDb.collection('users').doc(String(updatedData.userId || '')).get().catch(() => null);
+      const profile = profileSnap?.exists ? profileSnap.data() || {} : {};
+      if (isValidCloudinaryAvatarUrl(profile.photoURL)) assignedUserPhotoURL = profile.photoURL;
+    }
+    const enrichedData = { ...updatedData, userPhotoURL: assignedUserPhotoURL };
+    return NextResponse.json({
+      success: true,
+      conversation: serializeSupportConversation({ id: updated.id, data: () => enrichedData }),
+    });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de changer le conseiller de cette conversation.', 400);
+  }
+}
+
 async function handleSupportClose(request) {
   try {
     const decoded = await authenticate(request);
@@ -12286,10 +12425,11 @@ async function handleSupportClose(request) {
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
     const data = snapshot.data() || {};
+    const assignedAgent = SUPPORT_AGENTS.find((agent) => agent.id === data.supportAgentId) || getSupportAgent(conversationId);
     const userRef = adminDb.collection('users').doc(String(data.userId || ''));
     const userSnap = await userRef.get();
     if (userSnap.exists) await persistSupportNotification(userRef, userSnap.data() || {}, {
-      title: 'Demande de support clôturée',
+      title: ('Support Pata · ' + assignedAgent.name).slice(0, 80),
       body: 'Ta conversation avec le service client Pata a été clôturée. Tu peux nous écrire à nouveau pour ouvrir une nouvelle demande.',
       conversationId,
       messageId: 'closed',
@@ -12335,6 +12475,7 @@ const ROUTES = {
   'admin/unlock': { POST: handleAdminUnlock },
   'support/conversations': { GET: handleSupportConversations },
   'support/messages': { GET: handleSupportMessages, POST: handleSupportSend },
+  'support/assign': { POST: handleSupportAssign },
   'support/users': { GET: handleSupportUserLookup },
   'support/team/request': { POST: handleSupportTeamRequest },
   'support/presence': { GET: handleSupportPresence, POST: handleSupportPresence },

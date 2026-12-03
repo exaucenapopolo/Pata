@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CheckCheck, LifeBuoy, Loader2, MailPlus, MessageSquarePlus, RefreshCw, Search, Send, ShieldCheck, UserRound } from 'lucide-react';
+import { ArrowLeft, CheckCheck, LifeBuoy, Loader2, MailPlus, MessageSquarePlus, RefreshCw, Search, Send, UserRound } from 'lucide-react';
 import { SupportThread } from '@/components/support/SupportThread';
+import { SUPPORT_AGENTS, getSupportAgent } from '@/lib/support/agents.mjs';
 
 const dateLabel = (value) => {
   if (!value) return '';
@@ -22,7 +23,10 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
   const [composeOpen, setComposeOpen] = useState(false);
   const [recipientEmail, setRecipientEmail] = useState('');
   const [recipient, setRecipient] = useState(null);
+  const [recipientResults, setRecipientResults] = useState([]);
   const [recipientLoading, setRecipientLoading] = useState(false);
+  const [assignedAgentId, setAssignedAgentId] = useState(SUPPORT_AGENTS[0].id);
+  const [assignmentLoading, setAssignmentLoading] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteLoading, setInviteLoading] = useState(false);
@@ -115,6 +119,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
     setSelected(item);
     setComposeOpen(false);
     setRecipient(null);
+    setRecipientResults([]);
     updateAddress(item.id);
   };
 
@@ -130,7 +135,9 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
     setSelectedId('');
     setSelected(null);
     setRecipient(null);
+    setRecipientResults([]);
     setRecipientEmail('');
+    setAssignedAgentId(SUPPORT_AGENTS[0].id);
     setError('');
     setComposeOpen(true);
     updateAddress('');
@@ -138,22 +145,37 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
 
   const findRecipient = async (event) => {
     event.preventDefault();
-    const email = recipientEmail.trim().toLowerCase();
-    if (!email) return;
+    const query = recipientEmail.trim();
+    if (query.length < 2) return;
     setRecipientLoading(true);
+    setRecipient(null);
+    setRecipientResults([]);
     setError('');
     try {
-      const result = await api('support/users?email=' + encodeURIComponent(email));
-      if (!result.user) {
-        setRecipient(null);
-        setError('Aucun compte Pata ne correspond à cette adresse e-mail.');
-      } else {
-        setRecipient(result.user);
-      }
+      const result = await api('support/users?q=' + encodeURIComponent(query));
+      const matches = result.users || (result.user ? [result.user] : []);
+      setRecipientResults(matches);
+      if (matches.length === 1) setRecipient(matches[0]);
+      if (!matches.length) setError('Aucun utilisateur Pata ne correspond à cette recherche.');
     } catch (lookupError) {
       setError(lookupError.message || 'Impossible de retrouver cet utilisateur.');
     } finally {
       setRecipientLoading(false);
+    }
+  };
+
+  const assignSupportAgent = async (agentId) => {
+    const agent = SUPPORT_AGENTS.find((item) => item.id === agentId);
+    if (!agent || !selectedId || assignmentLoading) return;
+    setAssignmentLoading(true);
+    setError('');
+    try {
+      const result = await api('support/assign', 'POST', { conversationId: selectedId, supportAgentId: agent.id });
+      if (result.conversation) onConversationUpdated(result.conversation);
+    } catch (assignmentError) {
+      setError(assignmentError.message || 'Impossible de changer le conseiller attribué.');
+    } finally {
+      setAssignmentLoading(false);
     }
   };
 
@@ -222,19 +244,18 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#dce9df] bg-white px-3 py-3 shadow-sm sm:px-4">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eaf4ed] text-[#075b43]"><MessageSquarePlus size={20}/></span>
-          <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#0b5c46]">PATA · ÉQUIPE</p><h1 className="truncate text-base font-bold text-slate-900 sm:text-lg">Support Pata</h1><p className="text-[11px] text-slate-500">Conversations de l’équipe avec les utilisateurs</p></div>
+          <div className="min-w-0"><h1 className="truncate text-base font-bold text-slate-900 sm:text-lg">Conversations clients</h1><p className="text-[11px] text-slate-500">Historique et messages des utilisateurs</p></div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#eef7f0] px-2.5 py-1.5 text-[10px] font-semibold text-[#0b684c]"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"/>Support actif</span>
           <span className="rounded-full bg-slate-100 px-2.5 py-1.5 text-[10px] font-semibold text-slate-700">{unread} non lu(s)</span>
-          <button type="button" onClick={startCompose} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#0b5c46] px-3 text-xs font-semibold text-white hover:bg-[#064b38]"><MessageSquarePlus size={15}/> Nouveau message</button>
+          <button type="button" onClick={() => { setInviteOpen((value) => !value); setInviteFeedback(''); }} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"><MailPlus size={14}/> Ajouter un membre</button>
+          <button type="button" onClick={startCompose} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#0b5c46] px-3 text-xs font-semibold text-white hover:bg-[#064b38]"><MessageSquarePlus size={15}/> Nouvelle discussion</button>
         </div>
       </header>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-        <div className="flex items-center gap-2 text-[11px] text-slate-600"><ShieldCheck size={15} className="text-[#0b5c46]"/>Accès limité aux conversations du support</div>
-        <button type="button" onClick={() => { setInviteOpen((value) => !value); setInviteFeedback(''); }} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"><MailPlus size={14}/> Ajouter un membre</button>
-        {inviteOpen && (
+      {inviteOpen && (
+        <div className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+
           <form onSubmit={requestStaffAccess} className="w-full border-t border-slate-100 pt-3">
             <label className="block text-[11px] font-semibold text-slate-700" htmlFor="support-agent-email">Adresse e-mail du membre proposé</label>
             <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
@@ -244,8 +265,8 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
             <p className="mt-2 text-[10px] text-slate-500">L’accès n’est pas immédiat : l’administrateur principal doit valider la demande dans l’espace administrateur.</p>
             {inviteFeedback && <p role="status" className="mt-2 rounded-lg bg-[#eff7f1] p-2 text-xs text-[#075b43]">{inviteFeedback}</p>}
           </form>
-        )}
-      </div>
+        </div>
+      )}
 
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</p>}
 
@@ -260,7 +281,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
             {loading && !items.length && <p className="py-8 text-center text-xs text-slate-500"><Loader2 size={15} className="mr-1 inline animate-spin"/>Chargement…</p>}
             {visible.map((item) => (
               <button key={item.id} type="button" onClick={() => choose(item)} aria-current={selectedId === item.id ? 'true' : undefined} className={'w-full rounded-xl border p-3 text-left transition ' + (selectedId === item.id ? 'border-[#b9d9c5] bg-[#eff7f1]' : 'border-transparent hover:bg-slate-50')}>
-                <span className="flex items-start justify-between gap-2"><span className="flex min-w-0 items-center gap-2"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#edf4ef] text-xs font-bold text-[#0b5c46]">{String(item.userName || 'U').trim().slice(0,1).toUpperCase()}</span><span className="min-w-0"><span className="block truncate text-xs font-bold text-slate-900">{item.userName || 'Utilisateur Pata'}</span><span className="mt-0.5 block truncate text-[10px] text-slate-500">{item.userEmail || item.userId}</span></span></span>{item.unreadForAdmin && <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-[#0b8f61]" aria-label="Nouveau message"/>}</span>
+                <span className="flex items-start justify-between gap-2"><span className="flex min-w-0 items-center gap-2">{item.userPhotoURL ? <img src={item.userPhotoURL} alt={item.userName || 'Photo du client'} loading="lazy" className="h-9 w-9 shrink-0 rounded-full object-cover"/> : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#edf4ef] text-xs font-bold text-[#0b5c46]">{String(item.userName || 'U').trim().slice(0,1).toUpperCase()}</span>}<span className="min-w-0"><span className="block truncate text-xs font-bold text-slate-900">{item.userName || 'Utilisateur Pata'}</span><span className="mt-0.5 block truncate text-[10px] text-slate-500">{item.userEmail || item.userId}</span></span></span>{item.unreadForAdmin && <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-[#0b8f61]" aria-label="Nouveau message"/>}</span>
                 <p className="mt-2 line-clamp-2 text-[11px] leading-4 text-slate-600">{item.lastMessageSender === 'admin' ? 'Vous : ' : ''}{item.lastMessagePreview || 'Nouvelle demande'}</p>
                 <div className="mt-2 flex items-center justify-between gap-2"><span className="text-[9px] text-slate-400">{dateLabel(item.lastMessageAt || item.updatedAt)}</span><span className={'rounded-full px-2 py-0.5 text-[9px] font-semibold ' + (item.status === 'closed' ? 'bg-slate-100 text-slate-500' : item.unreadForAdmin ? 'bg-amber-50 text-amber-800' : item.lastMessageSender === 'admin' ? 'bg-[#eef7f0] text-[#0b684c]' : 'bg-blue-50 text-blue-700')}>{item.status === 'closed' ? 'Clôturée' : item.unreadForAdmin ? 'Nouveau' : item.lastMessageSender === 'admin' ? 'Répondu' : 'En attente'}</span></div>
               </button>
@@ -276,18 +297,20 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
               <header className="flex items-center gap-3 border-b border-slate-100 px-3 py-3 sm:px-4"><button type="button" onClick={backToList} className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden" aria-label="Retour aux conversations"><ArrowLeft size={17}/></button><div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]"><UserRound size={18}/></div><div><h2 className="text-sm font-bold text-slate-900">Nouvelle conversation</h2><p className="text-[11px] text-slate-500">Écrire directement à un utilisateur Pata</p></div></header>
               <div className="flex-1 p-4 sm:p-6">
                 <form onSubmit={findRecipient} className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-[#f8faf8] p-4">
-                  <label htmlFor="support-recipient-email" className="block text-xs font-semibold text-slate-800">Adresse e-mail du compte utilisateur</label>
-                  <div className="mt-2 flex flex-col gap-2 sm:flex-row"><input id="support-recipient-email" type="email" required value={recipientEmail} onChange={(event) => { setRecipientEmail(event.target.value); setRecipient(null); }} placeholder="utilisateur@exemple.com" className="h-11 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#0b5c46]"/><button type="submit" disabled={recipientLoading || !recipientEmail.trim()} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-xs font-semibold text-white disabled:opacity-50">{recipientLoading ? <Loader2 size={15} className="animate-spin"/> : <Search size={15}/>} Rechercher</button></div>
-                  <p className="mt-2 text-[10px] text-slate-500">La recherche s’effectue par adresse e-mail exacte afin d’éviter d’exposer l’ensemble des comptes.</p>
+                  <label htmlFor="support-recipient-email" className="block text-xs font-semibold text-slate-800">Nom ou adresse e-mail du client</label>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row"><input id="support-recipient-email" type="search" required minLength={2} value={recipientEmail} onChange={(event) => { setRecipientEmail(event.target.value); setRecipient(null); setRecipientResults([]); }} placeholder="Rechercher un nom ou un e-mail…" className="h-11 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#0b5c46]"/><button type="submit" disabled={recipientLoading || recipientEmail.trim().length < 2} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-xs font-semibold text-white disabled:opacity-50">{recipientLoading ? <Loader2 size={15} className="animate-spin"/> : <Search size={15}/>} Rechercher</button></div>
+                  <p className="mt-2 text-[10px] text-slate-500">Tu peux rechercher avec le nom, le prénom ou l’adresse e-mail. Seuls les comptes correspondants sont affichés.</p>
                 </form>
-                {recipient && <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-[#c9e1d0] bg-[#f0f7f2] p-4"><div className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-sm font-bold text-[#0b5c46]">{recipient.displayName.slice(0,1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-slate-900">{recipient.displayName}</p><p className="truncate text-xs text-slate-600">{recipient.email}</p></div><CheckCheck size={19} className="text-[#0b684c]"/></div><p className="mt-3 text-xs leading-5 text-slate-600">Le message sera enregistré dans sa conversation Pata et il recevra une notification.</p></div>}
-                {recipient && <div className="mx-auto mt-4 max-w-lg"><SupportThread key={'new-to-' + recipient.id} user={user} targetUser={recipient} adminMode apiOverride={api} autoFocusReply onConversationCreated={onCreated} onConversationUpdated={onConversationUpdated}/></div>}
+                {recipientResults.length > 0 && !recipient && <div className="mx-auto mt-3 max-w-lg space-y-2" aria-label="Résultats de recherche">{recipientResults.map((person) => <button key={person.id} type="button" onClick={() => setRecipient(person)} className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-[#b9d9c5] hover:bg-[#f5faf6]">{person.photoURL ? <img src={person.photoURL} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover"/> : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#edf4ef] text-sm font-bold text-[#0b5c46]">{String(person.displayName || 'U').trim().slice(0,1).toUpperCase()}</span>}<span className="min-w-0 flex-1"><strong className="block truncate text-sm text-slate-900">{person.displayName}</strong><span className="block truncate text-xs text-slate-500">{person.email || 'Adresse e-mail non renseignée'}</span></span><CheckCheck size={18} className="text-[#0b684c]"/></button>)}</div>}
+                {recipient && <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-[#c9e1d0] bg-[#f0f7f2] p-4"><div className="flex items-center gap-3">{recipient.photoURL ? <img src={recipient.photoURL} alt={recipient.displayName} className="h-11 w-11 shrink-0 rounded-full object-cover"/> : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-sm font-bold text-[#0b5c46]">{String(recipient.displayName || 'U').trim().slice(0,1).toUpperCase()}</span>}<div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-slate-900">{recipient.displayName}</p><p className="truncate text-xs text-slate-600">{recipient.email}</p></div><CheckCheck size={19} className="text-[#0b684c]"/></div><p className="mt-3 text-xs leading-5 text-slate-600">Le message sera enregistré dans sa conversation Pata et il recevra une notification.</p><button type="button" onClick={() => { setRecipient(null); }} className="mt-3 text-[11px] font-semibold text-[#0b5c46] underline">Changer d’utilisateur</button></div>}
+                {recipient && <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-slate-200 bg-white p-3"><p className="mb-2 text-xs font-semibold text-slate-800">Choisir le conseiller qui prendra cette discussion</p><div className="grid grid-cols-3 gap-2">{SUPPORT_AGENTS.map((agent) => <button key={agent.id} type="button" onClick={() => setAssignedAgentId(agent.id)} aria-pressed={assignedAgentId === agent.id} className={'flex min-w-0 flex-col items-center gap-1 rounded-xl border p-2 text-center ' + (assignedAgentId === agent.id ? 'border-[#0b7657] bg-[#eff7f1]' : 'border-slate-200 bg-white')}><img src={agent.avatar} alt={agent.name} className="h-10 w-10 rounded-full object-cover"/><strong className="text-[10px] text-slate-800">{agent.name}</strong><span className="text-[9px] text-slate-500">{agent.role}</span></button>)}</div></div>}
+                {recipient && <div className="mx-auto mt-3 max-w-lg"><SupportThread key={'new-to-' + recipient.id} user={user} targetUser={recipient} supportAgentId={assignedAgentId} adminMode apiOverride={api} autoFocusReply onBack={backToList} onConversationCreated={onCreated} onConversationUpdated={onConversationUpdated}/></div>}
               </div>
             </section>
           ) : selectedId ? (
             <section className="flex h-full min-h-0 flex-1 flex-col">
               <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
-                <button type="button" onClick={backToList} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors active:bg-slate-100 lg:hidden" aria-label="Retour à la liste"><ArrowLeft size={18}/></button>
+                <div className="flex min-w-0 flex-1 items-center gap-2"><img src={selected?.supportAgentAvatar || getSupportAgent(selectedId).avatar} alt={selected?.supportAgentName || 'Conseiller'} className="h-8 w-8 shrink-0 rounded-full object-cover"/><label className="min-w-0 flex-1"><span className="block text-[9px] font-semibold text-slate-500">Conseiller attribué</span><select value={selected?.supportAgentId || getSupportAgent(selectedId).id} onChange={(event) => void assignSupportAgent(event.target.value)} disabled={assignmentLoading} aria-label="Conseiller attribué à cette conversation" className="h-8 max-w-full bg-transparent text-xs font-semibold text-slate-800 outline-none disabled:opacity-60">{SUPPORT_AGENTS.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label></div>
                 <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
                   <span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (selected?.status === 'closed' ? 'bg-slate-100 text-slate-600' : 'bg-[#eef7f0] text-[#0b684c]')}>{selected?.status === 'closed' ? 'Clôturée' : 'Ouverte'}</span>
                   {selected?.status === 'closed'
@@ -295,7 +318,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
                     : <button type="button" onClick={closeConversation} className="h-9 rounded-full border border-slate-200 px-3 text-[10px] font-semibold text-slate-600 transition-colors active:bg-slate-50">Clôturer</button>}
                 </div>
               </div>
-              <SupportThread key={selectedId} user={user} conversationId={selectedId} conversation={selected} adminMode apiOverride={api} onConversationUpdated={onConversationUpdated}/>
+              <SupportThread key={selectedId} user={user} conversationId={selectedId} conversation={selected} adminMode apiOverride={api} onBack={backToList} onConversationUpdated={onConversationUpdated}/>
             </section>
           ) : (
             <div className="grid h-full min-h-0 flex-1 place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center"><div><LifeBuoy size={34} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Choisis une conversation</p><p className="mt-1 text-xs text-slate-500">Les messages et les pièces jointes s’afficheront ici.</p><button type="button" onClick={startCompose} className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5c46] px-4 text-xs font-semibold text-white"><MessageSquarePlus size={15}/> Écrire à un utilisateur</button></div></div>
