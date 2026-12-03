@@ -12,6 +12,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { getDateLocale } from '@/lib/i18n/dateLocale.mjs';
 import { useAppDialog } from '@/hooks/useAppDialog';
 import { fetchChats, fetchChatMessages, createChat, updateChatMessages, deleteChat, updateChatTitle, updateChatPinned } from '@/lib/firestore/ai_chats';
+import { fitAssistantPrompt, getAssistantPromptLimit } from '@/lib/ai/promptLimits.mjs';
 
 const SUGGESTIONS = {
   fr: [
@@ -355,7 +356,7 @@ function setCachedChatMessages(uid, chatId, messages) {
   }
 }
 
-export function AssistantChat({ open, onClose, initialPrompt = "" }) {
+export function AssistantChat({ open, onClose, initialPrompt = "", initialPromptWasTruncated = false }) {
   const { user } = useAuth();
   const { appConfirm, appAlert, dialog } = useAppDialog();
   const { language } = useLanguage();
@@ -367,7 +368,7 @@ export function AssistantChat({ open, onClose, initialPrompt = "" }) {
   const chatLoadSequenceRef = useRef(0);
   const [input, setInput] = useState('');
   const [inputError, setInputError] = useState('');
-  const messageLimit = input.includes('CONTENU DU DOCUMENT :') ? 5000 : 1800;
+  const messageLimit = getAssistantPromptLimit(input);
   const [loading, setLoading] = useState(false);
   const [imageFile, setImageFile] = useState(null);
   
@@ -435,7 +436,13 @@ export function AssistantChat({ open, onClose, initialPrompt = "" }) {
 
   useEffect(() => {
     if (open && initialPrompt) {
-      setInput(String(initialPrompt).slice(0, 5000)); setInputError('');
+      const fitted = fitAssistantPrompt(initialPrompt);
+      setInput(fitted.text);
+      setInputError(fitted.truncated || initialPromptWasTruncated
+        ? (language === 'en'
+          ? 'The context was shortened to fit the assistant message limit. Review it before sending.'
+          : 'Le contexte a été condensé pour respecter la limite de Mč. Vérifie-le avant l’envoi.')
+        : '');
       chatLoadSequenceRef.current += 1;
       setLoadingChat(false);
       setActiveChatId(null);
@@ -443,7 +450,7 @@ export function AssistantChat({ open, onClose, initialPrompt = "" }) {
       setShowSidebar(false);
       setTimeout(() => textareaRef.current?.focus(), 50);
     }
-  }, [open, initialPrompt]);
+  }, [open, initialPrompt, initialPromptWasTruncated, language]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -605,11 +612,11 @@ export function AssistantChat({ open, onClose, initialPrompt = "" }) {
   };
 
   const handleInputChange = (e) => {
-    const raw = e.target.value;
-    const limit = raw.includes('CONTENU DU DOCUMENT :') ? 5000 : 1800;
-    const val = raw.slice(0, limit);
-    setInput(val);
-    setInputError(raw.length > limit ? (language === 'en' ? `The limit is ${limit.toLocaleString('en-GB')} characters. The text was shortened to prevent overflow.` : `La limite est de ${limit.toLocaleString('fr-FR')} caractères. Le texte a été raccourci pour éviter un dépassement.`) : '');
+    const fitted = fitAssistantPrompt(e.target.value);
+    setInput(fitted.text);
+    setInputError(fitted.truncated ? (language === 'en'
+      ? `The ${fitted.limit.toLocaleString('en-GB')} character limit was reached. The context was condensed; review it before sending.`
+      : `La limite de ${fitted.limit.toLocaleString('fr-FR')} caractères a été atteinte. Le contexte a été condensé ; vérifie-le avant l’envoi.`) : '');
     if (val.endsWith('@')) {
       setShowMentions(true);
     } else if (showMentions && !val.includes('@')) {
@@ -645,8 +652,14 @@ export function AssistantChat({ open, onClose, initialPrompt = "" }) {
 
   const sendMessage = async (rawText) => {
     if ((!rawText.trim() && !imageFile) || loading) return;
-    const allowedLength = rawText.includes('CONTENU DU DOCUMENT :') ? 5000 : 1800;
-    if (rawText.length > allowedLength) { setInput(rawText.slice(0, allowedLength)); setInputError(language === 'en' ? `The limit is ${allowedLength.toLocaleString('en-GB')} characters. Shorten your message before sending.` : `La limite est de ${allowedLength.toLocaleString('fr-FR')} caractères. Raccourcis ton message avant l’envoi.`); return; }
+    const fitted = fitAssistantPrompt(rawText);
+    if (fitted.truncated) {
+      setInput(fitted.text);
+      setInputError(language === 'en'
+        ? `The ${fitted.limit.toLocaleString('en-GB')} character limit was reached. Review the shortened context before sending.`
+        : `La limite de ${fitted.limit.toLocaleString('fr-FR')} caractères a été atteinte. Vérifie le contexte condensé avant l’envoi.`);
+      return;
+    }
     setInputError('');
     
     const hasAudio = /@audio/i.test(rawText);

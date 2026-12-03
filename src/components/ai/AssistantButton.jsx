@@ -3,14 +3,18 @@
 import { useEffect, useState } from 'react';
 import { BrainCircuit } from 'lucide-react';
 import { AssistantChat } from './AssistantChat';
+import { fitAssistantPrompt } from '@/lib/ai/promptLimits.mjs';
 
 export function AssistantButton({ showLauncher = true }) {
   const [open, setOpen] = useState(false);
   const [initialPrompt, setInitialPrompt] = useState('');
+  const [initialPromptWasTruncated, setInitialPromptWasTruncated] = useState(false);
 
   useEffect(() => {
     const handleOpen = (event) => {
-      setInitialPrompt(String(event.detail?.prompt || ''));
+      const fitted = fitAssistantPrompt(event.detail?.prompt);
+      setInitialPrompt(fitted.text);
+      setInitialPromptWasTruncated(fitted.truncated || event.detail?.promptWasTruncated === true);
       setOpen(true);
     };
     window.addEventListener('pata:assistant-open', handleOpen);
@@ -33,7 +37,7 @@ export function AssistantButton({ showLauncher = true }) {
         </span>
       </button>
       )}
-      <AssistantChat open={open} initialPrompt={initialPrompt} onClose={() => { setOpen(false); setInitialPrompt(''); }} />
+      <AssistantChat open={open} initialPrompt={initialPrompt} initialPromptWasTruncated={initialPromptWasTruncated} onClose={() => { setOpen(false); setInitialPrompt(''); setInitialPromptWasTruncated(false); }} />
     </>
   );
 }

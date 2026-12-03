@@ -2,6 +2,7 @@
 
 import { Sparkles } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
+import { fitAssistantPrompt } from '@/lib/ai/promptLimits.mjs';
 
 export function AssistantShortcut({
   label = 'Demander à Mč',
@@ -12,8 +13,11 @@ export function AssistantShortcut({
   const { language } = useLanguage();
   const openAssistant = () => {
     if (typeof window === 'undefined') return;
+    const fitted = fitAssistantPrompt(language === 'en'
+      ? (promptEn || 'Help me understand this part of Pata and make a good decision.')
+      : (prompt || 'Aide-moi à comprendre cette partie de Pata et à prendre une bonne décision.'));
     window.dispatchEvent(new CustomEvent('pata:assistant-open', {
-      detail: { prompt: String(language === 'en' ? (promptEn || 'Help me understand this part of Pata and make a good decision.') : (prompt || 'Aide-moi à comprendre cette partie de Pata et à prendre une bonne décision.')) },
+      detail: { prompt: fitted.text, promptWasTruncated: fitted.truncated },
     }));
   };
 
