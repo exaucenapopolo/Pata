@@ -89,9 +89,10 @@ test('le disponible du tableau de bord reprend les soldes vérifiés des sources
   assert.doesNotMatch(apiRoute, /buildDashboardMoneySummary/);
 });
 
-test('les trois indicateurs du tableau de bord sont compacts et affichent leurs montants', () => {
+test('les indicateurs financiers du tableau de bord restent compacts et affichent les montants réels', () => {
   const dashboardPage = fs.readFileSync(new URL('../src/app/(app)/dashboard/page.js', import.meta.url), 'utf8');
-  assert.match(dashboardPage, /grid grid-cols-3 gap-2 border-t/);
+  assert.match(dashboardPage, /Disponible \(dettes incluses\)/);
+  assert.match(dashboardPage, /grid grid-cols-2 gap-2/);
   assert.match(dashboardPage, /formatCurrency\(periodIncomeTotal\)/);
   assert.match(dashboardPage, /formatCurrency\(periodExpenseTotal\)/);
   assert.match(dashboardPage, /formatCurrency\(globalBalance\)/);
