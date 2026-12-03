@@ -158,7 +158,10 @@ export default function SupportPage() {
     return (
       <main className="pata-support-page flex h-[100dvh] flex-col overflow-hidden bg-[#f2f7f3] px-0 py-0">
         <div className="mx-auto flex h-full min-h-0 w-full max-w-none flex-1 flex-col">
-          <AdminSupportInbox api={api} user={user} embedded />
+          <AdminSupportInbox api={api} user={user} embedded onExit={() => {
+            if (typeof window !== 'undefined' && window.history.length > 1) router.back();
+            else router.replace('/dashboard');
+          }} />
         </div>
       </main>
     );

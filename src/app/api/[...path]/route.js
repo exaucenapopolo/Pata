@@ -11731,6 +11731,7 @@ function serializeSupportConversation(document) {
     supportAgentName: assignedAgent.name,
     supportAgentRole: assignedAgent.role,
     supportAgentAvatar: assignedAgent.avatar,
+    wallpaper: ['savings', 'wallet', 'growth'].includes(data.wallpaper) ? data.wallpaper : 'savings',
     status: data.status === 'closed' ? 'closed' : 'open',
     lastMessagePreview: String(data.lastMessagePreview || '').slice(0, 160),
     lastMessageSender: data.lastMessageSender === 'admin' ? 'admin' : 'user',
@@ -12188,6 +12189,7 @@ async function handleSupportSend(request) {
     const attachments = sanitizeSupportAttachments(body.attachments);
     const replyToMessageId = String(body.replyToMessageId || '').trim().slice(0, 150);
     if (replyToMessageId && !/^[A-Za-z0-9_-]{1,150}$/.test(replyToMessageId)) return errorResponse('Message cité invalide.', 400);
+    const requestedWallpaper = ['savings', 'wallet', 'growth'].includes(body.wallpaper) ? body.wallpaper : '';
     const requestedSupportAgent = adminMode && body.supportAgentId
       ? SUPPORT_AGENTS.find((agent) => agent.id === String(body.supportAgentId))
       : null;
@@ -12268,6 +12270,9 @@ async function handleSupportSend(request) {
         supportAgentName: assignedAgent.name,
         supportAgentRole: assignedAgent.role,
         supportAgentAvatar: assignedAgent.avatar,
+        wallpaper: adminMode
+          ? (['savings', 'wallet', 'growth'].includes(current.wallpaper) ? current.wallpaper : 'savings')
+          : (requestedWallpaper || (['savings', 'wallet', 'growth'].includes(current.wallpaper) ? current.wallpaper : 'savings')),
         // Any new message reopens a previously closed thread so it returns to the active inbox.
         status: 'open',
         lastMessagePreview: preview,
@@ -12294,7 +12299,7 @@ async function handleSupportSend(request) {
         deliveredAt: null,
         readAt: null,
       });
-      return { ...current, ...next, id: conversationRef.id, targetUid, userProfile, senderName: messageSenderName, senderPhotoURL: messageSenderPhotoURL, senderAgentId: adminMode ? assignedAgent.id : '', userName: next.userName, userEmail: next.userEmail };
+      return { ...current, ...next, id: conversationRef.id, targetUid, userProfile, senderName: messageSenderName, senderPhotoURL: messageSenderPhotoURL, senderAgentId: adminMode ? assignedAgent.id : '', userName: next.userName, userEmail: next.userEmail, replyTo };
     });
 
     if (conversationData.duplicate) {
@@ -12391,7 +12396,7 @@ async function handleSupportSend(request) {
         senderAgentId: conversationData.senderAgentId || '',
         text,
         attachments,
-        replyTo,
+        replyTo: conversationData.replyTo || null,
         isDeleted: false,
         createdAt: now.toDate().toISOString(),
         deliveredAt: null,
@@ -12463,6 +12468,41 @@ async function handleSupportDeleteMessage(request) {
     });
   } catch (error) {
     return errorResponse(error.message || 'Impossible de supprimer ce message.', 400);
+  }
+}
+
+
+async function handleSupportWallpaper(request) {
+  try {
+    const decoded = await authenticate(request);
+    if (await getSupportStaffContext(decoded)) {
+      return errorResponse('Le fond de discussion est choisi par le client.', 403);
+    }
+    const body = await request.json().catch(() => ({}));
+    const conversationId = supportConversationId(body.conversationId);
+    const wallpaper = String(body.wallpaper || '');
+    if (!['savings', 'wallet', 'growth'].includes(wallpaper)) {
+      return errorResponse('Choisis un fond de discussion valide.', 400);
+    }
+    const conversationRef = adminDb.collection('supportConversations').doc(conversationId);
+    const snapshot = await conversationRef.get();
+    if (!snapshot.exists) return errorResponse('Cette conversation n’existe plus.', 404);
+    const conversation = snapshot.data() || {};
+    if (String(conversation.userId || '') !== decoded.uid) {
+      return errorResponse('Tu ne peux modifier que le fond de tes propres conversations.', 403);
+    }
+    // Do not touch updatedAt: changing the wallpaper must not reorder the support inbox.
+    await conversationRef.set({
+      wallpaper,
+      wallpaperUpdatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    const updated = await conversationRef.get();
+    return NextResponse.json({
+      success: true,
+      conversation: serializeSupportConversation({ id: updated.id, data: () => updated.data() || {} }),
+    });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible d’enregistrer le fond de cette conversation.', 400);
   }
 }
 
@@ -12599,6 +12639,7 @@ const ROUTES = {
   'support/conversations': { GET: handleSupportConversations },
   'support/messages': { GET: handleSupportMessages, POST: handleSupportSend },
   'support/messages/delete': { POST: handleSupportDeleteMessage },
+  'support/wallpaper': { POST: handleSupportWallpaper },
   'support/assign': { POST: handleSupportAssign },
   'support/users': { GET: handleSupportUserLookup },
   'support/team/request': { POST: handleSupportTeamRequest },

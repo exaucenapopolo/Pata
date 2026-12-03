@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, CheckCheck, ChevronDown, LifeBuoy, Loader2, MailPlus, MessageSquarePlus, RefreshCw, Search, Send, UserRound } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, ChevronDown, LifeBuoy, Loader2, MailPlus, MessageSquarePlus, RefreshCw, Search, Send, UserRound, X } from 'lucide-react';
 import { SupportThread } from '@/components/support/SupportThread';
 import { SUPPORT_AGENTS, getSupportAgent } from '@/lib/support/agents.mjs';
 
@@ -11,7 +11,7 @@ const dateLabel = (value) => {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
 
-export function AdminSupportInbox({ api, user = null, embedded = false }) {
+export function AdminSupportInbox({ api, user = null, embedded = false, onExit = null }) {
   const [requestedId, setRequestedId] = useState('');
   const [items, setItems] = useState([]);
   const [selectedId, setSelectedId] = useState('');
@@ -66,9 +66,6 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
       if (requestedId) {
         setSelectedId(requestedId);
         setComposeOpen(false);
-      } else if (!selectedId && next[0]) {
-        setSelectedId(next[0].id);
-        setSelected(next[0]);
       }
       setHasMore(result.hasMore === true);
       setNextCursor(result.nextCursor || null);
@@ -156,6 +153,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
   };
 
   const startCompose = () => {
+    setAgentPickerOpen(false);
     setSelectedId('');
     setSelected(null);
     setRecipient(null);
@@ -232,28 +230,6 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
     void load(true);
   };
 
-  const closeConversation = async () => {
-    if (!selectedId || selected?.status === 'closed') return;
-    try {
-      await api('support/close', 'POST', { conversationId: selectedId });
-      setSelected((current) => current ? { ...current, status: 'closed' } : current);
-      setItems((current) => current.map((item) => item.id === selectedId ? { ...item, status: 'closed' } : item));
-    } catch (closeError) {
-      setError(closeError.message || 'Impossible de clôturer cette conversation.');
-    }
-  };
-
-  const reopenConversation = async () => {
-    if (!selectedId || selected?.status !== 'closed') return;
-    try {
-      await api('support/reopen', 'POST', { conversationId: selectedId });
-      setSelected((current) => current ? { ...current, status: 'open' } : current);
-      setItems((current) => current.map((item) => item.id === selectedId ? { ...item, status: 'open' } : item));
-    } catch (reopenError) {
-      setError(reopenError.message || 'Impossible de rouvrir cette conversation.');
-    }
-  };
-
   const onConversationUpdated = (updatedConversation) => {
     if (!updatedConversation?.id) return;
     setItems((current) => current.map((item) => item.id === updatedConversation.id
@@ -275,6 +251,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
           <span className="rounded-full bg-slate-100 px-2.5 py-1.5 text-[10px] font-semibold text-slate-700">{unread} non lu(s)</span>
           <button type="button" onClick={() => { setInviteOpen((value) => !value); setInviteFeedback(''); }} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"><MailPlus size={14}/> Ajouter un membre</button>
           <button type="button" onClick={startCompose} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#0b5c46] px-3 text-xs font-semibold text-white hover:bg-[#064b38]"><MessageSquarePlus size={15}/> Nouvelle discussion</button>
+          {onExit && <button type="button" onClick={onExit} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50" aria-label="Fermer le support et revenir à l’application"><X size={14}/> Fermer le support</button>}
         </div>
       </header>
 
@@ -320,7 +297,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
         <div className={(selectedId || composeOpen ? 'flex' : 'hidden lg:flex') + ' h-full min-h-0 min-w-0 flex-col'}>
           {composeOpen ? (
             <section className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <header className="flex items-center gap-3 border-b border-slate-100 px-3 py-3 sm:px-4"><button type="button" onClick={backToList} className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden" aria-label="Retour aux conversations"><ArrowLeft size={17}/></button><div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]"><UserRound size={18}/></div><div><h2 className="text-sm font-bold text-slate-900">Nouvelle conversation</h2><p className="text-[11px] text-slate-500">Écrire directement à un utilisateur Pata</p></div></header>
+              <header className="flex items-center gap-3 border-b border-slate-100 px-3 py-3 sm:px-4"><div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]"><UserRound size={18}/></div><div className="min-w-0 flex-1"><h2 className="text-sm font-bold text-slate-900">Nouvelle conversation</h2><p className="text-[11px] text-slate-500">Écrire directement à un utilisateur Pata</p></div><button type="button" onClick={backToList} aria-label="Fermer la nouvelle conversation" className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-[10px] font-semibold text-slate-600 hover:bg-slate-50"><X size={14}/> Fermer</button></header>
               <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
                 <form onSubmit={findRecipient} className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-[#f8faf8] p-4">
                   <label htmlFor="support-recipient-email" className="block text-xs font-semibold text-slate-800">Nom ou adresse e-mail du client</label>
@@ -361,9 +338,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
                   )}
                 </div><div className="flex min-w-0 flex-1 items-center justify-end gap-2">
                   <span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (selected?.status === 'closed' ? 'bg-slate-100 text-slate-600' : 'bg-[#eef7f0] text-[#0b684c]')}>{selected?.status === 'closed' ? 'Clôturée' : 'Ouverte'}</span>
-                  {selected?.status === 'closed'
-                    ? <button type="button" onClick={reopenConversation} className="h-9 rounded-full border border-[#c9e1d0] px-3 text-[10px] font-semibold text-[#0b684c] transition-colors active:bg-[#eff7f1]">Réouvrir</button>
-                    : <button type="button" onClick={closeConversation} className="h-9 rounded-full border border-slate-200 px-3 text-[10px] font-semibold text-slate-600 transition-colors active:bg-slate-50">Clôturer</button>}
+                  <button type="button" onClick={backToList} title="Fermer l’affichage de cette conversation" aria-label="Fermer la conversation et revenir à la liste" className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-[10px] font-semibold text-slate-600 transition-colors hover:bg-slate-50"><X size={14}/> Fermer</button>
                 </div>
               </div>
               <SupportThread key={selectedId} user={user} conversationId={selectedId} conversation={selected} adminMode apiOverride={api} onBack={backToList} onConversationUpdated={onConversationUpdated}/>
