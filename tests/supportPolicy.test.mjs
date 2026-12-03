@@ -184,7 +184,7 @@ test('la messagerie adapte la liste, conserve un retour visible et permet de cha
   const inbox = read('src/components/admin/AdminSupportInbox.jsx');
   const thread = read('src/components/support/SupportThread.jsx');
   assert.match(inbox, /selectedId \|\| composeOpen \? 'hidden lg:flex' : 'flex'/);
-  assert.match(inbox, /Retour à la liste/);
+  assert.match(thread, /aria-label="Retour aux conversations"/);
   assert.match(inbox, /Répondues/);
   assert.match(inbox, /support\/assign/);
   assert.match(inbox, /SUPPORT_AGENTS\.map/);
