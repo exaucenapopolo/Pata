@@ -194,7 +194,9 @@ test('la boîte admin peut parcourir les conversations au-delà des 50 première
 test('la messagerie adapte la liste, conserve un retour visible et permet de changer de conseiller', () => {
   const inbox = read('src/components/admin/AdminSupportInbox.jsx');
   const thread = read('src/components/support/SupportThread.jsx');
-  assert.match(inbox, /selectedId \|\| composeOpen \? 'hidden lg:flex' : 'flex'/);
+  assert.ok(inbox.includes("{selectedId ? ("));
+  assert.match(inbox, /adminFullscreen/);
+  assert.match(inbox, /Conseiller attribué/);
   assert.match(thread, /aria-label="Retour aux conversations"/);
   assert.match(inbox, /Répondues/);
   assert.match(inbox, /support\/assign/);
