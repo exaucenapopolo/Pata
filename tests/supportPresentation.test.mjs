@@ -82,8 +82,8 @@ test('le retour et le statut de discussion sont distincts de la fermeture du mod
   assert.match(inbox, /Fermer le support/);
   assert.match(inbox, /Clôturer/);
   assert.match(inbox, /Réouvrir/);
-  assert.match(api, /'support\/close': \\{ POST: handleSupportClose \\}/);
-  assert.match(api, /'support\/reopen': \\{ POST: handleSupportReopen \\}/);
+  assert.ok(api.includes("'support/close': { POST: handleSupportClose }"));
+  assert.ok(api.includes("'support/reopen': { POST: handleSupportReopen }"));
   assert.match(page, /router\.back\(\)/);
   assert.doesNotMatch(inbox, /title="Fermer l’affichage de cette conversation"/);
   assert.doesNotMatch(inbox, /else if \(!selectedId && next\[0\]\)/);
