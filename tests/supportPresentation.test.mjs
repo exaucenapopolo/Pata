@@ -51,13 +51,13 @@ test('les boutons flottants IA et support ont des positions distinctes sur Andro
   assert.match(support, /Support Pata/);
 });
 
-test('l’animation de navigation occupe le viewport au lieu de rester dans une carte', () => {
+test('la progression de navigation reste animée sans masquer ni bloquer les pages', () => {
   const progress = read('src/components/layout/AppNavigationProgress.jsx');
   const styles = read('src/app/theme-overrides.css');
-  assert.match(progress, /<AppLoadingScreen \/>/);
-  assert.doesNotMatch(progress, /<AppLoadingScreen compact/);
-  assert.match(styles, /\.pata-navigation-loading-overlay \{[\s\S]*?position: fixed;[\s\S]*?inset: 0;[\s\S]*?width: 100vw;[\s\S]*?height: 100dvh;/);
-  assert.match(styles, /\.pata-navigation-loading-overlay \.pata-loading-screen \{[\s\S]*?width: 100%;[\s\S]*?height: 100dvh;[\s\S]*?border-radius: 0;/);
+  assert.match(progress, /pata-route-progress/);
+  assert.match(progress, /<span \/>/);
+  assert.doesNotMatch(progress, /pata-navigation-loading-overlay|AppLoadingScreen/);
+  assert.match(styles, /\.pata-route-progress \{[^}]*pointer-events:\s*none/);
 });
 
 test('l’espace équipe du support est construit en plein écran avec une liste et un fil extensibles', () => {
