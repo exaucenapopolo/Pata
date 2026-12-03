@@ -76,7 +76,7 @@ test('les catégories professionnelles sont indépendantes des catégories perso
 test('le bouton du support est une icône de message seule, accessible et sans libellé redondant', () => {
   const launcher = read('src/components/support/SupportLauncher.jsx');
   assert.match(launcher, /MessageCircle/);
-  assert.match(launcher, /aria-label=.*Ouvrir le service client Pata/);
+  assert.match(launcher, /aria-label=.*Ouvrir le support Pata/);
   assert.match(launcher, /h-14 w-14/);
   assert.doesNotMatch(launcher, /Besoin d’aide|Écrire au service client|<Headset/);
 });
