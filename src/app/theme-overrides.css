@@ -1079,3 +1079,40 @@ html.dark .pata-chat-wallpaper .text-slate-600,
 html.dark .pata-chat-wallpaper .text-slate-500 { color: #b4c5b9 !important; }
 html.dark .pata-chat-composer textarea { color: #eff5f0 !important; }
 html.dark .pata-chat-composer .bg-slate-50 { background: #14221b !important; border-color: #365344 !important; }
+
+
+/* Shared controls: consistent 48px touch surfaces and native-feeling press feedback. */
+.pata-button {
+  min-height: 48px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pata-field {
+  min-height: 48px;
+  font-size: 16px !important;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pata-field:focus-visible {
+  outline: 2px solid rgba(39, 132, 90, .45);
+  outline-offset: 2px;
+}
+.pata-modal-sheet header button[aria-label="Fermer"] {
+  min-width: 48px;
+  min-height: 48px;
+}
+.pata-modal-sheet header button:active {
+  transform: scale(.96);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pata-button[data-variant="primary"]:hover:not(:disabled) { background-color: #064b38; box-shadow: 0 4px 12px rgba(7, 91, 67, .16); }
+  .pata-button[data-variant="secondary"]:hover:not(:disabled) { background-color: #f1f7f2; border-color: #c2ddc9; }
+  .pata-button[data-variant="ghost"]:hover:not(:disabled) { background-color: #f1f5f2; color: #17231e; }
+  .pata-button[data-variant="danger"]:hover:not(:disabled) { background-color: #991b1b; }
+  .pata-button[data-variant="outline"]:hover:not(:disabled) { background-color: #f1f7f2; border-color: #98c3a6; }
+  .pata-modal-sheet header button[aria-label="Fermer"]:hover { background-color: #e2e8e5; color: #33443a; }
+}
+html.dark .pata-modal-sheet header button[aria-label="Fermer"] {
+  background: #263b30 !important;
+  color: #d4e3d8 !important;
+}

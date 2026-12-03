@@ -35,7 +35,7 @@ export function Modal({ open, onClose, title, children, className, bodyClassName
         priority ? 'z-[130]' : 'z-50',
         fullScreen ? 'items-stretch justify-center px-0' : 'items-end justify-center px-0 sm:items-center sm:px-4 sm:py-4'
       )}
-      onMouseDown={(event) => { if (event.target === event.currentTarget) onCloseRef.current?.(); }}
+      onPointerDown={(event) => { if (event.target === event.currentTarget) onCloseRef.current?.(); }}
     >
       <section
         role="dialog"
@@ -47,12 +47,12 @@ export function Modal({ open, onClose, title, children, className, bodyClassName
           fullScreen && 'h-full max-h-full max-w-none rounded-none sm:max-h-full sm:rounded-none',
           className
         )}
-        onMouseDown={(event) => event.stopPropagation()}
+        onPointerDown={(event) => event.stopPropagation()}
       >
         {!fullScreen && <div className="pata-modal-handle sm:hidden" aria-hidden="true" />}
         <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5">
           <h2 id="pata-dialog-title" className="min-w-0 text-sm font-bold tracking-tight text-slate-900 sm:text-base">{title}</h2>
-          <button onClick={() => onCloseRef.current?.()} type="button" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500 transition hover:bg-slate-200 hover:text-slate-800" aria-label="Fermer">
+          <button onClick={() => onCloseRef.current?.()} type="button" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition-colors active:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400" aria-label="Fermer">
             <X size={18} />
           </button>
         </header>
