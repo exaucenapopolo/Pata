@@ -116,6 +116,8 @@ export default function BudgetsPage() {
   const [deleteCompleteBudgetOpen, setDeleteCompleteBudgetOpen] = useState(false);
   const [deletingCompleteBudget, setDeletingCompleteBudget] = useState(false);
   const [deleteCompleteBudgetFeedback, setDeleteCompleteBudgetFeedback] = useState('');
+  const [reallocationBusy, setReallocationBusy] = useState(false);
+  const [reallocationMessage, setReallocationMessage] = useState('');
 
   const [pinMenuId, setPinMenuId] = useState(null);
   const [pinSavingId, setPinSavingId] = useState('');
@@ -536,6 +538,57 @@ export default function BudgetsPage() {
         : 'Impossible de supprimer toutes les enveloppes de ce budget.'));
     } finally {
       setDeletingCompleteBudget(false);
+    }
+  };
+
+  const rebalanceExceededEnvelope = async () => {
+    if (!user?.uid || selectedIncome === 'all' || !liveDetails?.budgetId || liveDetails.remaining >= 0 || reallocationBusy) return;
+    const deficit = Math.ceil(Math.abs(Number(liveDetails.remaining) || 0));
+    const donors = enriched
+      .filter((item) => item.id !== liveDetails.id && item.budgetId && Number(item.remaining) > 0)
+      .sort((a, b) => Number(a.spent > 0) - Number(b.spent > 0) || Number(b.remaining) - Number(a.remaining));
+    const available = donors.reduce((sum, item) => sum + Math.floor(Number(item.remaining) || 0), 0);
+    if (!donors.length || available <= 0) {
+      setReallocationMessage(isEnglish ? 'No unused allocation is available in another envelope for this same income source.' : 'Aucune somme disponible dans une autre enveloppe de cette même source de revenus.');
+      return;
+    }
+    const moveLimit = Math.min(deficit, available);
+    const confirmed = await appConfirm({
+      title: isEnglish ? 'Rebalance this budget?' : 'Rééquilibrer ce budget ?',
+      message: (isEnglish ? 'Move up to ' : 'Déplacer jusqu’à ') + formatCurrency(moveLimit) + (isEnglish ? ' from other envelopes linked to the same income. The total allocation and income source stay unchanged.' : ' depuis les autres enveloppes liées au même revenu. Le total alloué et la source de revenus restent inchangés.'),
+      confirmLabel: isEnglish ? 'Rebalance' : 'Rééquilibrer',
+    });
+    if (!confirmed) return;
+    setReallocationBusy(true);
+    setReallocationMessage('');
+    const changed = [];
+    try {
+      let remaining = moveLimit;
+      for (const donor of donors) {
+        if (remaining <= 0) break;
+        const original = Math.max(0, Math.floor(Number(donor.allocated) || 0));
+        const move = Math.min(remaining, Math.floor(Number(donor.remaining) || 0));
+        if (!move) continue;
+        const nextAmount = original - move;
+        await upsertBudget(user.uid, { categoryId: donor.id, amount: nextAmount, value: nextAmount, calculationType: 'amount', frequency: 'monthly', month, incomeSourceId: selectedIncome });
+        changed.push({ categoryId: donor.id, amount: original });
+        remaining -= move;
+      }
+      const moved = moveLimit - remaining;
+      if (moved <= 0) throw new Error(isEnglish ? 'No amount could be moved.' : 'Aucun montant n’a pu être transféré.');
+      const targetAmount = Math.max(0, Math.floor(Number(liveDetails.allocated) || 0)) + moved;
+      await upsertBudget(user.uid, { categoryId: liveDetails.id, amount: targetAmount, value: targetAmount, calculationType: 'amount', frequency: 'monthly', month, incomeSourceId: selectedIncome });
+      setDetails(null);
+      setReallocationMessage((isEnglish ? 'Transferred: ' : 'Montant transféré : ') + formatCurrency(moved) + (isEnglish ? '. Total allocation preserved.' : '. Le total alloué est conservé.'));
+    } catch (error) {
+      for (const row of changed.reverse()) {
+        try {
+          await upsertBudget(user.uid, { categoryId: row.categoryId, amount: row.amount, value: row.amount, calculationType: 'amount', frequency: 'monthly', month, incomeSourceId: selectedIncome });
+        } catch { /* rollback is best effort; surface the original error */ }
+      }
+      setReallocationMessage(error?.message || (isEnglish ? 'Rebalancing failed.' : 'Le rééquilibrage a échoué.'));
+    } finally {
+      setReallocationBusy(false);
     }
   };
 
@@ -968,6 +1021,22 @@ export default function BudgetsPage() {
               <div className="rounded-lg bg-slate-50 p-3"><p className="text-[11px] text-slate-500">Dépensé</p><p className="mt-1 text-sm font-bold text-red-600">{formatCurrency(liveDetails.spent)}</p></div>
               <div className="rounded-lg bg-slate-50 p-3"><p className="text-[11px] text-slate-500">Restant</p><p className={`mt-1 text-sm font-bold ${liveDetails.remaining < 0 ? 'text-red-600' : 'text-emerald-700'}`}>{formatCurrency(liveDetails.remaining)}</p></div>
             </div>
+            {liveDetails.remaining < 0 && (
+              <section className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+                <p className="text-sm font-bold text-rose-900">{isEnglish ? 'This envelope is over budget' : 'Cette enveloppe a dépassé son budget'}</p>
+                <p className="mt-1 text-xs leading-5 text-rose-800">
+                  {isEnglish ? 'Overrun: ' + formatCurrency(Math.abs(liveDetails.remaining)) + '. Pata can move unused amounts from other envelopes tied to the same income source.' : 'Dépassement : ' + formatCurrency(Math.abs(liveDetails.remaining)) + '. Pata peut transférer les sommes non utilisées d’autres enveloppes liées à cette même source de revenus.'}
+                </p>
+                {selectedIncome === 'all' ? (
+                  <p className="mt-2 text-xs text-rose-800">{isEnglish ? 'Select a specific income source to safely rebalance its envelopes.' : 'Sélectionne une source de revenus précise pour rééquilibrer ses enveloppes sans mélanger les sources.'}</p>
+                ) : (
+                  <Button type="button" size="sm" className="mt-3 w-full" onClick={rebalanceExceededEnvelope} disabled={reallocationBusy}>
+                    {reallocationBusy ? (isEnglish ? 'Rebalancing…' : 'Rééquilibrage…') : (isEnglish ? 'Move unused amounts from other envelopes' : 'Réaffecter depuis les autres enveloppes')}
+                  </Button>
+                )}
+                {reallocationMessage && <p role="status" className="mt-2 text-xs leading-5 text-rose-800">{reallocationMessage}</p>}
+              </section>
+            )}
             <div className="rounded-lg border border-slate-200 p-3">
               <div className="flex justify-between text-xs text-slate-500"><span>Consommation</span><strong>{liveDetails.usage.toFixed(0)} %</strong></div>
               <ProgressBar value={Math.min(100, liveDetails.usage)} color={liveDetails.usage > 100 ? '#ef4444' : liveDetails.usage > 80 ? '#f59e0b' : liveDetails.color} />
