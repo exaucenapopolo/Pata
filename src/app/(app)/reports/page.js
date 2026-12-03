@@ -21,7 +21,7 @@ import { useCustomCategories } from '@/hooks/useCustomCategories';
 import { useWeeklyReport } from '@/hooks/useWeeklyReport';
 import { convertCurrencyAmount, formatCurrency, formatDate, getPreferredCurrencyCode, getPreferredLocale, resolveCategory, normalizeExpenseCategoryId } from '@/lib/utils';
 import { buildCategorySpendingAnalysis } from '@/lib/finance/categorySpendingAnalysis.mjs';
-import { buildPreviousReportRange, getMondayWeekStart } from '@/lib/finance/reportPeriods.mjs';
+import { buildPreviousReportRange, getMondayWeekStart, isReportMonthFullyCovered } from '@/lib/finance/reportPeriods.mjs';
 import { isIncomeCountedAsSource } from '@/lib/finance/incomeBalances.mjs';
 import { usePersistentPageState } from '@/hooks/usePersistentPageState';
 import { useAppDialog } from '@/hooks/useAppDialog';
@@ -318,7 +318,13 @@ export default function ReportsPage() {
       && expense.date?.slice(0, 7) === budget.month
       && (budget.incomeSourceId === 'all' || !budget.incomeSourceId || expense.incomeSourceId === budget.incomeSourceId))
       .reduce((sum, expense) => sum + (Number(expense.amount)||0), 0);
-    return { id: budget.id, category: category.label, month: budget.month, allocated: Number(budget.amount)||0, spent, remaining: Number(budget.amount||0)-spent };
+    const allocated = Number(budget.amount) || 0;
+    const isFullMonth = isReportMonthFullyCovered(range.start, range.end, budget.month);
+    return {
+      id: budget.id, category: category.label, month: budget.month,
+      allocated, spent, isFullMonth,
+      remaining: isFullMonth ? allocated - spent : null,
+    };
   }), [periodBudgets, financialExpenses, periodMonths, customCategories, range.start, range.end]);
 
   const periodGoalRows = goals.filter((goal) => goal.type === 'piggybank'
@@ -384,7 +390,10 @@ export default function ReportsPage() {
       item.date || item.month, item.source || exportLabels.income, item.categoryId || '', convertCurrencyAmount(Number(item.amount)||0), item.note || '']),
     ...periodExpenses.map((item) => [exportLabels.outflow, item.cashWithdrawal ? exportLabels.cashTransfer : item.neutralFlow ? exportLabels.loanGiven : translateText(EXPENSE_TYPE_LABELS[getExpenseType(item)], language), item.date || '', item.note || exportLabels.expense, resolveCategory(item.categoryId, 'expense', customCategories).label, convertCurrencyAmount(Number(item.amount)||0), item.incomeSourceName || '']),
     ...periodWalletDeposits.map((item) => [exportLabels.movement, exportLabels.walletTopup, item.createdAt?.toDate ? item.createdAt.toDate().toISOString().slice(0,10) : '', exportLabels.pataTopup, item.status || '', convertCurrencyAmount(Number(item.amount)||0), item.phone || '']),
-    ...budgetAnalysis.map((item) => [exportLabels.budget, exportLabels.everydayExpense, item.month, item.category, exportLabels.consumedAllocated, convertCurrencyAmount(item.spent), `${formatCurrency(item.allocated)} ${exportLabels.allocated}`]),
+    ...budgetAnalysis.map((item) => [exportLabels.budget, exportLabels.everydayExpense, item.month, item.category,
+      item.isFullMonth ? exportLabels.consumedAllocated : (isEnglish ? 'Spent in selected period' : 'Dépensé sur la période'),
+      convertCurrencyAmount(item.spent),
+      `${formatCurrency(item.allocated)} ${isEnglish ? 'monthly envelope' : 'enveloppe mensuelle'}`]),
     ...goalAnalysis.map((item) => [exportLabels.goal, exportLabels.savings, item.deadline, item.name, exportLabels.accumulatedSavings, item.saved == null ? 'Indisponible' : convertCurrencyAmount(item.saved), `${formatCurrency(item.target)} ${exportLabels.target}`]),
   ];
   const exportPdf = () => {
@@ -681,8 +690,17 @@ export default function ReportsPage() {
 
       <Card>
         <div className="mb-3 flex items-center justify-between"><CardTitle>Respect des budgets</CardTitle><span className="text-xs text-slate-400">{periodBudgets.length} enveloppe(s)</span></div>
-        <p className="mb-3 text-[11px] text-slate-500">Les enveloppes affichées appartiennent aux mois de cette période ; les dépenses sont calculées uniquement entre {range.start} et {range.end}.</p>
-        {budgetAnalysis.length ? <><div className="space-y-3 md:hidden">{budgetAnalysis.map((item)=><div key={`mobile-${item.id}`} className="rounded-xl border border-slate-200 p-3"><div className="flex items-start justify-between gap-2"><div><p className="text-sm font-semibold">{item.category}</p><p className="text-[11px] text-slate-400">{item.month}</p></div><span className={`text-xs font-semibold ${item.remaining<0?'text-red-600':'text-emerald-700'}`}>{item.remaining<0?`Dépassé de ${formatCurrency(Math.abs(item.remaining))}`:`Reste ${formatCurrency(item.remaining)}`}</span></div><div className="mt-3 grid grid-cols-2 gap-2"><div className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] text-slate-500">Prévu</p><p className="mt-1 text-sm font-semibold">{formatCurrency(item.allocated)}</p></div><div className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] text-slate-500">Dépensé</p><p className="mt-1 text-sm font-semibold">{formatCurrency(item.spent)}</p></div></div></div>)}</div><div className="hidden md:block overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-slate-200 text-xs text-slate-500"><th className="py-2 pr-3">Catégorie</th><th className="py-2 pr-3">Prévu</th><th className="py-2 pr-3">Dépensé</th><th className="py-2">Écart</th></tr></thead><tbody>{budgetAnalysis.map((item)=><tr key={item.id} className="border-b border-slate-100"><td className="py-2.5 pr-3">{item.category}<span className="block text-[11px] text-slate-400">{item.month}</span></td><td className="py-2.5 pr-3">{formatCurrency(item.allocated)}</td><td className="py-2.5 pr-3">{formatCurrency(item.spent)}</td><td className={`py-2.5 font-semibold ${item.remaining<0?'text-red-600':'text-emerald-700'}`}>{item.remaining<0?`Dépassement ${formatCurrency(Math.abs(item.remaining))}`:`Reste ${formatCurrency(item.remaining)}`}</td></tr>)}</tbody></table></div></> : <p className="text-sm text-slate-500">Aucun budget enregistré pour les mois de cette période.</p>}
+        <p className="mb-3 text-[11px] text-slate-500">Les enveloppes sont mensuelles. Les dépenses affichées sont limitées du {range.start} au {range.end} ; le reste mensuel n’est calculé que lorsqu’un mois entier est sélectionné.</p>
+        {budgetAnalysis.length ? <>
+          <div className="space-y-3 md:hidden">{budgetAnalysis.map((item) => <div key={`mobile-${item.id}`} className="rounded-xl border border-slate-200 p-3">
+            <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-semibold">{item.category}</p><p className="text-[11px] text-slate-400">{item.month}</p></div>
+              <span className={`text-xs font-semibold ${item.isFullMonth ? (item.remaining < 0 ? 'text-red-600' : 'text-emerald-700') : 'text-slate-500'}`}>{item.isFullMonth ? (item.remaining < 0 ? `Dépassé de ${formatCurrency(Math.abs(item.remaining))}` : `Reste ${formatCurrency(item.remaining)}`) : 'Suivi de la période'}</span></div>
+            <div className="mt-3 grid grid-cols-2 gap-2"><div className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] text-slate-500">Enveloppe mensuelle</p><p className="mt-1 text-sm font-semibold">{formatCurrency(item.allocated)}</p></div><div className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] text-slate-500">Dépensé sur la période</p><p className="mt-1 text-sm font-semibold">{formatCurrency(item.spent)}</p></div></div>
+          </div>)}</div>
+          <div className="hidden md:block overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-slate-200 text-xs text-slate-500"><th className="py-2 pr-3">Catégorie</th><th className="py-2 pr-3">Enveloppe mensuelle</th><th className="py-2 pr-3">Dépensé sur la période</th><th className="py-2">Écart / suivi</th></tr></thead>
+            <tbody>{budgetAnalysis.map((item) => <tr key={item.id} className="border-b border-slate-100"><td className="py-2.5 pr-3">{item.category}<span className="block text-[11px] text-slate-400">{item.month}</span></td><td className="py-2.5 pr-3">{formatCurrency(item.allocated)}</td><td className="py-2.5 pr-3">{formatCurrency(item.spent)}</td><td className={`py-2.5 font-semibold ${item.isFullMonth ? (item.remaining < 0 ? 'text-red-600' : 'text-emerald-700') : 'text-slate-500'}`}>{item.isFullMonth ? (item.remaining < 0 ? `Dépassement ${formatCurrency(Math.abs(item.remaining))}` : `Reste ${formatCurrency(item.remaining)}`) : 'Période partielle : pas de reste mensuel'}</td></tr>)}</tbody>
+          </table></div>
+        </> : <p className="text-sm text-slate-500">Aucun budget enregistré pour les mois de cette période.</p>}
       </Card>
 
       <div className="grid gap-4 md:grid-cols-2">

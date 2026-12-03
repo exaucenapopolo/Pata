@@ -21,3 +21,9 @@ test('une période personnalisée conserve sa durée', () => {
 test('le bilan hebdomadaire utilise le lundi de la semaine choisie', () => {
   assert.equal(getMondayWeekStart('2026-12-03'), '2026-11-30');
 });
+test('une enveloppe mensuelle ne calcule le reste que pour le mois entier', async () => {
+  const { isReportMonthFullyCovered } = await import('../src/lib/finance/reportPeriods.mjs');
+  assert.equal(isReportMonthFullyCovered('2026-12-01', '2026-12-31', '2026-12'), true);
+  assert.equal(isReportMonthFullyCovered('2026-11-30', '2026-12-06', '2026-12'), false);
+  assert.equal(isReportMonthFullyCovered('2026-12-10', '2026-12-31', '2026-12'), false);
+});

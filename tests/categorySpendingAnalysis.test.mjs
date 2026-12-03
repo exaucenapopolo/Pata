@@ -80,3 +80,18 @@ test('les prévisions affichent la catégorie la plus dépensière par défaut e
   assert.match(page, /onChange=\{\(event\) => setSelectedAnalysisCategoryId\(event\.target\.value\)\}/);
   assert.match(page, /categorySpendingAnalysis\.map\(\(item\) => \(/);
 });
+
+test('calcule les objectifs hebdomadaires sur la semaine terminant à la date sélectionnée', () => {
+  const result = buildCategorySpendingAnalysis({
+    today: '2026-11-15',
+    targets: [{ categoryId: 'food', period: 'weekly', amount: 5000 }],
+    expenses: [
+      { date: '2026-11-09', amount: 1000, categoryId: 'food' },
+      { date: '2026-11-11', amount: 2000, categoryId: 'food' },
+      { date: '2026-11-15', amount: 3000, categoryId: 'food' },
+    ],
+  });
+  assert.equal(result[0].targets[0].period, 'weekly');
+  assert.equal(result[0].targets[0].actual, 6000);
+  assert.equal(result[0].targets[0].status, 'over');
+});

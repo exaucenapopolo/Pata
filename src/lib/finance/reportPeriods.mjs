@@ -43,3 +43,11 @@ export function getMondayWeekStart(dateKey) {
   date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
   return toDateKey(date);
 }
+export function isReportMonthFullyCovered(start, end, monthKey) {
+  if (!isDateKey(start) || !isDateKey(end) || start > end || !/^\\d{4}-\\d{2}$/.test(String(monthKey || ''))) return false;
+  const [year, month] = monthKey.split('-').map(Number);
+  if (month < 1 || month > 12) return false;
+  const monthStart = monthKey + '-01';
+  const monthEnd = toDateKey(new Date(Date.UTC(year, month, 0)));
+  return start <= monthStart && end >= monthEnd;
+}

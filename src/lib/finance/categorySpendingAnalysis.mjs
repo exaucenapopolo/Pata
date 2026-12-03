@@ -96,15 +96,16 @@ export function buildCategorySpendingAnalysis({
       : null;
     const enoughData = isCurrentMonthToDate && elapsedCurrentMonthDays >= 3 && item.days.size >= 3;
     const projected = enoughData ? Math.round(item.total / elapsedCurrentMonthDays * currentMonthDays) : null;
-    const targetInfos = targets.filter((entry) => entry.categoryId === item.id
-      && ['daily', 'weekly'].includes(entry.period)
-      && amountOf(entry.amount) > 0
-      || (entry.categoryId === item.id && entry.period === 'monthly' && includeMonthlyTarget && amountOf(entry.amount) > 0))
-      .map((entry) => {
+    const targetInfos = targets.filter((entry) => {
+      const targetCategoryId = String(entry?.categoryId || entry?.category || '');
+      const targetPeriod = String(entry?.period || '').toLowerCase();
+      return targetCategoryId === item.id && amountOf(entry?.amount) > 0
+        && (['daily', 'weekly'].includes(targetPeriod) || (targetPeriod === 'monthly' && includeMonthlyTarget));
+    }).map((entry) => {
         const targetAmount = amountOf(entry.amount);
         const actual = entry.period === 'daily' ? item.todayTotal
           : entry.period === 'weekly' ? item.weekTotal : item.total;
-        return { period: entry.period, amount: targetAmount, actual, status: actual > targetAmount ? 'over' : 'within' };
+        return { period: String(entry.period || '').toLowerCase(), amount: targetAmount, actual, status: actual > targetAmount ? 'over' : 'within' };
       });
     const firstMonth = new Date(start.slice(0, 7) + '-01T00:00:00.000Z');
     const daysInStartMonth = new Date(Date.UTC(firstMonth.getUTCFullYear(), firstMonth.getUTCMonth() + 1, 0)).getUTCDate();
