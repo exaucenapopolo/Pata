@@ -87,15 +87,15 @@ export default function BudgetsPage() {
     if (!targetCategoryId && expenseCategories[0]?.id) setTargetCategoryId(expenseCategories[0].id);
   }, [targetCategoryId, expenseCategories, setTargetCategoryId]);
 
-  const [editing, setEditing] = usePersistentPageState('budgets', 'editingCategory', null, user?.uid);
+  const [editing, setEditing] = useState(null);
   const [amount, setAmount] = usePersistentPageState('budgets', 'editAmount', '', user?.uid);
   const [saving, setSaving] = useState(false);
-  const [details, setDetails] = usePersistentPageState('budgets', 'selectedDetails', null, user?.uid);
+  const [details, setDetails] = useState(null);
   const [saveError, setSaveError] = useState('');
   const [nextAction, setNextAction] = useState(null);
   const [templates, setTemplates] = useState([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
-  const [templateModalOpen, setTemplateModalOpen] = usePersistentPageState('budgets', 'templateModalOpen', false, user?.uid);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [templateName, setTemplateName] = usePersistentPageState('budgets', 'templateName', '', user?.uid);
   const [editingTemplateId, setEditingTemplateId] = usePersistentPageState('budgets', 'editingTemplateId', null, user?.uid);
   const [templateItems, setTemplateItems] = usePersistentPageState('budgets', 'templateItems', [], user?.uid);
@@ -104,7 +104,7 @@ export default function BudgetsPage() {
   const [templateMessage, setTemplateMessage] = useState('');
   const [budgetPersona, setBudgetPersona] = usePersistentPageState('budgets', 'budgetPersona', 'employee', user?.uid);
   const [applySuggestedAfterSave, setApplySuggestedAfterSave] = useState(false);
-  const [createBudgetOpen, setCreateBudgetOpen] = usePersistentPageState('budgets', 'createBudgetOpen', false, user?.uid);
+  const [createBudgetOpen, setCreateBudgetOpen] = useState(false);
   const [createBudgetIncomeSourceId, setCreateBudgetIncomeSourceId] = usePersistentPageState('budgets', 'createBudgetIncomeSourceId', '', user?.uid);
   const [createBudgetItems, setCreateBudgetItems] = usePersistentPageState('budgets', 'createBudgetItems', [{ categoryId: '', value: '', calculationType: 'amount', frequency: 'monthly' }], user?.uid);
   const [createBudgetMode, setCreateBudgetMode] = useState('create');

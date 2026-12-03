@@ -123,10 +123,10 @@ export default function IncomePage() {
   const [incomeSort, setIncomeSort] = usePersistentPageState('income', 'sort', 'pinned_newest', user?.uid);
   const [incomeMinAmount, setIncomeMinAmount] = usePersistentPageState('income', 'minAmount', '', user?.uid);
   const [incomeMaxAmount, setIncomeMaxAmount] = usePersistentPageState('income', 'maxAmount', '', user?.uid);
-  const [open, setOpen] = usePersistentPageState('income', 'editorOpen', false, user?.uid);
+  const [open, setOpen] = useState(false);
   const [form, setForm] = usePersistentPageState('income', 'form', emptyIncomeForm(), user?.uid);
   const [incomeBudgetPrompt, setIncomeBudgetPrompt] = useState(null);
-  const [selectedIncome, setSelectedIncome] = usePersistentPageState('income', 'selectedIncome', null, user?.uid);
+  const [selectedIncome, setSelectedIncome] = useState(null);
   const [incomeExpenseDetails, setIncomeExpenseDetails] = useState({ incomeId: null, loading: false, loadingMore: false, totalSpent: 0, expenseCount: 0, expenses: [], nextCursor: null, error: '' });
   const [incomeExpenseDetailsRevision, setIncomeExpenseDetailsRevision] = useState(0);
 

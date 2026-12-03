@@ -131,7 +131,7 @@ export default function ExpensesPage() {
   const [projectToDelete, setProjectToDelete] = useState(null);
   const [projectDeleteMode, setProjectDeleteMode] = useState('detach');
   const [projectDeleting, setProjectDeleting] = useState(false);
-  const [open, setOpen] = usePersistentPageState('expenses', 'editorOpen', false, user?.uid);
+  const [open, setOpen] = useState(false);
   const [recoveryChecklistOpen, setRecoveryChecklistOpen] = useState(false);
   const [recoveryChecks, setRecoveryChecks] = useState([false, false, false, false]);
   const [saving, setSaving] = useState(false);
@@ -159,7 +159,7 @@ export default function ExpensesPage() {
   const [batchError, setBatchError] = useState('');
   const batchRowIdRef = useRef(1);
   const longPressStartRef = useRef(null);
-  const [selectedExpense, setSelectedExpense] = usePersistentPageState('expenses', 'selectedExpense', null, user?.uid);
+  const [selectedExpense, setSelectedExpense] = useState(null);
   const [recurringExpense, setRecurringExpense] = useState(null);
   const [recurringFrequency, setRecurringFrequency] = useState('daily');
   const [recurringSaving, setRecurringSaving] = useState(false);
