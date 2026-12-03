@@ -12294,6 +12294,7 @@ async function handleSupportSend(request) {
         updatedAt: now,
         unreadForAdmin,
         unreadForUser,
+        ...(role === 'admin' ? { lastSeenByAdminAt: now } : { lastSeenByUserAt: now }),
         messageCount: Math.max(0, Number(current.messageCount) || 0) + 1,
         ...(currentSnap?.exists ? {} : { createdAt: now }),
       };

@@ -116,5 +116,6 @@ test('les accusés de lecture se synchronisent même lorsque le fil ne reçoit a
   assert.match(api, /lastSeenByAdminAt: supportTimestamp\(data\.lastSeenByAdminAt\)/);
   assert.match(api, /lastSeenByUserAt: supportTimestamp\(data\.lastSeenByUserAt\)/);
   assert.match(api, /counterpartSeenMillis >= timestampMillis\(createdAt\)/);
+  assert.match(api, /\.\.\.\(role === 'admin' \? \{ lastSeenByAdminAt: now \} : \{ lastSeenByUserAt: now \}\)/);
   assert.match(api, /supportTimestamp\(data\.readAt \|\| readAtFromConversation\)/);
 });
