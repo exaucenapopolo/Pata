@@ -51,6 +51,10 @@ export function buildCategorySpendingAnalysis({
   const currentMonthDays = new Date(Date.UTC(Number(currentDate.slice(0, 4)), Number(currentDate.slice(5, 7)), 0)).getUTCDate();
   const elapsedCurrentMonthDays = Number(currentDate.slice(8, 10));
   const threshold = Math.max(1, amountOf(smallPurchaseThreshold));
+  const endWeekDate = new Date(end + 'T12:00:00.000Z');
+  endWeekDate.setUTCDate(endWeekDate.getUTCDate() - ((endWeekDate.getUTCDay() + 6) % 7));
+  const endWeekStart = endWeekDate.toISOString().slice(0, 10);
+  const selectedWeekRangeStart = endWeekStart > start ? endWeekStart : start;
   const totals = new Map();
 
   for (const expense of expenses) {
@@ -64,9 +68,11 @@ export function buildCategorySpendingAnalysis({
     const id = String(expense?.categoryId || 'other');
     const item = totals.get(id) || {
       id, name: formatName(id, categories), total: 0, count: 0,
-      smallCount: 0, smallTotal: 0, days: new Set(), largest: [],
+      smallCount: 0, smallTotal: 0, todayTotal: 0, weekTotal: 0, days: new Set(), largest: [],
     };
     item.total += amount;
+    if (date === end) item.todayTotal += amount;
+    if (date >= selectedWeekRangeStart && date <= end) item.weekTotal += amount;
     item.count += 1;
     item.days.add(date);
     if (amount <= threshold) { item.smallCount += 1; item.smallTotal += amount; }
@@ -78,10 +84,8 @@ export function buildCategorySpendingAnalysis({
   }
 
   const lastDayOfEndMonth = String(new Date(Date.UTC(Number(end.slice(0, 4)), Number(end.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0');
-  const targetPeriod = periodDays === 1 ? 'daily'
-    : periodDays === 7 ? 'weekly'
-      : (months.length === 1 && start.slice(8, 10) === '01'
-        && (end.slice(8, 10) === lastDayOfEndMonth || end === currentDate)) ? 'monthly' : null;
+  const includeMonthlyTarget = months.length === 1 && start.slice(8, 10) === '01'
+    && (end.slice(8, 10) === lastDayOfEndMonth || end === currentDate);
 
   return [...totals.values()].map((item) => {
     const relevantBudgets = budgets.filter((entry) => months.includes(entry.month)
@@ -92,11 +96,16 @@ export function buildCategorySpendingAnalysis({
       : null;
     const enoughData = isCurrentMonthToDate && elapsedCurrentMonthDays >= 3 && item.days.size >= 3;
     const projected = enoughData ? Math.round(item.total / elapsedCurrentMonthDays * currentMonthDays) : null;
-    const targetInfos = targetPeriod ? targets.filter((entry) => entry.categoryId === item.id
-      && entry.period === targetPeriod && amountOf(entry.amount) > 0).map((entry) => {
+    const targetInfos = targets.filter((entry) => entry.categoryId === item.id
+      && ['daily', 'weekly'].includes(entry.period)
+      && amountOf(entry.amount) > 0
+      || (entry.categoryId === item.id && entry.period === 'monthly' && includeMonthlyTarget && amountOf(entry.amount) > 0))
+      .map((entry) => {
         const targetAmount = amountOf(entry.amount);
-        return { period: entry.period, amount: targetAmount, actual: item.total, status: item.total > targetAmount ? 'over' : 'within' };
-      }) : [];
+        const actual = entry.period === 'daily' ? item.todayTotal
+          : entry.period === 'weekly' ? item.weekTotal : item.total;
+        return { period: entry.period, amount: targetAmount, actual, status: actual > targetAmount ? 'over' : 'within' };
+      });
     const firstMonth = new Date(start.slice(0, 7) + '-01T00:00:00.000Z');
     const daysInStartMonth = new Date(Date.UTC(firstMonth.getUTCFullYear(), firstMonth.getUTCMonth() + 1, 0)).getUTCDate();
     const dailyBudgetPace = budgetAmount == null || months.length !== 1 ? null : Math.ceil(budgetAmount / daysInStartMonth);
