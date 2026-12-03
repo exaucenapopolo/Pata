@@ -5158,13 +5158,34 @@ async function handleGoalDepositSummaries(request) {
     const goalIds = [...new Set((Array.isArray(body.goalIds) ? body.goalIds : [])
       .map((value) => String(value || '').trim())
       .filter((value) => value && !value.includes('/')))].slice(0, 100);
+    const startDate = String(body.startDate || '').slice(0, 10);
+    const endDate = String(body.endDate || '').slice(0, 10);
+    const hasPeriod = /^\d{4}-\d{2}-\d{2}$/.test(startDate)
+      && /^\d{4}-\d{2}-\d{2}$/.test(endDate) && startDate <= endDate;
     const userRef = adminDb.collection('users').doc(uid);
     const summaries = [];
     for (let offset = 0; offset < goalIds.length; offset += 10) {
       const group = goalIds.slice(offset, offset + 10);
       const results = await Promise.all(group.map(async (goalId) => {
-        const summary = await getGoalCashDepositSummary(userRef.collection('goals').doc(goalId));
-        return { goalId, saved: summary.cashTotal, unavailable: summary.unavailable === true };
+        const goalRef = userRef.collection('goals').doc(goalId);
+        if (!hasPeriod) {
+          const summary = await getGoalCashDepositSummary(goalRef);
+          return { goalId, saved: summary.cashTotal, unavailable: summary.unavailable === true };
+        }
+        try {
+          const periodDeposits = await goalRef.collection('deposits')
+            .where('date', '>=', startDate)
+            .where('date', '<=', endDate)
+            .get();
+          const saved = periodDeposits.docs.reduce((sum, document) => {
+            const deposit = document.data() || {};
+            return deposit.source === 'loan' ? sum : sum + Math.max(0, Number(deposit.amount) || 0);
+          }, 0);
+          return { goalId, saved, unavailable: false };
+        } catch (summaryError) {
+          console.error('[PATA GOAL PERIOD DEPOSITS]', goalId, summaryError.message || summaryError);
+          return { goalId, saved: null, unavailable: true };
+        }
       }));
       summaries.push(...results);
     }

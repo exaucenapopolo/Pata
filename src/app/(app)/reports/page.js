@@ -21,6 +21,7 @@ import { useCustomCategories } from '@/hooks/useCustomCategories';
 import { useWeeklyReport } from '@/hooks/useWeeklyReport';
 import { convertCurrencyAmount, formatCurrency, formatDate, getPreferredCurrencyCode, getPreferredLocale, resolveCategory, normalizeExpenseCategoryId } from '@/lib/utils';
 import { buildCategorySpendingAnalysis } from '@/lib/finance/categorySpendingAnalysis.mjs';
+import { buildPreviousReportRange, getMondayWeekStart } from '@/lib/finance/reportPeriods.mjs';
 import { isIncomeCountedAsSource } from '@/lib/finance/incomeBalances.mjs';
 import { usePersistentPageState } from '@/hooks/usePersistentPageState';
 import { useAppDialog } from '@/hooks/useAppDialog';
@@ -51,7 +52,21 @@ export default function ReportsPage() {
   const { profile } = useProfile();
   const { user } = useAuth();
   const { customCategories } = useCustomCategories('expense');
-  const { report: weeklyReport } = useWeeklyReport();
+
+  const [periodType, setPeriodType] = usePersistentPageState('reports', 'periodType', 'month', user?.uid);
+  const [month, setMonth] = usePersistentPageState('reports', 'month', iso(new Date()).slice(0, 7), user?.uid);
+  const [year, setYear] = usePersistentPageState('reports', 'year', currentYear(), user?.uid);
+  const [customStart, setCustomStart] = usePersistentPageState('reports', 'customStart', monthFirst(new Date()), user?.uid);
+  const [customEnd, setCustomEnd] = usePersistentPageState('reports', 'customEnd', iso(new Date()), user?.uid);
+  const [selectedDay, setSelectedDay] = usePersistentPageState('reports', 'selectedDay', iso(new Date()), user?.uid);
+  const [selectedWeekDate, setSelectedWeekDate] = usePersistentPageState('reports', 'selectedWeekDate', iso(new Date()), user?.uid);
+  const [comparePeriods, setComparePeriods] = usePersistentPageState('reports', 'comparePeriods', false, user?.uid);
+  const [selectedAnalysisCategoryId, setSelectedAnalysisCategoryId] = usePersistentPageState('reports', 'selectedAnalysisCategoryId', '', user?.uid);
+  const [goalDepositTotals, setGoalDepositTotals] = useState({});
+  const [weekendReport, setWeekendReport] = useState(null);
+  const [weekendReportLoading, setWeekendReportLoading] = useState(true);
+  const selectedWeekStart = getMondayWeekStart(selectedWeekDate);
+  const { report: weeklyReport } = useWeeklyReport(periodType === 'week' ? selectedWeekStart : null);
 
   const weeklyReportAdvice = (weeklyReport?.advice || []).map((item) => {
     if (String(item).includes('Vérifie les catégories qui ont le plus progressé')) {
@@ -62,46 +77,6 @@ export default function ReportsPage() {
     }
     return item;
   });
-
-  const [periodType, setPeriodType] = usePersistentPageState('reports', 'periodType', 'month', user?.uid);
-  const [month, setMonth] = usePersistentPageState('reports', 'month', iso(new Date()).slice(0, 7), user?.uid);
-  const [year, setYear] = usePersistentPageState('reports', 'year', currentYear(), user?.uid);
-  const [customStart, setCustomStart] = usePersistentPageState('reports', 'customStart', monthFirst(new Date()), user?.uid);
-  const [customEnd, setCustomEnd] = usePersistentPageState('reports', 'customEnd', iso(new Date()), user?.uid);
-  const [selectedDay, setSelectedDay] = usePersistentPageState('reports', 'selectedDay', iso(new Date()), user?.uid);
-  const [selectedWeekDate, setSelectedWeekDate] = usePersistentPageState('reports', 'selectedWeekDate', iso(new Date()), user?.uid);
-  const [selectedAnalysisCategoryId, setSelectedAnalysisCategoryId] = usePersistentPageState('reports', 'selectedAnalysisCategoryId', '', user?.uid);
-  const [goalDepositTotals, setGoalDepositTotals] = useState({});
-  const [weekendReport, setWeekendReport] = useState(null);
-  const [weekendReportLoading, setWeekendReportLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    if (!goals.length || !user) {
-      setGoalDepositTotals({});
-      return () => { active = false; };
-    }
-    const load = async () => {
-      try {
-        const token = await user.getIdToken();
-        const response = await fetch('/api/goals/deposits-summary', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-          body: JSON.stringify({ goalIds: goals.map((goal) => goal.id) }),
-        });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de calculer les montants des objectifs.');
-        if (!active) return;
-        setGoalDepositTotals(Object.fromEntries((result.summaries || []).map((item) => [item.goalId, item.unavailable ? null : Number(item.saved) || 0])));
-      } catch (error) {
-        console.warn('[PATA REPORT GOAL SUMMARIES]', error.message || error);
-        if (active) setGoalDepositTotals({});
-      }
-    };
-    load();
-    return () => { active = false; };
-  }, [goals, user]);
-
 
   useEffect(() => {
     let active = true;
@@ -152,49 +127,59 @@ export default function ReportsPage() {
   }, [periodType, selectedDay, selectedWeekDate, year, customStart, customEnd, month]);
 
   const rangeValid = Boolean(range.start && range.end && range.start <= range.end);
-  const reportsLoadStart = weeklyReport?.previousWeekStart && weeklyReport.previousWeekStart < range.start
-    ? weeklyReport.previousWeekStart : range.start;
+  useEffect(() => {
+    let active = true;
+    if (!goals.length || !user || !rangeValid) {
+      setGoalDepositTotals({});
+      return () => { active = false; };
+    }
+    const load = async () => {
+      try {
+        const token = await user.getIdToken();
+        const response = await fetch('/api/goals/deposits-summary', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ goalIds: goals.map((goal) => goal.id), startDate: range.start, endDate: range.end }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de calculer les montants des objectifs.');
+        if (!active) return;
+        setGoalDepositTotals(Object.fromEntries((result.summaries || []).map((item) => [item.goalId, item.unavailable ? null : Number(item.saved) || 0])));
+      } catch (error) {
+        console.warn('[PATA REPORT GOAL SUMMARIES]', error.message || error);
+        if (active) setGoalDepositTotals({});
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [goals, user, range.start, range.end, rangeValid]);
+  const comparisonRange = useMemo(
+    () => comparePeriods && rangeValid ? buildPreviousReportRange(range.start, range.end, periodType) : null,
+    [comparePeriods, range, rangeValid, periodType],
+  );
+  const reportsLoadStart = comparisonRange && comparisonRange.start < range.start ? comparisonRange.start : range.start;
+  const reportsLoadEnd = comparisonRange && comparisonRange.end > range.end ? comparisonRange.end : range.end;
   const { expenses } = useExpenses({
     startDate: reportsLoadStart,
-    endDate: range.end,
+    endDate: reportsLoadEnd,
     limit: 1000,
   });
-  const weeklyCategoryAnalysis = useMemo(() => {
-    if (!weeklyReport?.weekStart || !weeklyReport?.weekEnd) return [];
-    const currentStart = weeklyReport.weekStart;
-    const currentEnd = weeklyReport.weekEnd;
-    const dateMinusSeven = (value) => {
-      const date = new Date(value + 'T12:00:00');
-      date.setDate(date.getDate() - 7);
-      return iso(date);
-    };
-    const previousStart = weeklyReport.previousWeekStart || dateMinusSeven(currentStart);
-    const previousEnd = weeklyReport.previousWeekEnd || dateMinusSeven(currentEnd);
-    const eligible = (item) => item.neutralFlow !== true
-      && item.flowType !== 'loan_given' && item.categoryId !== 'loan_given';
-    const sumByCategory = (start, end) => {
-      const map = new Map();
-      expenses.filter((item) => item.date >= start && item.date <= end && eligible(item)).forEach((item) => {
-        const id = normalizeExpenseCategoryId(item.categoryId || 'other');
-        map.set(id, (map.get(id) || 0) + (Number(item.amount) || 0));
-      });
-      return map;
-    };
-    const current = sumByCategory(currentStart, currentEnd);
-    const previous = sumByCategory(previousStart, previousEnd);
-    const ids = new Set([...current.keys(), ...previous.keys()]);
-    return [...ids].map((id) => {
-      const nowAmount = current.get(id) || 0;
-      const previousAmount = previous.get(id) || 0;
-      const category = resolveCategory(id, 'expense', customCategories);
-      return { id, label: category.label, amount: nowAmount, previousAmount, change: nowAmount - previousAmount };
-    }).sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 6);
-  }, [expenses, weeklyReport, customCategories]);
   const periodExpenses = useMemo(() => rangeValid ? expenses.filter((item) => item.date >= range.start && item.date <= range.end) : [], [expenses, range, rangeValid]);
   const periodIncomes = useMemo(() => rangeValid ? incomes.filter((item) => {
     const date = item.date || `${item.month || ''}-01`;
     return date >= range.start && date <= range.end;
   }) : [], [incomes, range, rangeValid]);
+  const comparisonExpenses = useMemo(() => comparisonRange
+    ? expenses.filter((item) => item.date >= comparisonRange.start && item.date <= comparisonRange.end) : [], [expenses, comparisonRange]);
+  const comparisonIncomes = useMemo(() => comparisonRange ? incomes.filter((item) => {
+    const date = item.date || `${item.month || ''}-01`;
+    return date >= comparisonRange.start && date <= comparisonRange.end;
+  }) : [], [incomes, comparisonRange]);
+  const comparisonFinancialIncomes = comparisonIncomes.filter(isIncomeCountedAsSource);
+  const comparisonFinancialExpenses = comparisonExpenses.filter((item) => !item.neutralFlow);
+  const comparisonTotalIncome = comparisonFinancialIncomes.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  const comparisonTotalExpense = comparisonFinancialExpenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  const comparisonNet = comparisonTotalIncome - comparisonTotalExpense;
   const financialIncomes = periodIncomes.filter(isIncomeCountedAsSource);
   const financialExpenses = periodExpenses.filter((item) => !item.neutralFlow);
   const totalIncome = financialIncomes.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
@@ -250,7 +235,33 @@ export default function ReportsPage() {
     budgets,
     targets: Array.isArray(profile?.categoryTargets) ? profile.categoryTargets : [],
     today: iso(new Date()),
-  }), [periodExpenses, customCategories, budgets, profile?.categoryTargets]);
+    rangeStart: range.start,
+    rangeEnd: range.end,
+  }), [periodExpenses, customCategories, budgets, profile?.categoryTargets, range.start, range.end]);
+
+  const weeklyCategoryAnalysis = useMemo(() => {
+    if (periodType !== 'week' || !comparePeriods || !comparisonRange) return [];
+    const eligible = (item) => item.neutralFlow !== true
+      && item.flowType !== 'loan_given' && item.categoryId !== 'loan_given'
+      && item.categoryId !== 'debt_repayment';
+    const sumByCategory = (rows) => {
+      const map = new Map();
+      rows.filter(eligible).forEach((item) => {
+        const id = normalizeExpenseCategoryId(item.categoryId || 'other');
+        map.set(id, (map.get(id) || 0) + (Number(item.amount) || 0));
+      });
+      return map;
+    };
+    const current = sumByCategory(periodExpenses);
+    const previous = sumByCategory(comparisonExpenses);
+    const ids = new Set([...current.keys(), ...previous.keys()]);
+    return [...ids].map((id) => {
+      const amount = current.get(id) || 0;
+      const previousAmount = previous.get(id) || 0;
+      const category = resolveCategory(id, 'expense', customCategories);
+      return { id, label: category.label, amount, previousAmount, change: amount - previousAmount };
+    }).sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 6);
+  }, [periodType, comparePeriods, comparisonRange, periodExpenses, comparisonExpenses, customCategories]);
 
   // Par défaut, afficher la catégorie la plus dépensière ; l’utilisateur peut en choisir une autre.
   const selectedCategoryAnalysis = useMemo(
@@ -258,8 +269,6 @@ export default function ReportsPage() {
       || categorySpendingAnalysis[0] || null,
     [categorySpendingAnalysis, selectedAnalysisCategoryId],
   );
-
-  const isCurrentMonthReport = periodType === 'month' && month === iso(new Date()).slice(0, 7);
 
   const sourceData = useMemo(() => {
     const map = new Map();
@@ -303,14 +312,21 @@ export default function ReportsPage() {
   const periodBudgets = budgets.filter((item) => periodMonths.includes(item.month) && Number(item.amount) > 0);
   const budgetAnalysis = useMemo(() => periodBudgets.map((budget) => {
     const category = resolveCategory(budget.categoryId, 'expense', customCategories);
-    const spent = financialExpenses.filter((expense) => getExpenseType(expense) === 'consumption' && expense.categoryId === budget.categoryId && periodMonths.includes(expense.date?.slice(0,7)) && (budget.incomeSourceId === 'all' || !budget.incomeSourceId || expense.incomeSourceId === budget.incomeSourceId)).reduce((sum, expense) => sum + (Number(expense.amount)||0), 0);
+    const spent = financialExpenses.filter((expense) => getExpenseType(expense) === 'consumption'
+      && expense.categoryId === budget.categoryId
+      && expense.date >= range.start && expense.date <= range.end
+      && expense.date?.slice(0, 7) === budget.month
+      && (budget.incomeSourceId === 'all' || !budget.incomeSourceId || expense.incomeSourceId === budget.incomeSourceId))
+      .reduce((sum, expense) => sum + (Number(expense.amount)||0), 0);
     return { id: budget.id, category: category.label, month: budget.month, allocated: Number(budget.amount)||0, spent, remaining: Number(budget.amount||0)-spent };
-  }), [periodBudgets, financialExpenses, periodMonths, customCategories]);
+  }), [periodBudgets, financialExpenses, periodMonths, customCategories, range.start, range.end]);
 
-  const goalAnalysis = goals.map((goal) => {
+  const periodGoalRows = goals.filter((goal) => goal.type === 'piggybank'
+    || (String(goal.startDate || '') <= range.end && String(goal.deadline || '') >= range.start));
+  const goalAnalysis = periodGoalRows.map((goal) => {
     const saved = Object.prototype.hasOwnProperty.call(goalDepositTotals, goal.id) ? goalDepositTotals[goal.id] : null;
-    return { id: goal.id, name: goal.name || 'Objectif', target: Number(goal.targetAmount)||0, saved: saved == null ? null : Number(saved), deadline: goal.deadline || '', progress: saved != null && Number(goal.targetAmount) > 0 ? Math.min(100, Number(saved) / Number(goal.targetAmount) * 100) : null };
-  });
+    return { id: goal.id, name: goal.name || 'Objectif', target: Number(goal.targetAmount)||0, saved: saved == null ? null : Number(saved), deadline: goal.deadline || '' };
+  }).filter((item) => item.saved === null || item.saved > 0);
   const goalSavingsUnavailable = goalAnalysis.some((item) => item.saved === null);
   const totalSavedGoals = goalAnalysis.reduce((sum, item) => sum + (Number(item.saved) || 0), 0);
   const periodWalletDeposits = walletDeposits.filter((item) => {
@@ -320,12 +336,19 @@ export default function ReportsPage() {
   const walletAdded = periodWalletDeposits.reduce((sum, item) => sum + (Number(item.amount)||0), 0);
 
   const askAssistant = () => {
+    const unit = isEnglish ? 'XAF' : 'FCFA';
+    const topCategories = categoryData.slice(0, 4).map((item) => item.name + ': ' + item.value + ' ' + unit).join('; ') || (isEnglish ? 'none' : 'aucune');
+    const topBudgets = budgetAnalysis.slice(0, 4).map((item) => item.category + ' (' + item.month + '): ' + item.spent + '/' + item.allocated + ' ' + unit).join('; ') || (isEnglish ? 'none' : 'aucun');
+    const topGoals = goalAnalysis.slice(0, 3).map((item) => item.name + ': ' + (item.saved == null ? 'indisponible' : item.saved) + '/' + item.target + ' ' + unit).join('; ') || (isEnglish ? 'none' : 'aucun');
+    const comparisonText = comparePeriods && comparisonRange
+      ? (isEnglish ? ' Previous period (' + comparisonRange.start + ' to ' + comparisonRange.end + '): income ' + comparisonTotalIncome + ', expenses ' + comparisonTotalExpense + ', net ' + comparisonNet + ' ' + unit + '.'
+        : ' Période précédente (' + comparisonRange.start + ' au ' + comparisonRange.end + ') : revenus ' + comparisonTotalIncome + ', dépenses ' + comparisonTotalExpense + ', différence ' + comparisonNet + ' ' + unit + '.')
+      : '';
     const prompt = isEnglish
-      ? `Provide an in-depth analysis of my financial report for ${range.label}. Income received, including cash loans that remain debt liabilities: ${totalIncome} XAF. Expenses: ${totalExpense} XAF (excluding loans given). Actual balance change, including loans and debts: ${cashBalanceMovement} XAF. Everyday expenses: ${expenseTypeTotals.consumption} XAF. Project outflows: ${expenseTypeTotals.project} XAF. Savings: ${expenseTypeTotals.savings} XAF. Investments: ${expenseTypeTotals.investment} XAF. Cash movement difference: ${net} XAF. Everyday expenses by category: ${categoryData.map((item) => `${item.name}: ${item.value} XAF`).join('; ')}. Budgets: ${budgetAnalysis.map((item) => `${item.category} (${item.month}): ${item.spent}/${item.allocated} XAF`).join('; ')}. Goals: ${goalAnalysis.map((item) => `${item.name}: ${item.saved == null ? 'indisponible' : item.saved}/${item.target} XAF`).join('; ')}. Wallet balance: ${Number(profile?.balance)||0} XAF. Highlight trends, risks and practical actions. Do not invent data or modify my transactions.`
-      : `Réalise une analyse approfondie de mon rapport financier pour la période ${range.label}. Revenus encaissés, y compris les emprunts en argent qui restent à rembourser : ${totalIncome} FCFA. Dépenses : ${totalExpense} FCFA (hors prêts accordés). Variation réelle du solde, prêts et dettes compris : ${cashBalanceMovement} FCFA. Dépenses courantes : ${expenseTypeTotals.consumption} FCFA. Projets : ${expenseTypeTotals.project} FCFA. Épargne : ${expenseTypeTotals.savings} FCFA. Investissements : ${expenseTypeTotals.investment} FCFA. Différence de trésorerie : ${net} FCFA. Dépenses courantes par catégorie : \${categoryData.map((item) => \`\${item.name}: \${item.value} FCFA\`).join('; ')}. Détails observés par catégorie : \${categorySpendingAnalysis.map((item) => \`\${item.name}: \${item.total} FCFA sur \${item.count} achats, moyenne \${item.average} FCFA, petits achats <=1000 FCFA: \${item.smallCount} pour \${item.smallTotal} FCFA, objectifs \${item.targets.map((target) => target.period + ' ' + target.amount + ' FCFA, réel ' + target.actual + ' FCFA').join(', ') || 'aucun'}, projection mensuelle \${item.projected == null ? 'insuffisamment de données' : item.projected + ' FCFA'}, budget \${item.budget == null ? 'non défini' : item.budget + ' FCFA'}, opérations principales: \${item.largest.map((entry) => entry.description + ' ' + entry.amount + ' FCFA').join(', ')}\`).join('; ')}. Budgets : ${budgetAnalysis.map((item) => `${item.category} (${item.month}) : ${item.spent}/${item.allocated} FCFA`).join('; ')}. Objectifs : ${goalAnalysis.map((item) => `${item.name}: ${item.saved == null ? 'indisponible' : item.saved}/${item.target} FCFA`).join('; ')}. Solde du portefeuille : ${Number(profile?.balance)||0} FCFA. Fais ressortir les tendances, risques et actions concrètes sans inventer de données ni modifier mes opérations.`;
-    window.dispatchEvent(new CustomEvent('pata:assistant-open', { detail: { prompt } }));
+      ? 'Analyze my Pata report for ' + range.label + '. Income: ' + totalIncome + ' XAF. Expenses: ' + totalExpense + ' XAF. Cash movement: ' + cashBalanceMovement + ' XAF. Income minus counted expenses: ' + net + ' XAF. Main categories: ' + topCategories + '. Period budgets: ' + topBudgets + '. Goal deposits in this period: ' + topGoals + '. Current Pata wallet balance: ' + (Number(profile?.balance)||0) + ' XAF.' + comparisonText + ' Give 3 measurable observations and practical actions. Use only these figures; do not invent or change transactions.'
+      : 'Analyse mon rapport Pata pour ' + range.label + '. Revenus : ' + totalIncome + ' FCFA. Dépenses : ' + totalExpense + ' FCFA. Variation du solde : ' + cashBalanceMovement + ' FCFA. Revenus moins dépenses comptabilisées : ' + net + ' FCFA. Principales catégories : ' + topCategories + '. Enveloppes mensuelles concernées : ' + topBudgets + '. Versements aux objectifs durant cette période : ' + topGoals + '. Solde actuel du portefeuille Pata : ' + (Number(profile?.balance)||0) + ' FCFA.' + comparisonText + ' Donne 3 constats chiffrés et des actions concrètes. N’invente aucune donnée et ne modifie aucune opération.';
+    window.dispatchEvent(new CustomEvent('pata:assistant-open', { detail: { prompt: prompt.slice(0, 1700) } }));
   };
-
   const askCategoryAnalysis = (category) => {
     const operations = periodExpenses
       .filter((item) => normalizeExpenseCategoryId(item.categoryId || 'other') === category.id
@@ -333,10 +356,10 @@ export default function ReportsPage() {
         && item.categoryId !== 'loan_given' && item.categoryId !== 'debt_repayment'
         && getExpenseType(item) === 'consumption')
       .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
-      .slice(0, 40)
-      .map((item) => `${String(item.date || '').slice(0, 10)} — ${String(item.note || item.details || 'Sans description').slice(0, 70)} : ${Number(item.amount) || 0} FCFA`);
-    const prompt = `Explique-moi précisément mes dépenses dans la catégorie ${category.name} pour ${range.label}. Total : ${category.total} FCFA ; nombre d'achats : ${category.count} ; moyenne : ${category.average} FCFA ; petits achats de 1 000 FCFA ou moins : ${category.smallCount} pour ${category.smallTotal} FCFA. Opérations réellement enregistrées : ${operations.join(' | ') || 'Aucune opération détaillée disponible'}. Identifie les facteurs mesurables, les achats fréquents et les plus grosses opérations. Ne suppose pas pourquoi j'ai acheté quelque chose et ne crée aucune opération. Si les données sont insuffisantes, dis-le clairement. Propose des réductions réalistes sans toucher aux dépenses essentielles.`;
-    window.dispatchEvent(new CustomEvent('pata:assistant-open', { detail: { prompt } }));
+      .slice(0, 8)
+      .map((item) => `${String(item.date || '').slice(0, 10)} : ${String(item.note || item.details || 'Sans description').slice(0, 45)} (${Number(item.amount) || 0} FCFA)`);
+    const prompt = `Analyse mes dépenses en ${category.name} pour ${range.label}. Total : ${category.total} FCFA sur ${category.count} achat(s), moyenne : ${category.average} FCFA ; petits achats : ${category.smallCount} pour ${category.smallTotal} FCFA. Exemples enregistrés : ${operations.join(' ; ') || 'aucun détail'}. Identifie uniquement les tendances prouvées, sans supposer les raisons des achats ni modifier mes opérations. Propose des économies réalistes.`;
+    window.dispatchEvent(new CustomEvent('pata:assistant-open', { detail: { prompt: prompt.slice(0, 1700) } }));
   };
 
   const exportLabels = isEnglish ? {
@@ -398,8 +421,14 @@ export default function ReportsPage() {
           {periodType==='year' && <label className="text-xs font-medium text-slate-500">Année<input type="number" min="2000" max="2100" value={year} onChange={(e)=>setYear(e.target.value)} className="pata-field mt-1 h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-800"/></label>}
           {periodType==='custom' && <div className="sm:col-span-2"><DateRangePicker startDate={customStart} endDate={customEnd} onChange={({ startDate, endDate }) => { setCustomStart(startDate); setCustomEnd(endDate); }} language={isEnglish ? 'en' : 'fr'} /></div>}
         </div>
-        <p className="mt-3 text-sm font-semibold text-slate-800">{range.label}</p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-slate-800">{range.label}</p>
+          <button type="button" onClick={() => setComparePeriods((value) => !value)} aria-pressed={comparePeriods} className={'rounded-lg border px-3 py-2 text-xs font-semibold transition ' + (comparePeriods ? 'border-brand-600 bg-brand-50 text-brand-800' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50')}>
+            {comparePeriods ? 'Masquer la comparaison' : 'Comparer avec la période précédente'}
+          </button>
+        </div>
         {!rangeValid && <p className="mt-1 text-xs text-red-600">La date de début doit être antérieure ou égale à la date de fin.</p>}
+        {comparePeriods && comparisonRange && <p className="mt-1 text-xs text-slate-500">Comparaison automatique avec la période précédente : {comparisonRange.start} au {comparisonRange.end}.</p>}
       </Card>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -408,7 +437,22 @@ export default function ReportsPage() {
         <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-3"><p className="text-[10px] leading-4 text-slate-500">Variation du solde</p><p className={`mt-1 break-words text-sm font-extrabold tabular-nums sm:text-base ${cashBalanceMovement>=0?'text-slate-900':'text-red-600'}`}>{formatCurrency(cashBalanceMovement)}</p></div>
         <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-3"><p className="text-[10px] leading-4 text-slate-500">Dépense moyenne / jour</p><p className="mt-1 break-words text-sm font-extrabold tabular-nums text-slate-950 sm:text-base">{formatCurrency(averageDailyExpense)}</p></div>
       </div>
+      {comparePeriods && comparisonRange && (
+        <Card>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Comparaison avec la période précédente</CardTitle>
+            <span className="text-[11px] text-slate-500">{comparisonRange.start} au {comparisonRange.end}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Revenus précédents</p><p className="mt-1 text-sm font-bold text-emerald-700">{formatCurrency(comparisonTotalIncome)}</p><p className="mt-1 text-[10px] text-slate-500">Écart : {formatCurrency(totalIncome - comparisonTotalIncome)}</p></div>
+            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Dépenses précédentes</p><p className="mt-1 text-sm font-bold text-red-600">{formatCurrency(comparisonTotalExpense)}</p><p className="mt-1 text-[10px] text-slate-500">Écart : {formatCurrency(totalExpense - comparisonTotalExpense)}</p></div>
+            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Solde net précédent</p><p className="mt-1 text-sm font-bold">{formatCurrency(comparisonNet)}</p><p className="mt-1 text-[10px] text-slate-500">Écart : {formatCurrency(net - comparisonNet)}</p></div>
+            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Opérations précédentes</p><p className="mt-1 text-sm font-bold">{comparisonIncomes.length + comparisonExpenses.length}</p><p className="mt-1 text-[10px] text-slate-500">La période principale reste séparée.</p></div>
+          </div>
+        </Card>
+      )}
 
+      {weekendReport && rangeValid && weekendReport.startDate >= range.start && weekendReport.endDate <= range.end && (
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -476,6 +520,7 @@ export default function ReportsPage() {
           <p className="mt-3 text-sm text-slate-500">Le bilan du week-end n’est pas disponible pour le moment.</p>
         )}
       </Card>
+      )}
 
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -531,14 +576,14 @@ export default function ReportsPage() {
         ].map(([label, amount]) => <Card key={label}><p className="text-xs font-medium text-slate-500">{label}</p><p className="mt-2 text-lg font-bold text-slate-900">{formatCurrency(amount)}</p></Card>)}
       </div>
 
-      {weeklyReport && (
+      {periodType === 'week' && weeklyReport?.weekStart === selectedWeekStart && (
         <Card>
           <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
             <div>
               <CardTitle>Bilan hebdomadaire automatique</CardTitle>
-              <p className="mt-1 text-xs text-slate-500">Semaine du {formatDate(weeklyReport.weekStart)} au {formatDate(weeklyReport.weekEnd)} · Comparaison avec la semaine précédente</p>
+              <p className="mt-1 text-xs text-slate-500">Semaine du {formatDate(weeklyReport.weekStart)} au {formatDate(weeklyReport.weekEnd)}{comparePeriods ? ' · Comparaison avec la semaine précédente' : ''}</p>
             </div>
-            {weeklyReport.expenseChangePercent !== null && weeklyReport.expenseChangePercent !== undefined && (
+            {comparePeriods && weeklyReport.expenseChangePercent !== null && weeklyReport.expenseChangePercent !== undefined && (
               <span className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${weeklyReport.expenseChangePercent > 0 ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
                 {weeklyReport.expenseChangePercent > 0 ? '+' : ''}{weeklyReport.expenseChangePercent} % de sorties
               </span>
@@ -547,8 +592,10 @@ export default function ReportsPage() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Revenus</p><p className="mt-1 text-sm font-bold text-emerald-700">{formatCurrency(weeklyReport.totalIncome)}</p></div>
             <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Dépenses</p><p className="mt-1 text-sm font-bold text-red-600">{formatCurrency(weeklyReport.totalExpense)}</p></div>
-            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Semaine précédente · revenus</p><p className="mt-1 text-sm font-bold">{formatCurrency(weeklyReport.previousIncome)}</p></div>
-            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Semaine précédente · dépenses</p><p className="mt-1 text-sm font-bold">{formatCurrency(weeklyReport.previousExpense)}</p></div>
+            {comparePeriods && <>
+              <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Semaine précédente · revenus</p><p className="mt-1 text-sm font-bold">{formatCurrency(comparisonTotalIncome)}</p></div>
+              <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Semaine précédente · dépenses</p><p className="mt-1 text-sm font-bold">{formatCurrency(comparisonTotalExpense)}</p></div>
+            </>}
           </div>
           {Array.isArray(weeklyReport.advice) && weeklyReport.advice.length > 0 && (
             <div className="mt-3 rounded-lg border border-slate-200 p-3">
@@ -556,7 +603,7 @@ export default function ReportsPage() {
               <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">{weeklyReportAdvice.map((item, index) => <li key={index}>{item}</li>)}</ul>
             </div>
           )}
-          {weeklyCategoryAnalysis.length > 0 && (
+          {comparePeriods && weeklyCategoryAnalysis.length > 0 && (
             <div className="mt-3 rounded-lg border border-slate-200 p-3">
               <p className="mb-2 text-xs font-semibold text-slate-700">Ce qui explique l’évolution des dépenses</p>
               <div className="space-y-2">
@@ -609,8 +656,8 @@ export default function ReportsPage() {
             </select>
           )}
         </div>
-        <p className="mb-4 text-xs text-slate-500">La catégorie la plus dépensière est affichée en premier. Tu peux en sélectionner une autre. La projection utilise les opérations disponibles et reste masquée lorsque trop peu de jours ont été observés.</p>
-        {isCurrentMonthReport && categorySpendingAnalysis.length ? (
+        <p className="mb-4 text-xs text-slate-500">Les opérations, achats et montants sont strictement limités à la période choisie. Une projection n’apparaît que pour le mois en cours lorsque les données sont suffisantes.</p>
+        {categorySpendingAnalysis.length ? (
           selectedCategoryAnalysis ? (
             <div className="space-y-4">
               <div className="border-b border-slate-100 pb-3 last:border-0 last:pb-0">
@@ -628,20 +675,21 @@ export default function ReportsPage() {
               </div>
             </div>
           ) : <p className="text-sm text-slate-500">Aucune dépense courante à analyser pour le moment.</p>
-        ) : <p className="text-sm text-slate-500">{isCurrentMonthReport ? 'Aucune dépense courante à analyser pour le moment.' : 'Choisis le mois en cours pour consulter les prévisions par catégorie.'}</p>}
+        ) : <p className="text-sm text-slate-500">Aucune dépense courante à analyser pour cette période.</p>}
         <button type="button" onClick={askAssistant} className="mt-4 text-sm font-semibold text-blue-700 hover:underline">Demander à Pata pourquoi mes dépenses évoluent ainsi</button>
       </Card>
 
       <Card>
         <div className="mb-3 flex items-center justify-between"><CardTitle>Respect des budgets</CardTitle><span className="text-xs text-slate-400">{periodBudgets.length} enveloppe(s)</span></div>
+        <p className="mb-3 text-[11px] text-slate-500">Les enveloppes affichées appartiennent aux mois de cette période ; les dépenses sont calculées uniquement entre {range.start} et {range.end}.</p>
         {budgetAnalysis.length ? <><div className="space-y-3 md:hidden">{budgetAnalysis.map((item)=><div key={`mobile-${item.id}`} className="rounded-xl border border-slate-200 p-3"><div className="flex items-start justify-between gap-2"><div><p className="text-sm font-semibold">{item.category}</p><p className="text-[11px] text-slate-400">{item.month}</p></div><span className={`text-xs font-semibold ${item.remaining<0?'text-red-600':'text-emerald-700'}`}>{item.remaining<0?`Dépassé de ${formatCurrency(Math.abs(item.remaining))}`:`Reste ${formatCurrency(item.remaining)}`}</span></div><div className="mt-3 grid grid-cols-2 gap-2"><div className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] text-slate-500">Prévu</p><p className="mt-1 text-sm font-semibold">{formatCurrency(item.allocated)}</p></div><div className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] text-slate-500">Dépensé</p><p className="mt-1 text-sm font-semibold">{formatCurrency(item.spent)}</p></div></div></div>)}</div><div className="hidden md:block overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-slate-200 text-xs text-slate-500"><th className="py-2 pr-3">Catégorie</th><th className="py-2 pr-3">Prévu</th><th className="py-2 pr-3">Dépensé</th><th className="py-2">Écart</th></tr></thead><tbody>{budgetAnalysis.map((item)=><tr key={item.id} className="border-b border-slate-100"><td className="py-2.5 pr-3">{item.category}<span className="block text-[11px] text-slate-400">{item.month}</span></td><td className="py-2.5 pr-3">{formatCurrency(item.allocated)}</td><td className="py-2.5 pr-3">{formatCurrency(item.spent)}</td><td className={`py-2.5 font-semibold ${item.remaining<0?'text-red-600':'text-emerald-700'}`}>{item.remaining<0?`Dépassement ${formatCurrency(Math.abs(item.remaining))}`:`Reste ${formatCurrency(item.remaining)}`}</td></tr>)}</tbody></table></div></> : <p className="text-sm text-slate-500">Aucun budget enregistré pour les mois de cette période.</p>}
       </Card>
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <div className="mb-3 flex items-center gap-2"><Target size={17} className="text-slate-500"/><CardTitle>Objectifs d’épargne</CardTitle></div>
-          <div className="mb-3 grid grid-cols-2 gap-2"><div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Objectifs actifs</p><p className="mt-1 text-xl font-bold">{goals.length}</p></div><div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Total épargné</p><p className="mt-1 text-xl font-bold text-emerald-700">{goalSavingsUnavailable ? 'Partiellement indisponible' : formatCurrency(totalSavedGoals)}</p></div></div>
-          {goalAnalysis.length ? <div className="space-y-3">{goalAnalysis.map((item)=><div key={item.id}><div className="flex justify-between gap-2 text-sm"><span className="font-medium">{item.name}</span><strong>{item.saved == null ? 'Indisponible' : formatCurrency(item.saved)}{item.target?` / ${formatCurrency(item.target)}`:''}</strong></div>{item.progress!==null&&<div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-600" style={{width:`${item.progress}%`}}/></div>}</div>)}</div> : <p className="text-sm text-slate-500">Aucun objectif enregistré.</p>}
+          <div className="mb-3 grid grid-cols-2 gap-2"><div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Objectifs concernés</p><p className="mt-1 text-xl font-bold">{goalAnalysis.length}</p></div><div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Versements sur la période</p><p className="mt-1 text-xl font-bold text-emerald-700">{goalSavingsUnavailable ? 'Partiellement indisponible' : formatCurrency(totalSavedGoals)}</p></div></div>
+          {goalAnalysis.length ? <div className="space-y-3">{goalAnalysis.map((item)=><div key={item.id}><div className="flex justify-between gap-2 text-sm"><span className="font-medium">{item.name}</span><strong>{item.saved == null ? 'Indisponible' : formatCurrency(item.saved) + ' versés'}{item.target?' · cible ' + formatCurrency(item.target):''}</strong></div>{item.deadline && <p className="mt-1 text-[11px] text-slate-500">Échéance de l’objectif : {formatDate(item.deadline)}</p>}</div>)}</div> : <p className="text-sm text-slate-500">Aucun versement d’objectif enregistré sur cette période.</p>}
         </Card>
         <Card>
           <div className="mb-3 flex items-center gap-2"><PiggyBank size={17} className="text-slate-500"/><CardTitle>Portefeuille Pata</CardTitle></div>

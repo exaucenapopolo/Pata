@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { subscribeLatestWeeklyReport } from '@/lib/firestore/weeklyReports';
+import { subscribeLatestWeeklyReport, subscribeWeeklyReportForWeek } from '@/lib/firestore/weeklyReports';
 
-export function useWeeklyReport() {
+export function useWeeklyReport(weekStart = null) {
   const { user } = useAuth();
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -16,11 +16,14 @@ export function useWeeklyReport() {
       return undefined;
     }
     setLoading(true);
-    return subscribeLatestWeeklyReport(user.uid, (latest) => {
-      setReport(latest);
+    const onReport = (selected) => {
+      setReport(selected);
       setLoading(false);
-    });
-  }, [user]);
+    };
+    return weekStart
+      ? subscribeWeeklyReportForWeek(user.uid, weekStart, onReport)
+      : subscribeLatestWeeklyReport(user.uid, onReport);
+  }, [user, weekStart]);
 
   return { report, loading };
 }
