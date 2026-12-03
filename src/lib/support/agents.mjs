@@ -3,21 +3,21 @@
 export const SUPPORT_AGENTS = Object.freeze([
   {
     id: 'amina',
-    name: 'Amina',
+    name: 'Ella',
     role: 'Conseillère Pata',
     avatar: 'https://images.pexels.com/photos/7689684/pexels-photo-7689684.jpeg?auto=compress&cs=tinysrgb&w=240&h=240&fit=crop',
   },
   {
     id: 'david',
-    name: 'David',
+    name: 'Exaucé',
     role: 'Conseiller Pata',
-    avatar: 'https://images.pexels.com/photos/7689639/pexels-photo-7689639.jpeg?auto=compress&cs=tinysrgb&w=240&h=240&fit=crop',
+    avatar: 'https://images.pexels.com/photos/30004312/pexels-photo-30004312.jpeg?auto=compress&cs=tinysrgb&w=240&h=240&fit=crop',
   },
   {
     id: 'esther',
-    name: 'Esther',
+    name: 'Diane',
     role: 'Conseillère Pata',
-    avatar: 'https://images.pexels.com/photos/37079386/pexels-photo-37079386.jpeg?auto=compress&cs=tinysrgb&w=240&h=240&fit=crop',
+    avatar: 'https://images.pexels.com/photos/30712828/pexels-photo-30712828.jpeg?auto=compress&cs=tinysrgb&w=240&h=240&fit=crop',
   },
 ]);
 

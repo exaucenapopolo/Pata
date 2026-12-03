@@ -11728,8 +11728,8 @@ function serializeSupportConversation(document) {
     userEmail: String(data.userEmail || '').slice(0, 180),
     userPhotoURL: isValidCloudinaryAvatarUrl(data.userPhotoURL) ? data.userPhotoURL : '',
     supportAgentId: assignedAgent.id,
-    supportAgentName: String(data.supportAgentName || assignedAgent.name).slice(0, 100),
-    supportAgentRole: String(data.supportAgentRole || assignedAgent.role).slice(0, 100),
+    supportAgentName: assignedAgent.name,
+    supportAgentRole: assignedAgent.role,
     supportAgentAvatar: assignedAgent.avatar,
     status: data.status === 'closed' ? 'closed' : 'open',
     lastMessagePreview: String(data.lastMessagePreview || '').slice(0, 160),
@@ -11930,8 +11930,8 @@ async function handleSupportMessages(request) {
       ...conversation,
       userPhotoURL,
       supportAgentId: assignedAgent.id,
-      supportAgentName: conversation.supportAgentName || assignedAgent.name,
-      supportAgentRole: conversation.supportAgentRole || assignedAgent.role,
+      supportAgentName: assignedAgent.name,
+      supportAgentRole: assignedAgent.role,
       [unreadField]: false,
       ...(writes > 0 ? { [adminMode ? 'lastSeenByAdminAt' : 'lastSeenByUserAt']: now } : {}),
     };
@@ -11943,13 +11943,22 @@ async function handleSupportMessages(request) {
         id: document.id,
         senderUid: String(data.senderUid || ''),
         senderRole: data.senderRole === 'admin' ? 'admin' : 'user',
-        senderName: String(data.senderName || (data.senderRole === 'admin' ? assignedAgent.name : 'Utilisateur')).slice(0, 100),
+        senderName: data.senderRole === 'admin'
+          ? (SUPPORT_AGENTS.find((agent) => agent.id === data.senderAgentId)?.name || assignedAgent.name)
+          : String(data.senderName || 'Utilisateur').slice(0, 100),
         senderPhotoURL: data.senderRole === 'admin'
           ? (SUPPORT_AGENTS.find((agent) => agent.id === data.senderAgentId)?.avatar || (data.senderPhotoURL || assignedAgent.avatar))
           : (isValidCloudinaryAvatarUrl(data.senderPhotoURL) ? data.senderPhotoURL : userPhotoURL),
         senderAgentId: String(data.senderAgentId || (data.senderRole === 'admin' ? assignedAgent.id : '')),
-        text: String(data.text || '').slice(0, 3000),
-        attachments: Array.isArray(data.attachments) ? data.attachments.slice(0, 5) : [],
+        text: data.deletedAt ? '' : String(data.text || '').slice(0, 3000),
+        attachments: data.deletedAt ? [] : (Array.isArray(data.attachments) ? data.attachments.slice(0, 5) : []),
+        isDeleted: Boolean(data.deletedAt),
+        replyTo: data.replyTo && typeof data.replyTo === 'object' ? {
+          id: String(data.replyTo.id || '').slice(0, 150),
+          senderRole: data.replyTo.senderRole === 'admin' ? 'admin' : 'user',
+          senderName: String(data.replyTo.senderName || 'Message cité').slice(0, 100),
+          text: String(data.replyTo.text || 'Message').slice(0, 180),
+        } : null,
         createdAt: supportTimestamp(createdAt),
         deliveredAt: supportTimestamp(data.deliveredAt),
         notificationSentAt: supportTimestamp(data.notificationSentAt),
@@ -12177,6 +12186,8 @@ async function handleSupportSend(request) {
 
     const text = sanitizeSupportText(body.text);
     const attachments = sanitizeSupportAttachments(body.attachments);
+    const replyToMessageId = String(body.replyToMessageId || '').trim().slice(0, 150);
+    if (replyToMessageId && !/^[A-Za-z0-9_-]{1,150}$/.test(replyToMessageId)) return errorResponse('Message cité invalide.', 400);
     const requestedSupportAgent = adminMode && body.supportAgentId
       ? SUPPORT_AGENTS.find((agent) => agent.id === String(body.supportAgentId))
       : null;
@@ -12199,6 +12210,7 @@ async function handleSupportSend(request) {
         ? adminDb.collection('supportConversations').doc(generatedConversationId)
         : adminDb.collection('supportConversations').doc();
     const messagesRef = conversationRef.collection('messages');
+    const replyToMessageRef = replyToMessageId ? messagesRef.doc(replyToMessageId) : null;
     const messageDocumentId = clientMessageId ? createHash('sha256').update(decoded.uid + ':' + clientMessageId).digest('hex') : '';
     const messageRef = messageDocumentId ? messagesRef.doc(messageDocumentId) : messagesRef.doc();
     const now = Timestamp.now();
@@ -12219,6 +12231,11 @@ async function handleSupportSend(request) {
         return { ...current, id: conversationRef.id, duplicate: true, existingMessage };
       }
       if (conversationIdInput && !adminMode && current.userId !== decoded.uid) throw new Error('Tu n’as pas accès à cette conversation.');
+      const replyToMessageSnap = replyToMessageRef ? await transaction.get(replyToMessageRef) : null;
+      if (replyToMessageRef && (!replyToMessageSnap?.exists || replyToMessageSnap.data()?.deletedAt)) {
+        throw new Error('Le message auquel tu souhaites répondre n’est plus disponible.');
+      }
+      const replyToData = replyToMessageSnap?.exists ? replyToMessageSnap.data() || {} : null;
       const targetUid = adminMode ? String(current.userId || targetUserIdInput) : decoded.uid;
       if (!targetUid) throw new Error('Compte utilisateur associé à cette conversation introuvable.');
       if (adminMode && !conversationIdInput && currentSnap.exists && String(current.userId || '') !== targetUid) {
@@ -12231,6 +12248,15 @@ async function handleSupportSend(request) {
       const userPhotoURL = isValidCloudinaryAvatarUrl(userProfile.photoURL) ? userProfile.photoURL : '';
       const messageSenderName = adminMode ? assignedAgent.name : senderName;
       const messageSenderPhotoURL = adminMode ? assignedAgent.avatar : userPhotoURL;
+      const replyAgent = replyToData?.senderRole === 'admin'
+        ? SUPPORT_AGENTS.find((agent) => agent.id === replyToData.senderAgentId)
+        : null;
+      const replyTo = replyToData ? {
+        id: replyToMessageRef.id,
+        senderRole: replyToData.senderRole === 'admin' ? 'admin' : 'user',
+        senderName: String(replyAgent?.name || replyToData.senderName || 'Utilisateur').slice(0, 100),
+        text: String(sanitizeSupportText(replyToData.text) || (replyToData.attachments?.length ? 'Pièce jointe' : 'Message')).slice(0, 180),
+      } : null;
       const unreadForAdmin = role === 'user';
       const unreadForUser = role === 'admin';
       const next = {
@@ -12263,6 +12289,7 @@ async function handleSupportSend(request) {
         senderEmail: actorEmail,
         text,
         attachments,
+        replyTo,
         createdAt: now,
         deliveredAt: null,
         readAt: null,
@@ -12284,8 +12311,10 @@ async function handleSupportSend(request) {
           senderName: String(existing.senderName || senderName),
           senderPhotoURL: String(existing.senderPhotoURL || ''),
           senderAgentId: String(existing.senderAgentId || ''),
-          text: String(existing.text || ''),
-          attachments: Array.isArray(existing.attachments) ? existing.attachments : [],
+          text: existing.deletedAt ? '' : String(existing.text || ''),
+          attachments: existing.deletedAt ? [] : (Array.isArray(existing.attachments) ? existing.attachments : []),
+          isDeleted: Boolean(existing.deletedAt),
+          replyTo: existing.replyTo || null,
           createdAt: supportTimestamp(createdAt),
           deliveredAt: supportTimestamp(existing.deliveredAt),
           notificationSentAt: supportTimestamp(existing.notificationSentAt),
@@ -12362,6 +12391,8 @@ async function handleSupportSend(request) {
         senderAgentId: conversationData.senderAgentId || '',
         text,
         attachments,
+        replyTo,
+        isDeleted: false,
         createdAt: now.toDate().toISOString(),
         deliveredAt: null,
         notificationSentAt: notificationDelivered ? now.toDate().toISOString() : null,
@@ -12371,6 +12402,67 @@ async function handleSupportSend(request) {
     });
   } catch (error) {
     return errorResponse(error.message || 'Impossible d’envoyer ce message au support.', 400);
+  }
+}
+
+
+async function handleSupportDeleteMessage(request) {
+  try {
+    const decoded = await authenticate(request);
+    const adminMode = Boolean(await getSupportStaffContext(decoded));
+    const body = await request.json().catch(() => ({}));
+    const conversationId = supportConversationId(body.conversationId);
+    const messageId = String(body.messageId || '').trim().slice(0, 150);
+    if (!/^[A-Za-z0-9_-]{1,150}$/.test(messageId)) return errorResponse('Message invalide.', 400);
+
+    const conversationRef = adminDb.collection('supportConversations').doc(conversationId);
+    const messageRef = conversationRef.collection('messages').doc(messageId);
+    const deleted = await adminDb.runTransaction(async (transaction) => {
+      const conversationSnap = await transaction.get(conversationRef);
+      if (!conversationSnap.exists) throw new Error('Cette conversation n’existe plus.');
+      const conversation = conversationSnap.data() || {};
+      if (!adminMode && conversation.userId !== decoded.uid) throw new Error('Tu n’as pas accès à cette conversation.');
+      const messageSnap = await transaction.get(messageRef);
+      if (!messageSnap.exists) throw new Error('Ce message n’existe plus.');
+      const message = messageSnap.data() || {};
+      if (!adminMode && String(message.senderUid || '') !== decoded.uid) {
+        throw new Error('Tu peux supprimer uniquement les messages que tu as envoyés.');
+      }
+      if (message.deletedAt) return false;
+      transaction.set(messageRef, {
+        text: '',
+        attachments: [],
+        deletedAt: FieldValue.serverTimestamp(),
+        deletedByUid: decoded.uid,
+      }, { merge: true });
+      transaction.set(conversationRef, {
+        messageCount: Math.max(0, (Number(conversation.messageCount) || 0) - 1),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return true;
+    });
+
+    if (deleted) {
+      const recentMessages = await conversationRef.collection('messages')
+        .orderBy('createdAt', 'desc').limit(100).get();
+      const latest = recentMessages.docs.find((document) => document.id !== messageId && !document.data()?.deletedAt);
+      const latestData = latest?.data() || null;
+      await conversationRef.set({
+        lastMessagePreview: latestData ? buildSupportPreview(latestData.text || '', latestData.attachments || []) : '',
+        lastMessageSender: latestData?.senderRole === 'admin' ? 'admin' : 'user',
+        lastMessageAt: latestData?.createdAt || null,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
+
+    const updatedSnap = await conversationRef.get();
+    return NextResponse.json({
+      success: true,
+      alreadyDeleted: !deleted,
+      conversation: serializeSupportConversation({ id: updatedSnap.id, data: () => updatedSnap.data() || {} }),
+    });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de supprimer ce message.', 400);
   }
 }
 
@@ -12506,6 +12598,7 @@ const ROUTES = {
   'admin/unlock': { POST: handleAdminUnlock },
   'support/conversations': { GET: handleSupportConversations },
   'support/messages': { GET: handleSupportMessages, POST: handleSupportSend },
+  'support/messages/delete': { POST: handleSupportDeleteMessage },
   'support/assign': { POST: handleSupportAssign },
   'support/users': { GET: handleSupportUserLookup },
   'support/team/request': { POST: handleSupportTeamRequest },

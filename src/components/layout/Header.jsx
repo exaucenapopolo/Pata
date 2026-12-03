@@ -102,7 +102,7 @@ export function Header() {
   };
 
   return (
-    <header className="pata-app-header sticky top-0 z-40 flex h-[60px] shrink-0 items-center justify-between border-b border-slate-200/90 bg-white/95 px-3 backdrop-blur-xl sm:px-6 lg:h-[68px] lg:px-8">
+    <header className="pata-app-header sticky top-0 z-40 grid h-[60px] shrink-0 grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2 border-b border-slate-200/90 bg-white/95 px-3 backdrop-blur-xl sm:px-6 lg:h-[68px] lg:px-8">
       <div className="flex h-10 w-10 shrink-0 items-center justify-start">
         {!isHome && (
           <button
@@ -117,7 +117,7 @@ export function Header() {
         )}
       </div>
 
-      <div className="pointer-events-none absolute left-1/2 top-1/2 w-[min(66%,680px)] -translate-x-1/2 -translate-y-1/2 text-center">
+      <div className="min-w-0 text-center">
         <h1 className="pata-header-title truncate text-[19px] font-extrabold tracking-[-0.045em] text-slate-900 sm:text-[21px]">
           {pageTitle}
         </h1>
@@ -128,7 +128,7 @@ export function Header() {
         )}
       </div>
 
-      <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <div className="relative flex min-w-0 shrink-0 items-center justify-self-end gap-1.5 sm:gap-2">
         <Link href="/calculator" aria-label={language === 'en' ? 'Open calculator' : 'Ouvrir la calculatrice'} title={language === 'en' ? 'Calculator' : 'Calculatrice'} className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:bg-slate-50"><Calculator size={18}/></Link>
         <NotificationInbox />
         <button

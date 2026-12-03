@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CheckCheck, LifeBuoy, Loader2, MailPlus, MessageSquarePlus, RefreshCw, Search, Send, UserRound } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, ChevronDown, LifeBuoy, Loader2, MailPlus, MessageSquarePlus, RefreshCw, Search, Send, UserRound } from 'lucide-react';
 import { SupportThread } from '@/components/support/SupportThread';
 import { SUPPORT_AGENTS, getSupportAgent } from '@/lib/support/agents.mjs';
 
@@ -30,6 +30,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
   const [recipientLoading, setRecipientLoading] = useState(false);
   const [assignedAgentId, setAssignedAgentId] = useState(SUPPORT_AGENTS[0].id);
   const [assignmentLoading, setAssignmentLoading] = useState(false);
+  const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteLoading, setInviteLoading] = useState(false);
@@ -136,6 +137,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
   };
 
   const choose = (item) => {
+    setAgentPickerOpen(false);
     setSelectedId(item.id);
     setSelected(item);
     setComposeOpen(false);
@@ -145,6 +147,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
   };
 
   const backToList = () => {
+    setAgentPickerOpen(false);
     setSelectedId('');
     setSelected(null);
     setComposeOpen(false);
@@ -193,6 +196,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
     try {
       const result = await api('support/assign', 'POST', { conversationId: selectedId, supportAgentId: agent.id });
       if (result.conversation) onConversationUpdated(result.conversation);
+      setAgentPickerOpen(false);
     } catch (assignmentError) {
       setError(assignmentError.message || 'Impossible de changer le conseiller attribué.');
     } finally {
@@ -332,8 +336,30 @@ export function AdminSupportInbox({ api, user = null, embedded = false }) {
           ) : selectedId ? (
             <section className="flex h-full min-h-0 flex-1 flex-col">
               <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
-                <div className="flex min-w-0 flex-1 items-center gap-2"><img src={selected?.supportAgentAvatar || getSupportAgent(selectedId).avatar} alt={selected?.supportAgentName || 'Conseiller'} className="h-8 w-8 shrink-0 rounded-full object-cover"/><label className="min-w-0 flex-1"><span className="block text-[9px] font-semibold text-slate-500">Conseiller attribué</span><select value={selected?.supportAgentId || getSupportAgent(selectedId).id} onChange={(event) => void assignSupportAgent(event.target.value)} disabled={assignmentLoading} aria-label="Conseiller attribué à cette conversation" className="h-8 max-w-full bg-transparent text-xs font-semibold text-slate-800 outline-none disabled:opacity-60">{SUPPORT_AGENTS.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label></div>
-                <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+                                <div className="relative min-w-0 flex-1">
+                  <button type="button" onClick={() => setAgentPickerOpen((value) => !value)} aria-expanded={agentPickerOpen} aria-label="Choisir un conseiller avec sa photo" disabled={assignmentLoading} className="flex min-h-10 max-w-full items-center gap-2 rounded-xl px-1.5 py-1 text-left transition hover:bg-slate-50 disabled:opacity-60">
+                    <img src={selected?.supportAgentAvatar || getSupportAgent(selectedId).avatar} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-white shadow-sm"/>
+                    <span className="min-w-0"><span className="block text-[9px] font-semibold text-slate-500">Conseiller attribué</span><strong className="block max-w-[145px] truncate text-xs text-slate-800">{selected?.supportAgentName || getSupportAgent(selectedId).name}</strong></span>
+                    <ChevronDown size={15} className="shrink-0 text-slate-400"/>
+                  </button>
+                  {agentPickerOpen && (
+                    <div className="absolute left-0 top-[calc(100%+8px)] z-40 w-[min(270px,calc(100vw-32px))] max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl">
+                      <p className="px-2 pb-2 pt-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">Choisir un conseiller</p>
+                      <div className="space-y-1">
+                        {SUPPORT_AGENTS.map((agent) => {
+                          const isAssigned = (selected?.supportAgentId || getSupportAgent(selectedId).id) === agent.id;
+                          return (
+                            <button key={agent.id} type="button" onClick={() => void assignSupportAgent(agent.id)} disabled={assignmentLoading} aria-pressed={isAssigned} className={'flex w-full items-center gap-3 rounded-xl p-2 text-left transition ' + (isAssigned ? 'bg-[#eff7f1] ring-1 ring-[#b9d9c5]' : 'hover:bg-slate-50')}>
+                              <img src={agent.avatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover"/>
+                              <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-slate-900">{agent.name}</strong><span className="mt-0.5 block truncate text-[10px] text-slate-500">{agent.role}</span></span>
+                              {isAssigned && <Check size={16} className="shrink-0 text-[#0b684c]"/>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div><div className="flex min-w-0 flex-1 items-center justify-end gap-2">
                   <span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (selected?.status === 'closed' ? 'bg-slate-100 text-slate-600' : 'bg-[#eef7f0] text-[#0b684c]')}>{selected?.status === 'closed' ? 'Clôturée' : 'Ouverte'}</span>
                   {selected?.status === 'closed'
                     ? <button type="button" onClick={reopenConversation} className="h-9 rounded-full border border-[#c9e1d0] px-3 text-[10px] font-semibold text-[#0b684c] transition-colors active:bg-[#eff7f1]">Réouvrir</button>
