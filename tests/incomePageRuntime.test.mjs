@@ -7,7 +7,7 @@ const errorPage = fs.readFileSync(new URL('../src/app/error.js', import.meta.url
 const budgetsPage = fs.readFileSync(new URL('../src/app/(app)/budgets/page.js', import.meta.url), 'utf8');
 
 test('les états lus par le suivi du revenu sont initialisés avant son useEffect', () => {
-  const selectedIncomeState = incomePage.indexOf("const [selectedIncome, setSelectedIncome] = usePersistentPageState('income', 'selectedIncome', null, user?.uid);");
+  const selectedIncomeState = incomePage.indexOf('const [selectedIncome, setSelectedIncome] = useState(null);');
   const expenseDetailsState = incomePage.indexOf('const [incomeExpenseDetails, setIncomeExpenseDetails] = useState(');
   const trackingEffect = incomePage.indexOf('useEffect(() => {\n    if (!selectedIncome?.id');
 
@@ -16,6 +16,17 @@ test('les états lus par le suivi du revenu sont initialisés avant son useEffec
   assert.notEqual(trackingEffect, -1, 'effet de suivi du revenu introuvable');
   assert.ok(selectedIncomeState < trackingEffect, 'selectedIncome doit être initialisé avant le useEffect');
   assert.ok(expenseDetailsState < trackingEffect, 'incomeExpenseDetails doit être initialisé avant le useEffect');
+});
+
+
+test('les fenêtres de détail ne sont pas restaurées depuis le stockage local', () => {
+  assert.match(incomePage, /const \[selectedIncome, setSelectedIncome\] = useState\(null\)/);
+  assert.match(incomePage, /const \[open, setOpen\] = useState\(false\)/);
+  const expensePage = fs.readFileSync(new URL('../src/app/(app)/expenses/page.js', import.meta.url), 'utf8');
+  assert.match(expensePage, /const \[selectedExpense, setSelectedExpense\] = useState\(null\)/);
+  assert.match(expensePage, /const \[open, setOpen\] = useState\(false\)/);
+  assert.match(budgetsPage, /const \[details, setDetails\] = useState\(null\)/);
+  assert.match(budgetsPage, /const \[editing, setEditing\] = useState\(null\)/);
 });
 
 test('une erreur de rendu affiche une interface de récupération au lieu d’un écran vide', () => {
