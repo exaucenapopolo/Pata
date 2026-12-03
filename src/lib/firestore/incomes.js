@@ -3,6 +3,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '@/lib/firebase/client';
 import { subscribeSharedSnapshot } from './sharedSubscription';
+import { enqueueOfflineFinancialOperation } from '@/lib/quickCapture/offlineQueue.mjs';
 
 const col = (uid) => collection(db, 'users', uid, 'incomes');
 
@@ -17,17 +18,62 @@ export function subscribeIncomes(uid, cb) {
   });
 }
 
+function createOfflineIncomeId() {
+  const random = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : Date.now().toString(36) + '_' + Math.random().toString(36).slice(2);
+  return 'offlineincome_' + random.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function canQueueIncomeOffline(data = {}) {
+  return (data.flowType || 'normal') === 'normal'
+    && !data.projectId && !data.repaymentDebtId && !data.businessId && data.scope !== 'business';
+}
+
+async function saveIncomeForLater(uid, payload, localId) {
+  await enqueueOfflineFinancialOperation({ uid, kind: 'income', localId, payload });
+  notifyIncomeBalancesChanged();
+  return {
+    success: true, offlinePending: true, localId, id: localId,
+    amount: Number(payload.amount) || 0,
+    date: payload.date || new Date().toISOString().slice(0, 10),
+    source: payload.source || 'Revenu',
+    message: 'Revenu enregistré sur cet appareil. Il sera synchronisé dès que la connexion reviendra.',
+  };
+}
+
 export async function createIncome(uid, data) {
   const user = auth.currentUser;
   if (!user || user.uid !== uid) throw new Error('Session expirée. Reconnecte-toi puis réessaie.');
+  const canQueue = canQueueIncomeOffline(data);
+  const quickCaptureId = data.quickCaptureId || createOfflineIncomeId();
+  const payload = { ...data, quickCaptureId };
+  const localId = 'quick_' + String(quickCaptureId).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (!canQueue) throw new Error('Ce type de revenu nécessite une connexion. Les revenus personnels simples peuvent être enregistrés hors connexion.');
+    return saveIncomeForLater(uid, payload, localId);
+  }
+
   const token = await user.getIdToken();
-  const response = await fetch('/api/incomes/add', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(data),
-  });
+  let response;
+  try {
+    response = await fetch('/api/incomes/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    if (canQueue && (error instanceof TypeError || error?.name === 'AbortError' || (typeof navigator !== 'undefined' && !navigator.onLine))) {
+      return saveIncomeForLater(uid, payload, localId);
+    }
+    throw error;
+  }
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || !result.success) throw new Error(result.error || 'Impossible d’enregistrer ce revenu.');
+  if (!response.ok || !result.success) {
+    if (canQueue && response.status >= 500) return saveIncomeForLater(uid, payload, localId);
+    throw new Error(result.error || 'Impossible d’enregistrer ce revenu.');
+  }
   notifyIncomeBalancesChanged();
   return result;
 }

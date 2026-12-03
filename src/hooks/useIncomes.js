@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { subscribeIncomes } from '@/lib/firestore/incomes';
 import { subscribeUserProfile } from '@/lib/firestore/profile';
+import { listOfflineFinancialOperations } from '@/lib/quickCapture/offlineQueue.mjs';
 
 // Les soldes d'un revenu ne changent que lorsqu'un revenu ou une dépense liée
 // change. On réutilise donc le dernier calcul pendant 5 minutes, et on invalide
@@ -73,10 +74,12 @@ export function useIncomes() {
   const [loading, setLoading] = useState(true);
   const [balancesReady, setBalancesReady] = useState(false);
   const [balanceError, setBalanceError] = useState('');
+  const [offlineIncomes, setOfflineIncomes] = useState([]);
   const lastKnownBalancesRef = useRef(new Map());
 
   useEffect(() => {
     if (!user) {
+      setOfflineIncomes([]);
       lastKnownBalancesRef.current.clear();
       setIncomes([]);
       setLoading(false);
@@ -244,5 +247,43 @@ export function useIncomes() {
     };
   }, [user]);
 
-  return { incomes, loading, balancesReady, balanceError };
+  useEffect(() => {
+    if (!user?.uid) {
+      setOfflineIncomes([]);
+      return undefined;
+    }
+    let active = true;
+    const refresh = async () => {
+      try {
+        const records = await listOfflineFinancialOperations(user.uid);
+        if (!active) return;
+        setOfflineIncomes(records.filter((record) => record.kind === 'income')
+          .map((record) => ({
+            ...record.payload,
+            id: record.localId || record.id,
+            offlinePending: true,
+            offlineStatus: record.status || 'pending',
+            offlineError: record.lastError || '',
+            spent: null,
+            remaining: null,
+            isExhausted: false,
+            balanceAvailable: false,
+          })));
+      } catch (error) {
+        console.warn('[PATA OFFLINE INCOMES]', error?.message || error);
+      }
+    };
+    void refresh();
+    window.addEventListener('pata:offline-financial-queue-updated', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('pata:offline-financial-queue-updated', refresh);
+    };
+  }, [user?.uid]);
+
+  const visibleIncomes = [...offlineIncomes, ...incomes]
+    .filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index)
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  return { incomes: visibleIncomes, loading, balancesReady, balanceError };
 }

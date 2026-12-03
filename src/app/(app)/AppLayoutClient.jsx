@@ -26,6 +26,7 @@ import { AppNavigationProgress } from '@/components/layout/AppNavigationProgress
 import { PageUsageTracker } from '@/components/layout/PageUsageTracker';
 import { NativeHaptics } from '@/components/layout/NativeHaptics';
 import { NativeDatePicker } from '@/components/layout/NativeDatePicker';
+import { OfflineFinancialSyncManager } from '@/components/OfflineFinancialSyncManager';
 
 export default function AppLayout({ children }) {
   const pathname = usePathname() || '/dashboard';
@@ -124,6 +125,7 @@ export default function AppLayout({ children }) {
       <AppNavigationProgress />
       <NativeHaptics />
       <NativeDatePicker />
+      <OfflineFinancialSyncManager user={user} />
       <PageUsageTracker uid={user.uid} />
       {!isPremiumPage && <Sidebar />}
       <div className="flex min-h-[100dvh] min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">

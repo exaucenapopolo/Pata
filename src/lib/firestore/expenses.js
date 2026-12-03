@@ -3,6 +3,8 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '@/lib/firebase/client';
 import { subscribeSharedSnapshot } from './sharedSubscription';
+import { getExpenseBatchFingerprint, getExpenseBatchIdempotencyKey } from '@/lib/finance/expenseBatch.mjs';
+import { enqueueOfflineFinancialOperation } from '@/lib/quickCapture/offlineQueue.mjs';
 
 const col = (uid) => collection(db, 'users', uid, 'expenses');
 
@@ -29,27 +31,68 @@ export function subscribeExpenses(uid, cb, options = {}) {
   });
 }
 
+function createLocalOperationId(prefix) {
+  const random = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : Date.now().toString(36) + '_' + Math.random().toString(36).slice(2);
+  return prefix + '_' + random.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function canQueueExpenseOffline(data = {}) {
+  return (data.flowType || 'normal') === 'normal'
+    && data.expenseType !== 'project' && !data.projectId
+    && !data.counterpartyUid && !data.repaymentDebtId
+    && !data.cashWithdrawalProvider && data.scope !== 'business' && !data.businessId;
+}
+
+async function saveExpenseForLater(uid, payload, localId) {
+  await enqueueOfflineFinancialOperation({ uid, kind: 'expense', localId, payload });
+  notifyIncomeBalancesChanged();
+  return {
+    success: true, offlinePending: true, localId, expenseId: localId,
+    amount: Number(payload.amount) || 0,
+    date: payload.date || new Date().toISOString().slice(0, 10),
+    categoryId: payload.categoryId || 'other',
+    message: 'Dépense enregistrée sur cet appareil. Elle sera synchronisée dès que la connexion reviendra.',
+  };
+}
+
 export async function createExpense(uid, data) {
   const user = auth.currentUser;
-  if (!user) throw new Error('Utilisateur non connecté.');
-  
-  const token = await user.getIdToken();
-  
-  const res = await fetch('/api/expenses/add', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(data),
-  });
+  if (!user || user.uid !== uid) throw new Error('Session expirée. Reconnecte-toi puis réessaie.');
+  const canQueue = canQueueExpenseOffline(data);
+  const localId = createLocalOperationId('offline_expense');
+  const payload = {
+    ...data,
+    batchIdempotencyKey: data.batchIdempotencyKey || getExpenseBatchIdempotencyKey({ id: localId }),
+    batchIdempotencyFingerprint: data.batchIdempotencyFingerprint || getExpenseBatchFingerprint(data),
+  };
 
-  const result = await res.json();
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (!canQueue) throw new Error('Cette opération nécessite une connexion. Les dépenses personnelles simples peuvent être enregistrées hors connexion.');
+    return saveExpenseForLater(uid, payload, localId);
+  }
+
+  const token = await user.getIdToken();
+  let response;
+  try {
+    response = await fetch('/api/expenses/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    if (canQueue && (error instanceof TypeError || error?.name === 'AbortError' || (typeof navigator !== 'undefined' && !navigator.onLine))) {
+      return saveExpenseForLater(uid, payload, localId);
+    }
+    throw error;
+  }
+  const result = await response.json().catch(() => ({}));
   if (result.confirmationRequired) return result;
-  if (!res.ok || !result.success) {
+  if (!response.ok || !result.success) {
+    if (canQueue && response.status >= 500) return saveExpenseForLater(uid, payload, localId);
     throw new Error(result.error || 'Erreur lors de l\'enregistrement de la dépense.');
   }
-  
   notifyIncomeBalancesChanged();
   return result;
 }

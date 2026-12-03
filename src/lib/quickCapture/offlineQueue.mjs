@@ -1,6 +1,7 @@
 const DB_NAME = 'pata-offline-operations';
 const STORE_NAME = 'operations';
-const DB_VERSION = 1;
+const FINANCIAL_STORE_NAME = 'financial_operations';
+const DB_VERSION = 2;
 
 function openQueueDatabase() {
   if (typeof indexedDB === 'undefined') {
@@ -13,6 +14,12 @@ function openQueueDatabase() {
       if (!database.objectStoreNames.contains(STORE_NAME)) {
         const store = database.createObjectStore(STORE_NAME, { keyPath: 'id' });
         store.createIndex('uid', 'uid', { unique: false });
+        store.createIndex('capturedAt', 'capturedAt', { unique: false });
+      }
+      if (!database.objectStoreNames.contains(FINANCIAL_STORE_NAME)) {
+        const store = database.createObjectStore(FINANCIAL_STORE_NAME, { keyPath: 'id' });
+        store.createIndex('uid', 'uid', { unique: false });
+        store.createIndex('kind', 'kind', { unique: false });
         store.createIndex('capturedAt', 'capturedAt', { unique: false });
       }
     };
@@ -84,6 +91,93 @@ export async function removeOfflineCapture(id) {
       transaction.onerror = () => reject(transaction.error || new Error('Impossible de retirer une saisie synchronisée.'));
       transaction.onabort = () => reject(transaction.error || new Error('La suppression locale a été interrompue.'));
     });
+  } finally {
+    database.close();
+  }
+}
+
+
+export function notifyOfflineFinancialQueueChanged() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('pata:offline-financial-queue-updated'));
+}
+
+export async function enqueueOfflineFinancialOperation({ uid, kind, localId, payload, capturedAt = new Date().toISOString() }) {
+  if (!uid || !['expense', 'income'].includes(kind) || !localId || !payload) {
+    throw new Error('Opération financière incomplète : impossible de la conserver hors connexion.');
+  }
+  const database = await openQueueDatabase();
+  const record = {
+    id: String(localId), uid: String(uid), kind, localId: String(localId),
+    payload, capturedAt, updatedAt: capturedAt, status: 'pending', attempts: 0, lastError: '',
+  };
+  try {
+    const transaction = database.transaction(FINANCIAL_STORE_NAME, 'readwrite');
+    const completed = new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('L’opération n’a pas été conservée sur cet appareil.'));
+      transaction.onabort = () => reject(transaction.error || new Error('La sauvegarde locale a été interrompue.'));
+    });
+    completed.catch(() => {});
+    await requestResult(transaction.objectStore(FINANCIAL_STORE_NAME).put(record));
+    await completed;
+    notifyOfflineFinancialQueueChanged();
+    return record;
+  } finally {
+    database.close();
+  }
+}
+
+export async function listOfflineFinancialOperations(uid) {
+  if (!uid) return [];
+  const database = await openQueueDatabase();
+  try {
+    const transaction = database.transaction(FINANCIAL_STORE_NAME, 'readonly');
+    const rows = await requestResult(transaction.objectStore(FINANCIAL_STORE_NAME).index('uid').getAll(String(uid)));
+    return (Array.isArray(rows) ? rows : []).sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt)));
+  } finally {
+    database.close();
+  }
+}
+
+export async function updateOfflineFinancialOperation(id, patch = {}) {
+  if (!id) return null;
+  const database = await openQueueDatabase();
+  try {
+    const transaction = database.transaction(FINANCIAL_STORE_NAME, 'readwrite');
+    const store = transaction.objectStore(FINANCIAL_STORE_NAME);
+    const request = store.get(String(id));
+    let updated = null;
+    const completed = new Promise((resolve, reject) => {
+      request.onsuccess = () => {
+        if (!request.result) return;
+        updated = { ...request.result, ...patch, updatedAt: new Date().toISOString() };
+        store.put(updated);
+      };
+      request.onerror = () => reject(request.error || new Error('Impossible de retrouver l’opération locale.'));
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Impossible de mettre à jour l’opération locale.'));
+      transaction.onabort = () => reject(transaction.error || new Error('La mise à jour locale a été interrompue.'));
+    });
+    await completed;
+    notifyOfflineFinancialQueueChanged();
+    return updated;
+  } finally {
+    database.close();
+  }
+}
+
+export async function removeOfflineFinancialOperation(id) {
+  if (!id) return;
+  const database = await openQueueDatabase();
+  try {
+    const transaction = database.transaction(FINANCIAL_STORE_NAME, 'readwrite');
+    transaction.objectStore(FINANCIAL_STORE_NAME).delete(String(id));
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Impossible de retirer une opération synchronisée.'));
+      transaction.onabort = () => reject(transaction.error || new Error('La suppression locale a été interrompue.'));
+    });
+    notifyOfflineFinancialQueueChanged();
   } finally {
     database.close();
   }
