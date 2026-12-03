@@ -553,11 +553,10 @@ export default function BudgetsPage() {
       return;
     }
     const moveLimit = Math.min(deficit, available);
-    const confirmed = await appConfirm({
-      title: isEnglish ? 'Rebalance this budget?' : 'Rééquilibrer ce budget ?',
-      message: (isEnglish ? 'Move up to ' : 'Déplacer jusqu’à ') + formatCurrency(moveLimit) + (isEnglish ? ' from other envelopes linked to the same income. The total allocation and income source stay unchanged.' : ' depuis les autres enveloppes liées au même revenu. Le total alloué et la source de revenus restent inchangés.'),
-      confirmLabel: isEnglish ? 'Rebalance' : 'Rééquilibrer',
-    });
+    const confirmed = await appConfirm(
+      (isEnglish ? 'Move up to ' : 'Déplacer jusqu’à ') + formatCurrency(moveLimit) + (isEnglish ? ' from other envelopes linked to the same income. The total allocation and income source stay unchanged.' : ' depuis les autres enveloppes liées au même revenu. Le total alloué et la source de revenus restent inchangés.'),
+      { title: isEnglish ? 'Rebalance this budget?' : 'Rééquilibrer ce budget ?', confirmLabel: isEnglish ? 'Rebalance' : 'Rééquilibrer' }
+    );
     if (!confirmed) return;
     setReallocationBusy(true);
     setReallocationMessage('');
