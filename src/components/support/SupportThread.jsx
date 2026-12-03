@@ -649,7 +649,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
               <div className="mb-2 flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-slate-800">Assistant d’écriture Pata</p>
-                  <p className="mt-0.5 text-[10px] text-slate-500">Reformulation locale · sans appel à une IA payante</p>
+                  <p className="mt-0.5 text-[10px] text-slate-500">Réécriture guidée par les règles du support Pata · sans ajout de délais ni de statuts</p>
                 </div>
                 <button type="button" onClick={() => setRewriteOpen(false)} aria-label="Fermer l’assistant de reformulation" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100"><X size={15}/></button>
               </div>
