@@ -1034,3 +1034,48 @@ html:not(.dark) .pata-app-shell main .pata-cotisations-page :is(input,select,tex
   background-image: none !important;
   border-color: rgba(7, 91, 67, .17) !important;
 }
+
+
+/* Support messenger: quiet conversation canvas, readable bubbles and a keyboard-safe composer. */
+.pata-chat-wallpaper {
+  background-color: #f2f7f3;
+  background-image:
+    radial-gradient(circle at 18px 18px, rgba(7, 91, 67, .045) 1px, transparent 1.5px),
+    radial-gradient(circle at 42px 42px, rgba(7, 91, 67, .035) 1px, transparent 1.5px);
+  background-size: 52px 52px;
+}
+.pata-chat-bubble {
+  box-shadow: 0 1px 2px rgba(20, 55, 36, .055);
+  overflow-wrap: anywhere;
+}
+.pata-chat-bubble-own { border: 1px solid rgba(7, 91, 67, .055); }
+.pata-chat-bubble-incoming { border-color: rgba(7, 91, 67, .075); }
+.pata-chat-header { padding-top: max(.75rem, env(safe-area-inset-top)); }
+.pata-chat-composer {
+  padding-bottom: max(.65rem, env(safe-area-inset-bottom));
+  -webkit-backdrop-filter: saturate(1.15);
+  backdrop-filter: saturate(1.15);
+}
+.pata-chat-composer textarea { font-size: 16px; }
+@media (max-width: 767px) {
+  .pata-support-page { overscroll-behavior: none; }
+  .pata-support-thread { border-radius: 0; }
+}
+html.dark .pata-support-page { background: #101a16 !important; color: #e6eee9 !important; }
+html.dark .pata-support-list { background: #18251f !important; }
+html.dark .pata-chat-header,
+html.dark .pata-chat-composer { background: #18251f !important; border-color: #30443a !important; }
+html.dark .pata-chat-wallpaper {
+  background-color: #14221b;
+  background-image:
+    radial-gradient(circle at 18px 18px, rgba(142, 214, 179, .07) 1px, transparent 1.5px),
+    radial-gradient(circle at 42px 42px, rgba(142, 214, 179, .045) 1px, transparent 1.5px);
+}
+html.dark .pata-chat-bubble-incoming { background: #1e3028 !important; border-color: #30443a !important; color: #e6eee9 !important; }
+html.dark .pata-chat-bubble-own { background: #214635 !important; border-color: #315c45 !important; color: #eff8f1 !important; }
+html.dark .pata-chat-wallpaper .text-slate-900,
+html.dark .pata-chat-wallpaper .text-slate-800 { color: #eff5f0 !important; }
+html.dark .pata-chat-wallpaper .text-slate-600,
+html.dark .pata-chat-wallpaper .text-slate-500 { color: #b4c5b9 !important; }
+html.dark .pata-chat-composer textarea { color: #eff5f0 !important; }
+html.dark .pata-chat-composer .bg-slate-50 { background: #14221b !important; border-color: #365344 !important; }

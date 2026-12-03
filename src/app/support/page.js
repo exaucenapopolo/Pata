@@ -127,10 +127,16 @@ export default function SupportPage() {
   }, []);
 
   const selected = conversations.find((item) => item.id === selectedId) || null;
-  const showThread = Boolean(selectedId) || creatingNew || conversations.length === 0;
+  const showThread = Boolean(selectedId) || creatingNew;
+  const backToList = () => {
+    setSelectedId('');
+    setCreatingNew(false);
+    setAutoFocusReply(false);
+    router.replace('/support', { scroll: false });
+  };
 
   if (authLoading || loading) {
-    return <main className="grid min-h-[70dvh] place-items-center p-6"><Loader2 size={25} className="animate-spin text-[#0b5c46]"/></main>;
+    return <main className="grid h-[100dvh] place-items-center bg-[#f5f8f6] p-6"><Loader2 size={25} className="animate-spin text-[#0b5c46]"/></main>;
   }
 
   if (!user) {
@@ -158,44 +164,65 @@ export default function SupportPage() {
   }
 
   return (
-    <main className="min-h-[calc(100dvh-60px)] bg-[#f5f8f6] px-3 py-4 sm:px-5 sm:py-6">
-      <div className="mx-auto max-w-6xl space-y-4">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Link href="/dashboard" aria-label="Retour à Pata" className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><ArrowLeft size={18}/></Link>
-            <div><p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#0b5c46]">PATA · ASSISTANCE</p><h1 className="text-xl font-bold tracking-tight text-slate-900">Service client</h1></div>
+    <main className="pata-support-page flex h-[100dvh] flex-col overflow-hidden bg-[#f5f8f6] text-slate-900">
+      <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col lg:py-5">
+        <header className={(showThread ? 'hidden lg:flex' : 'flex') + ' shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-[#f5f8f6] px-4 pb-3 pt-[max(.75rem,env(safe-area-inset-top))] lg:mb-4 lg:border-0 lg:bg-transparent lg:px-0 lg:pt-0'}>
+          <div className="flex min-w-0 items-center gap-3">
+            <Link href="/dashboard" aria-label="Retour à Pata" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors active:bg-emerald-50"><ArrowLeft size={19}/></Link>
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#0b5c46]">PATA · ASSISTANCE</p>
+              <h1 className="truncate text-xl font-bold tracking-tight text-slate-900">Messages</h1>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            {selectedId && conversations.length > 0 && <button type="button" onClick={() => { setSelectedId(''); setCreatingNew(false); setAutoFocusReply(false); router.replace('/support', { scroll: false }); }} className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 lg:hidden">Mes conversations</button>}
-            <button type="button" onClick={() => selectConversation('')} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0b5c46] px-3.5 text-xs font-semibold text-white hover:bg-[#064b38]"><MessageSquarePlus size={16}/> Nouvelle conversation</button>
-          </div>
+          <button type="button" onClick={() => selectConversation('')} className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-[#075b43] px-4 text-xs font-semibold text-white shadow-sm transition-transform active:scale-[.98]"><MessageSquarePlus size={17}/> Nouveau</button>
         </header>
-        <div className="grid gap-3 lg:grid-cols-[280px_minmax(0,1fr)]">
-          <aside className={'overflow-hidden rounded-2xl border border-slate-200 bg-white ' + ((selectedId || creatingNew) && conversations.length ? 'hidden lg:block' : 'block')}>
-            <div className="border-b border-slate-100 p-4"><h2 className="text-sm font-bold text-slate-900">Tes conversations</h2><p className="mt-1 text-[11px] text-slate-500">Retrouve les échanges précédents avec notre équipe.</p></div>
-            <div className="max-h-[60dvh] space-y-1 overflow-y-auto p-2">
+
+        <div className="grid min-h-0 flex-1 gap-0 lg:grid-cols-[320px_minmax(0,1fr)] lg:gap-4">
+          <aside className={(showThread ? 'hidden lg:flex' : 'flex') + ' pata-support-list min-h-0 flex-col overflow-hidden bg-white lg:rounded-2xl lg:border lg:border-slate-200 lg:shadow-sm'}>
+            <div className="shrink-0 border-b border-slate-100 px-4 py-4">
+              <h2 className="text-base font-bold tracking-tight text-slate-900">Tes conversations</h2>
+              <p className="mt-1 text-xs text-slate-500">Retrouve ici tes échanges avec l’équipe Pata.</p>
+            </div>
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-2 sm:p-3">
               {conversations.map((item) => (
-                <button key={item.id} type="button" onClick={() => selectConversation(item.id)} className={'w-full rounded-xl border p-3 text-left ' + (selectedId === item.id ? 'border-[#b9d9c5] bg-[#eff7f1]' : 'border-transparent hover:bg-slate-50')}>
-                  <span className="flex items-center justify-between gap-2"><strong className="text-xs text-slate-800">{item.status === 'closed' ? 'Conversation clôturée' : 'Assistance Pata'}</strong>{item.unreadForUser && <span className="h-2.5 w-2.5 rounded-full bg-[#0b8f61]"/>}</span>
-                  <span className="mt-1 block line-clamp-2 text-[11px] leading-4 text-slate-500">{item.lastMessagePreview || 'Démarrer la conversation'}</span>
-                  <span className="mt-2 block text-[9px] text-slate-400">{dateLabel(item.updatedAt)}</span>
+                <button key={item.id} type="button" onClick={() => selectConversation(item.id)} aria-current={selectedId === item.id ? 'true' : undefined} className={'flex min-h-[76px] w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors active:bg-emerald-50 ' + (selectedId === item.id ? 'bg-[#eff7f1]' : 'hover:bg-slate-50')}>
+                  <span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]">
+                    <ShieldCheck size={21}/>
+                    {item.unreadForUser && <span className="absolute right-0 top-0 h-3 w-3 rounded-full border-2 border-white bg-[#0b8f61]"/>}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-2">
+                      <strong className="truncate text-sm font-semibold text-slate-900">{item.status === 'closed' ? 'Conversation clôturée' : 'Assistance Pata'}</strong>
+                      <time className="shrink-0 text-[10px] text-slate-400">{dateLabel(item.updatedAt)}</time>
+                    </span>
+                    <span className="mt-1 block truncate text-xs text-slate-500">{item.lastMessagePreview || 'Écris ton premier message'}</span>
+                  </span>
                 </button>
               ))}
-              {!conversations.length && <div className="px-4 py-7 text-center"><ShieldCheck size={24} className="mx-auto text-slate-300"/><p className="mt-2 text-xs font-semibold text-slate-600">Aucun échange pour le moment</p><p className="mt-1 text-[10px] text-slate-400">Écris-nous pour démarrer.</p></div>}
+              {!conversations.length && (
+                <div className="flex h-full min-h-[260px] flex-col items-center justify-center px-7 py-10 text-center">
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]"><ShieldCheck size={26}/></span>
+                  <p className="mt-4 text-base font-bold text-slate-900">Aucun message pour le moment</p>
+                  <p className="mt-1 max-w-xs text-sm leading-5 text-slate-500">Commence une conversation avec notre équipe. Tes échanges resteront ici.</p>
+                  <button type="button" onClick={() => selectConversation('')} className="mt-5 inline-flex h-12 items-center gap-2 rounded-full bg-[#075b43] px-5 text-sm font-semibold text-white shadow-sm active:scale-[.98]"><MessageSquarePlus size={17}/> Écrire au support</button>
+                </div>
+              )}
             </div>
           </aside>
-          <div className="block">
-            {error && <p role="alert" className="mb-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</p>}
+
+          <div className={(showThread ? 'flex' : 'hidden lg:flex') + ' min-h-0 min-w-0 flex-col'}>
+            {error && <p role="alert" className="mx-3 mb-2 shrink-0 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 lg:mx-0">{error}</p>}
             {showThread ? (
-              <SupportThread key={selectedId || 'new-support-conversation'} user={user} conversationId={selectedId} conversation={selected} autoFocusReply={autoFocusReply} onConversationCreated={onCreated} onConversationUpdated={onConversationUpdated}/>
+              <SupportThread key={selectedId || 'new-support-conversation'} user={user} conversationId={selectedId} conversation={selected} autoFocusReply={autoFocusReply} onBack={backToList} onConversationCreated={onCreated} onConversationUpdated={onConversationUpdated}/>
             ) : (
-              <div className="grid min-h-[min(72dvh,760px)] place-items-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
-                <div><LifeBuoy size={32} className="mx-auto text-slate-300"/><p className="mt-3 text-sm font-semibold text-slate-700">Comment pouvons-nous t’aider ?</p><p className="mt-1 text-xs text-slate-500">Choisis une conversation ou démarre un nouvel échange.</p><button type="button" onClick={() => selectConversation('')} className="mt-4 rounded-xl bg-[#0b5c46] px-4 py-2.5 text-xs font-semibold text-white">Écrire au support</button></div>
+              <div className="hidden min-h-0 flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center lg:flex">
+                <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]"><LifeBuoy size={27}/></span>
+                <p className="mt-4 text-base font-semibold text-slate-800">Choisis une conversation</p>
+                <p className="mt-1 text-sm text-slate-500">Tes messages apparaîtront dans cet espace.</p>
               </div>
             )}
           </div>
         </div>
-        <p className="text-center text-[10px] text-slate-400">Les échanges sont enregistrés dans ton compte Pata. Ne partage jamais ton code PIN ni tes mots de passe.</p>
       </div>
     </main>
   );

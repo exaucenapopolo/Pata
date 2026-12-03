@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CheckCheck, FileText, Loader2, Paperclip, Send, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, FileText, Loader2, Paperclip, Send, ShieldCheck, X } from 'lucide-react';
 import { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { SUPPORT_ATTACHMENT_MAX_BYTES, SUPPORT_ATTACHMENT_MAX_COUNT } from '@/lib/support/policy.mjs';
 
@@ -57,7 +57,7 @@ async function uploadSupportFile(file) {
   };
 }
 
-export function SupportThread({ user, conversationId = '', conversation = null, targetUser = null, adminMode = false, apiOverride = null, autoFocusReply = false, onConversationCreated, onConversationUpdated }) {
+export function SupportThread({ user, conversationId = '', conversation = null, targetUser = null, adminMode = false, apiOverride = null, autoFocusReply = false, onBack = null, onConversationCreated, onConversationUpdated }) {
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -275,29 +275,33 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const title = adminMode ? (targetUser?.displayName || conversation?.userName || 'Utilisateur Pata') : 'Service client Pata';
   const subtitle = adminMode
     ? (targetUser?.email || conversation?.userEmail || 'Conversation avec un utilisateur')
-    : (adminOnline ? 'En ligne · Nous pouvons te répondre' : 'Écris-nous, nous te répondrons dès que possible');
+    : (adminOnline ? 'Équipe disponible' : 'Nous te répondrons dès que possible');
 
   const messageCount = useMemo(() => messages.length, [messages.length]);
 
   return (
-    <section className="flex min-h-[min(72dvh,760px)] flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <header className="flex items-center gap-3 border-b border-slate-100 px-4 py-3">
-        <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]">
-          <ShieldCheck size={20}/>
+    <section className="pata-support-thread flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white md:min-h-[min(72dvh,760px)] md:rounded-2xl md:border md:border-slate-200 md:shadow-sm">
+      <header className="pata-chat-header flex shrink-0 items-center gap-3 border-b border-slate-100 bg-white px-3 py-3 sm:px-4">
+        {onBack && <button type="button" onClick={onBack} aria-label="Retour aux conversations" className="pata-chat-back flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors active:bg-emerald-50 md:hidden"><ArrowLeft size={21}/></button>}
+        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#eaf4ed] text-[#075b43]">
+          <ShieldCheck size={21}/>
           <span className={'absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white ' + (adminMode ? 'bg-emerald-500' : adminOnline ? 'bg-emerald-500' : 'bg-slate-300')}/>
         </div>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-bold text-slate-900">{title}</h2>
-          <p className="truncate text-[11px] text-slate-500">{subtitle}</p>
+          <h2 className="truncate text-[15px] font-bold tracking-tight text-slate-900">{title}</h2>
+          <p className="truncate text-xs text-slate-500">{subtitle}</p>
         </div>
         {adminMode && conversation?.status && <span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (conversation.status === 'closed' ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-700')}>{conversation.status === 'closed' ? 'Clôturée' : 'Ouverte'}</span>}
       </header>
 
-      <div ref={scrollRef} className="min-h-[280px] flex-1 space-y-3 overflow-y-auto bg-[#f5f8f6] px-3 py-4 sm:px-5">
+      <div ref={scrollRef} className="pata-chat-wallpaper min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5">
         {!conversationId && !adminMode && (
-          <div className="mx-auto max-w-sm rounded-2xl border border-[#dcebe1] bg-white p-4 text-center shadow-sm">
-            <p className="text-sm font-semibold text-slate-800">Bienvenue au support Pata</p>
-            <p className="mt-1 text-xs leading-5 text-slate-500">Explique-nous ce qui ne fonctionne pas. Tu peux joindre une capture d’écran ou un document pour nous aider à comprendre.</p>
+          <div className="mx-auto flex max-w-[88%] flex-col items-center gap-2 py-2 text-center">
+            <span className="rounded-full border border-emerald-900/10 bg-white/90 px-3 py-1 text-[10px] font-bold tracking-wide text-[#075b43] shadow-sm">PATA · ASSISTANCE</span>
+            <div className="pata-chat-bubble pata-chat-bubble-incoming rounded-[20px] rounded-tl-md px-4 py-3 text-left">
+              <p className="text-sm font-semibold text-slate-800">Bonjour, bienvenue chez Pata.</p>
+              <p className="mt-1 text-[13px] leading-5 text-slate-600">Décris-nous simplement ce dont tu as besoin. Notre équipe te répondra ici.</p>
+            </div>
           </div>
         )}
         {loading && <p className="py-8 text-center text-xs text-slate-500"><Loader2 className="mr-2 inline animate-spin" size={15}/>Chargement des messages…</p>}
@@ -312,9 +316,9 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
           const own = adminMode ? message.senderRole === 'admin' : message.senderRole === 'user';
           return (
             <div key={message.id} className={'flex ' + (own ? 'justify-end' : 'justify-start')}>
-              <article className={'max-w-[88%] rounded-2xl px-3 py-2.5 shadow-sm sm:max-w-[78%] ' + (own ? 'rounded-br-md bg-[#dff2e6] text-slate-900' : 'rounded-bl-md border border-slate-100 bg-white text-slate-800')}>
+              <article className={'pata-chat-bubble max-w-[86%] rounded-[20px] px-3.5 py-2.5 sm:max-w-[78%] ' + (own ? 'pata-chat-bubble-own rounded-br-md bg-[#dff2e6] text-slate-900' : 'pata-chat-bubble-incoming rounded-bl-md border border-white/80 bg-white text-slate-800')}>
                 {adminMode && !own && <p className="mb-1 text-[10px] font-bold text-slate-500">{message.senderName || 'Utilisateur'}</p>}
-                {message.text && <p className="whitespace-pre-wrap break-words text-[13px] leading-5">{message.text}</p>}
+                {message.text && <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.55]">{message.text}</p>}
                 {message.attachments?.length > 0 && (
                   <div className="mt-2 space-y-2">
                     {message.attachments.map((file) => (
@@ -344,15 +348,16 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
         {uploading && <p className="text-right text-[11px] text-slate-500"><Loader2 size={13} className="mr-1 inline animate-spin"/>Envoi de la pièce jointe…</p>}
       </div>
 
-      {error && <p role="alert" className="mx-3 mt-2 rounded-lg border border-red-100 bg-red-50 p-2 text-xs text-red-700">{error}</p>}
-      <form onSubmit={send} className="border-t border-slate-100 bg-white p-3">
-        <div className="flex items-end gap-2">
-          <input ref={fileRef} type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" onChange={addFiles} className="sr-only"/>
-          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading || attachments.length >= SUPPORT_ATTACHMENT_MAX_COUNT} aria-label="Joindre une capture ou un document" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Paperclip size={18}/></button>
-          <textarea ref={messageInputRef} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event); } }} rows={2} maxLength={3000} placeholder="Écris ton message…" className="max-h-32 min-h-10 flex-1 resize-y rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[13px] leading-5 outline-none focus:border-[#0b5c46] focus:bg-white" />
-          <button type="submit" disabled={sending || uploading || (!text.trim() && !attachments.length)} aria-label="Envoyer le message" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0b5c46] text-white transition hover:bg-[#064b38] disabled:opacity-45">{sending ? <Loader2 size={17} className="animate-spin"/> : <Send size={17}/>}</button>
+      {error && <p role="alert" className="mx-3 my-2 rounded-xl border border-red-100 bg-red-50 px-3 py-2.5 text-xs text-red-700">{error}</p>}
+      {uploading && <p className="shrink-0 px-4 py-1 text-[11px] text-slate-500"><Loader2 size={13} className="mr-1 inline animate-spin"/>Préparation de la pièce jointe…</p>}
+      <form onSubmit={send} className="pata-chat-composer flex shrink-0 items-end gap-2 border-t border-slate-100 bg-white px-3 py-2.5 sm:px-4">
+        <input ref={fileRef} type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" onChange={addFiles} className="sr-only"/>
+        <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading || attachments.length >= SUPPORT_ATTACHMENT_MAX_COUNT} aria-label="Joindre un fichier" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors active:bg-emerald-50 disabled:opacity-40"><Paperclip size={21}/></button>
+        <div className="flex min-w-0 flex-1 items-end rounded-[24px] border border-slate-200 bg-slate-50 px-3 py-1.5 focus-within:border-[#0b5c46] focus-within:bg-white">
+          <textarea ref={messageInputRef} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(event); } }} rows={1} maxLength={3000} placeholder="Écris un message…" className="max-h-32 min-h-9 flex-1 resize-none bg-transparent py-2 text-base leading-5 text-slate-900 outline-none placeholder:text-slate-400"/>
+          {attachments.length > 0 && <span className="mb-1 ml-2 shrink-0 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800">{attachments.length}</span>}
         </div>
-        <p className="mt-2 pl-1 text-[10px] text-slate-400">Images, PDF et documents · 8 Mo par fichier · 5 pièces jointes maximum</p>
+        <button type="submit" disabled={sending || uploading || (!text.trim() && !attachments.length)} aria-label="Envoyer le message" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#075b43] text-white shadow-sm transition-transform active:scale-95 disabled:opacity-40">{sending ? <Loader2 size={19} className="animate-spin"/> : <Send size={19}/>}</button>
       </form>
     </section>
   );
