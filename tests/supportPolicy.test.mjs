@@ -208,7 +208,7 @@ test('la messagerie adapte la liste, conserve un retour visible et permet de cha
 test('les photos de profil et le conseiller attribué sont persistés dans les conversations et messages', () => {
   const api = read('src/app/api/[...path]/route.js');
   const thread = read('src/components/support/SupportThread.jsx');
-  assert.match(api, /userPhotoURL: isValidCloudinaryAvatarUrl\(data\.userPhotoURL\)/);
+  assert.match(api, /userPhotoURL: isValidSupportProfilePhotoURL\(data\.userPhotoURL\)/);
   assert.match(api, /senderPhotoURL: messageSenderPhotoURL/);
   assert.match(api, /supportAgentId: assignedAgent\.id/);
   assert.match(api, /async function handleSupportAssign/);

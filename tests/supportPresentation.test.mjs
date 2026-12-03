@@ -119,3 +119,15 @@ test('les accusés de lecture se synchronisent même lorsque le fil ne reçoit a
   assert.match(api, /\.\.\.\(role === 'admin' \? \{ lastSeenByAdminAt: now \} : \{ lastSeenByUserAt: now \}\)/);
   assert.match(api, /supportTimestamp\(data\.readAt \|\| readAtFromConversation\)/);
 });
+
+
+test('la liste administrateur affiche les photos de profil officielles du compte Pata', () => {
+  const inbox = read('src/components/admin/AdminSupportInbox.jsx');
+  const api = read('src/app/api/[...path]/route.js');
+  const helper = read('src/lib/support/profilePhoto.mjs');
+  assert.match(inbox, /src=\{item\.userPhotoURL\}/);
+  assert.match(inbox, /referrerPolicy="no-referrer"/);
+  assert.match(api, /isValidSupportProfilePhotoURL/);
+  assert.match(helper, /raw\.githubusercontent\.com/);
+  assert.match(helper, /isValidCloudinaryAvatarUrl/);
+});

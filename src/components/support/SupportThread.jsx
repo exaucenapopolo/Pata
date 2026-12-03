@@ -22,7 +22,7 @@ const timestampMillis = (value) => {
 };
 
 function ChatAvatar({ src, name, className = 'h-9 w-9' }) {
-  if (src) return <img src={src} alt={name || 'Photo de profil'} loading="lazy" className={className + ' shrink-0 rounded-full border border-white/80 object-cover shadow-sm'}/>;
+  if (src) return <img src={src} alt={name || 'Photo de profil'} loading="lazy" referrerPolicy="no-referrer" className={className + ' shrink-0 rounded-full border border-white/80 object-cover shadow-sm'}/>;
   return <span aria-label={name || 'Utilisateur'} className={className + ' flex shrink-0 items-center justify-center rounded-full border border-white/80 bg-[#eaf4ed] text-xs font-bold text-[#075b43] shadow-sm'}>{String(name || 'U').trim().slice(0, 1).toUpperCase()}</span>;
 }
 

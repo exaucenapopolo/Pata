@@ -29,6 +29,7 @@ import { getGoalPaymentReminder } from '@/lib/goalReminderSchedule.mjs';
 import { isValidCloudinaryAvatarUrl } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { SUPPORT_ADMIN_EMAIL, sanitizeSupportAttachments, sanitizeSupportText, buildSupportPreview } from '@/lib/support/policy.mjs';
 import { SUPPORT_AGENTS, getSupportAgent } from '@/lib/support/agents.mjs';
+import { isValidSupportProfilePhotoURL } from '@/lib/support/profilePhoto.mjs';
 import { processFapshiBusinessPayment } from '@/lib/business/server';
 import { COTISATION_CHAT_PACK_PRICE, COTISATION_CHAT_PACK_SIZE, summarizeCotisationChatQuota, consumeCotisationChatQuota, sanitizeCotisationChatMessage, cotisationChatExpiry } from '@/lib/cotisations/chatPolicy.mjs';
 import {
@@ -11726,7 +11727,7 @@ function serializeSupportConversation(document) {
     userId: String(data.userId || ''),
     userName: String(data.userName || 'Utilisateur Pata').slice(0, 100),
     userEmail: String(data.userEmail || '').slice(0, 180),
-    userPhotoURL: isValidCloudinaryAvatarUrl(data.userPhotoURL) ? data.userPhotoURL : '',
+    userPhotoURL: isValidSupportProfilePhotoURL(data.userPhotoURL) ? data.userPhotoURL : '',
     supportAgentId: assignedAgent.id,
     supportAgentName: assignedAgent.name,
     supportAgentRole: assignedAgent.role,
@@ -11827,13 +11828,13 @@ async function handleSupportConversations(request) {
       await Promise.all(conversations.map(async (conversation) => {
         const directorySnap = await adminDb.collection('userDirectory').doc(conversation.userId).get().catch(() => null);
         const directory = directorySnap?.exists ? directorySnap.data() || {} : {};
-        if (!conversation.userPhotoURL && isValidCloudinaryAvatarUrl(directory.photoURL)) {
+        if (!conversation.userPhotoURL && isValidSupportProfilePhotoURL(directory.photoURL)) {
           conversation.userPhotoURL = directory.photoURL;
         }
         if (!conversation.userPhotoURL) {
           const profileSnap = await adminDb.collection('users').doc(conversation.userId).get().catch(() => null);
           const profile = profileSnap?.exists ? profileSnap.data() || {} : {};
-          if (isValidCloudinaryAvatarUrl(profile.photoURL)) conversation.userPhotoURL = profile.photoURL;
+          if (isValidSupportProfilePhotoURL(profile.photoURL)) conversation.userPhotoURL = profile.photoURL;
         }
       }));
     }
@@ -11920,13 +11921,13 @@ async function handleSupportMessages(request) {
     if (writes > 0) await batch.commit();
     const userDirectorySnap = await adminDb.collection('userDirectory').doc(String(conversation.userId || '')).get().catch(() => null);
     const userDirectory = userDirectorySnap?.exists ? userDirectorySnap.data() || {} : {};
-    let userPhotoURL = isValidCloudinaryAvatarUrl(conversation.userPhotoURL)
+    let userPhotoURL = isValidSupportProfilePhotoURL(conversation.userPhotoURL)
       ? conversation.userPhotoURL
-      : (isValidCloudinaryAvatarUrl(userDirectory.photoURL) ? userDirectory.photoURL : '');
+      : (isValidSupportProfilePhotoURL(userDirectory.photoURL) ? userDirectory.photoURL : '');
     if (!userPhotoURL) {
       const userProfileSnap = await adminDb.collection('users').doc(String(conversation.userId || '')).get().catch(() => null);
       const userProfile = userProfileSnap?.exists ? userProfileSnap.data() || {} : {};
-      if (isValidCloudinaryAvatarUrl(userProfile.photoURL)) userPhotoURL = userProfile.photoURL;
+      if (isValidSupportProfilePhotoURL(userProfile.photoURL)) userPhotoURL = userProfile.photoURL;
     }
     const assignedAgent = SUPPORT_AGENTS.find((agent) => agent.id === conversation.supportAgentId) || getSupportAgent(conversationId);
     const responseConversationData = {
@@ -11962,7 +11963,7 @@ async function handleSupportMessages(request) {
           : String(data.senderName || 'Utilisateur').slice(0, 100),
         senderPhotoURL: data.senderRole === 'admin'
           ? (SUPPORT_AGENTS.find((agent) => agent.id === data.senderAgentId)?.avatar || (data.senderPhotoURL || assignedAgent.avatar))
-          : (isValidCloudinaryAvatarUrl(data.senderPhotoURL) ? data.senderPhotoURL : userPhotoURL),
+          : (isValidSupportProfilePhotoURL(data.senderPhotoURL) ? data.senderPhotoURL : userPhotoURL),
         senderAgentId: String(data.senderAgentId || (data.senderRole === 'admin' ? assignedAgent.id : '')),
         text: data.deletedAt ? '' : String(data.text || '').slice(0, 3000),
         attachments: data.deletedAt ? [] : (Array.isArray(data.attachments) ? data.attachments.slice(0, 5) : []),
@@ -12031,8 +12032,8 @@ async function handleSupportUserLookup(request) {
       const profileSnap = await adminDb.collection('users').doc(uid).get().catch(() => null);
       const profile = profileSnap?.exists ? profileSnap.data() || {} : {};
       const displayName = String(profile.displayName || directory.displayName || 'Utilisateur Pata').slice(0, 100);
-      const photoURL = isValidCloudinaryAvatarUrl(profile.photoURL)
-        ? profile.photoURL : (isValidCloudinaryAvatarUrl(directory.photoURL) ? directory.photoURL : '');
+      const photoURL = isValidSupportProfilePhotoURL(profile.photoURL)
+        ? profile.photoURL : (isValidSupportProfilePhotoURL(directory.photoURL) ? directory.photoURL : '');
       usersById.set(uid, {
         id: uid,
         displayName,
@@ -12260,7 +12261,7 @@ async function handleSupportSend(request) {
       if (adminMode && !userProfileSnap.exists) throw new Error('Le profil de cet utilisateur est introuvable.');
       const userProfile = userProfileSnap?.exists ? userProfileSnap.data() || {} : {};
       const assignedAgent = requestedSupportAgent || SUPPORT_AGENTS.find((agent) => agent.id === current.supportAgentId) || getSupportAgent(conversationRef.id);
-      const userPhotoURL = isValidCloudinaryAvatarUrl(userProfile.photoURL) ? userProfile.photoURL : '';
+      const userPhotoURL = isValidSupportProfilePhotoURL(userProfile.photoURL) ? userProfile.photoURL : '';
       const messageSenderName = adminMode ? assignedAgent.name : senderName;
       const messageSenderPhotoURL = adminMode ? assignedAgent.avatar : userPhotoURL;
       const replyAgent = replyToData?.senderRole === 'admin'
@@ -12568,13 +12569,13 @@ async function handleSupportAssign(request) {
     const updatedData = updated.data() || {};
     const directorySnap = await adminDb.collection('userDirectory').doc(String(updatedData.userId || '')).get().catch(() => null);
     const directory = directorySnap?.exists ? directorySnap.data() || {} : {};
-    let assignedUserPhotoURL = isValidCloudinaryAvatarUrl(updatedData.userPhotoURL)
+    let assignedUserPhotoURL = isValidSupportProfilePhotoURL(updatedData.userPhotoURL)
       ? updatedData.userPhotoURL
-      : (isValidCloudinaryAvatarUrl(directory.photoURL) ? directory.photoURL : '');
+      : (isValidSupportProfilePhotoURL(directory.photoURL) ? directory.photoURL : '');
     if (!assignedUserPhotoURL) {
       const profileSnap = await adminDb.collection('users').doc(String(updatedData.userId || '')).get().catch(() => null);
       const profile = profileSnap?.exists ? profileSnap.data() || {} : {};
-      if (isValidCloudinaryAvatarUrl(profile.photoURL)) assignedUserPhotoURL = profile.photoURL;
+      if (isValidSupportProfilePhotoURL(profile.photoURL)) assignedUserPhotoURL = profile.photoURL;
     }
     const enrichedData = { ...updatedData, userPhotoURL: assignedUserPhotoURL };
     return NextResponse.json({
