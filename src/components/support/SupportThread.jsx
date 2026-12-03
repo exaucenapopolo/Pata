@@ -331,7 +331,7 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
   const messageCount = useMemo(() => messages.length, [messages.length]);
 
   return (
-    <section className="pata-support-thread flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white md:min-h-[min(72dvh,760px)] md:rounded-2xl md:border md:border-slate-200 md:shadow-sm">
+    <section className="pata-support-thread flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white md:min-h-0 md:rounded-2xl md:border md:border-slate-200 md:shadow-sm">
       <header className="pata-chat-header relative flex shrink-0 items-center gap-3 border-b border-slate-100 bg-white px-3 py-3 sm:px-4">
         {onBack && <button type="button" onClick={onBack} aria-label="Retour aux conversations" className="pata-chat-back flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors active:bg-emerald-50 md:hidden"><ArrowLeft size={21}/></button>}
         {adminMode ? (
