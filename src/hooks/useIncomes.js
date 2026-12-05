@@ -101,7 +101,7 @@ export function useIncomes() {
     setBalanceError('');
 
     const applyProfileBalances = (profile) => {
-      if (!profile || profile.incomeSpentTotalsVersion !== 1 || profile.incomeSpentTotalsLoansReconciled !== true) return false;
+      if (!profile || profile.incomeSpentTotalsVersion !== 1 || profile.incomeSpentTotalsLoansReconciled !== true || Number(profile.incomeSpentTotalsLoansReconciliationVersion) < 2) return false;
       currentProfile = profile;
       const totals = new Map(
         Object.entries(profile.incomeSpentTotals || {}).map(([id, amount]) => [String(id), Number(amount) || 0])

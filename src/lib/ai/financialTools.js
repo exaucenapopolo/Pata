@@ -240,7 +240,7 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
   const [selectedYear, selectedMonthNumber] = String(date).slice(0, 7).split('-').map(Number);
   const selectedMonthEnd = new Date(Date.UTC(selectedYear, selectedMonthNumber, 0)).toISOString().slice(0, 10);
   const expenseCollection = subcol(uid, 'expenses');
-  const needsBudgetCheck = flowType !== 'loan_given' && !cashWithdrawal && expenseType === 'consumption';
+  const needsBudgetCheck = !cashWithdrawal && (flowType === 'loan_given' || expenseType === 'consumption');
   const newDebtRef = flowType === 'loan_given' ? subcol(uid, 'debts').doc() : null;
   const repaymentDebtRef = flowType === 'repayment' ? subcol(uid, 'debts').doc(repaymentDebtId) : null;
   const smsImportId = cleanText(input.smsImportId, 80);
@@ -500,7 +500,7 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
     const budgetImpact = [];
     const budgetRows = budgetsSnap?.docs?.map((doc) => ({ id: doc.id, ...doc.data() })) || [];
     for (const budget of budgetRows) {
-      if (flowType === 'loan_given' || cashWithdrawal || expenseType !== 'consumption' || budget.categoryId !== categoryId) continue;
+      if (cashWithdrawal || (flowType !== 'loan_given' && expenseType !== 'consumption') || budget.categoryId !== categoryId) continue;
       const sourceId = budget.incomeSourceId || 'all';
       const planned = sourceId === 'all' ? amount : (plannedBySource.get(sourceId) || 0);
       if (planned <= 0) continue;
@@ -632,7 +632,15 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
         createdAt: FieldValue.serverTimestamp(), dueDate: dueDate || null,
         pendingDetails: !dueDate, ...(dueDate ? {} : { lastDetailsReminderAt: FieldValue.serverTimestamp() }),
         status: dueDate && dueDate < todayDouala() ? 'late' : 'active',
-        note, transactionId: created[0]?.expenseId || null,
+        note,
+        transactionId: created[0]?.expenseId || null,
+        incomeSourceId: created.length === 1 ? created[0].incomeSourceId : null,
+        incomeSourceName: created.length === 1 ? created[0].incomeSourceName : null,
+        fundingAllocations: created.map((item) => ({
+          incomeSourceId: item.incomeSourceId,
+          incomeSourceName: item.incomeSourceName,
+          amount: item.amount,
+        })),
       });
     } else if (repaymentDebtRef) {
       const debt = repaymentDebtSnap.data() || {};
@@ -1977,6 +1985,35 @@ export async function deleteDebtForUser(uid, debtId) {
         profilePatch.incomeSpentTotals = totals;
         profilePatch.incomeSpentTotalsVersion = 1;
         profilePatch.incomeSpentTotalsUpdatedAt = FieldValue.serverTimestamp();
+      }
+
+      const loanMonth = String(mainExpense.date || '').slice(0, 7);
+      if (loanMonth && /^\d{4}-\d{2}$/.test(loanMonth)) {
+        const budgetSummaryRef = subcol(uid, 'budgetSpendSummaries').doc(loanMonth);
+        const budgetSummarySnap = await transaction.get(budgetSummaryRef);
+        if (budgetSummarySnap.exists) {
+          let budgetSummary;
+          if (Number(budgetSummarySnap.data()?.version) === BUDGET_SPEND_SUMMARY_VERSION) {
+            budgetSummary = normalizeBudgetSpendSummary(budgetSummarySnap.data(), loanMonth);
+          } else {
+            const [year, monthNumber] = loanMonth.split('-').map(Number);
+            const monthEnd = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+            const monthExpensesSnap = await transaction.get(
+              expensesRef.where('date', '>=', loanMonth + '-01').where('date', '<=', monthEnd)
+            );
+            budgetSummary = buildBudgetSpendSummary(
+              monthExpensesSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })),
+              loanMonth
+            );
+          }
+          for (const row of relatedRows) {
+            budgetSummary = applyBudgetSpendDelta(budgetSummary, row, -1, { countOperation: false });
+          }
+          transaction.set(budgetSummaryRef, {
+            ...budgetSummary,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
       }
 
       const countedExpenseRows = relatedRows.filter((row) => row.neutralFlow !== true);

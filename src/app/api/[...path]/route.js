@@ -17,6 +17,7 @@ import { buildIncomeBudgetRecommendation } from '@/lib/finance/incomeBudgetRecom
 import { buildRecurringExpenseReminders } from '@/lib/notifications/recurringExpenses.mjs';
 import { sumIncomeSpendTotals, isIncomeCountedAsSource } from '@/lib/finance/incomeBalances.mjs';
 import { countExpenseOperations } from '@/lib/finance/expenseOperations.mjs';
+import { allocateLegacyLoanFunding } from '@/lib/finance/legacyLoanAllocation.mjs';
 import { isDeviceSessionOnline } from '@/lib/security/deviceSession.mjs';
 import { BUDGET_SPEND_SUMMARY_VERSION, applyBudgetSpendDelta, buildBudgetSpendSummary, getBudgetSpendAmount, normalizeBudgetSpendSummary } from '@/lib/finance/budgetSpendSummary.mjs';
 import { chatWithGroqVision, extractBillDataWithGroqVision } from '@/lib/ai/groqVision';
@@ -3854,10 +3855,10 @@ async function handleIncomeSpendTotals(request) {
       .map((value) => String(value || '').trim())
       .filter((value) => value && !value.includes('/')))].slice(0, 250);
     const userRef = adminDb.collection('users').doc(uid);
+    const expensesRef = userRef.collection('expenses');
+    const incomesRef = userRef.collection('incomes');
+    const RECONCILIATION_VERSION = 2;
 
-    // Réconcilie une seule fois les résumés déjà créés avant le suivi complet
-    // des prêts accordés. Le prêt reste neutre dans les statistiques, mais il
-    // consomme bien la source de trésorerie qui a financé le versement.
     const timestampKey = (value) => {
       if (value?.seconds != null) return String(value.seconds) + ':' + String(value.nanoseconds || 0);
       if (value?.toMillis) return String(value.toMillis());
@@ -3869,7 +3870,10 @@ async function handleIncomeSpendTotals(request) {
       const userData = userSnapshot.exists ? userSnapshot.data() || {} : {};
       if (!userSnapshot.exists) return errorResponse('Profil utilisateur introuvable.', 404);
 
-      if (userData.incomeSpentTotalsVersion === 1 && userData.incomeSpentTotalsLoansReconciled === true) {
+      const reconciled = userData.incomeSpentTotalsVersion === 1
+        && userData.incomeSpentTotalsLoansReconciled === true
+        && Number(userData.incomeSpentTotalsLoansReconciliationVersion) >= RECONCILIATION_VERSION;
+      if (reconciled) {
         const stored = userData.incomeSpentTotals || {};
         return NextResponse.json({
           success: true,
@@ -3880,8 +3884,7 @@ async function handleIncomeSpendTotals(request) {
         });
       }
 
-      // Agrégations indexées par source : aucun téléchargement de l'historique complet.
-      const expensesRef = userRef.collection('expenses');
+      // First rebuild the actual source totals using indexed Firestore aggregates.
       let totalsMap = {};
       try {
         const totals = await Promise.all(incomeIds.map(async (incomeId) => {
@@ -3899,7 +3902,6 @@ async function handleIncomeSpendTotals(request) {
           || /requires an index|index is currently building/i.test(message);
         if (!missingIndex) throw aggregateError;
         console.warn('[PATA INCOME BALANCE AGGREGATE FALLBACK]', message.slice(0, 500));
-
         const matchingExpenses = [];
         for (let offset = 0; offset < incomeIds.length; offset += 30) {
           const group = incomeIds.slice(offset, offset + 30);
@@ -3910,25 +3912,102 @@ async function handleIncomeSpendTotals(request) {
           .map((item) => [item.incomeId, item.spent]));
       }
 
-      // Une écriture financière peut arriver pendant les agrégations.
-      // Ce garde-fou empêche la migration d'écraser un solde plus récent.
+      const [incomeSnapshot, loanExpensesSnapshot] = await Promise.all([
+        incomesRef.get(),
+        expensesRef.where('flowType', '==', 'loan_given').get(),
+      ]);
+      const incomeRows = incomeSnapshot.docs
+        .filter((document) => incomeIds.includes(document.id))
+        .map((document) => ({ id: document.id, ...(document.data() || {}) }));
+      const allLoans = loanExpensesSnapshot.docs
+        .map((document) => ({ id: document.id, ref: document.ref, ...(document.data() || {}) }));
+      const legacyLoans = allLoans
+        .filter((row) => {
+          const sourceId = String(row.incomeSourceId || '').trim();
+          return (!sourceId || sourceId === 'all' || sourceId.startsWith('pending_source_'))
+            && row.legacyLoanAllocationVersion !== RECONCILIATION_VERSION
+            && !row.sharedExpenseId;
+        })
+        .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+      // Repair old loans saved against "all" or without a source ID. A unique
+      // source name is preserved; otherwise Pata allocates the amount using the
+      // same smallest-remaining-first rule as a new transaction.
+      const loansToRepair = legacyLoans.slice(0, 100);
+      const repairedLoans = [];
+      for (const loan of loansToRepair) {
+        const allocations = allocateLegacyLoanFunding(loan, incomeRows, totalsMap);
+        if (!allocations.length) continue;
+        const totalAllocated = allocations.reduce((sum, item) => sum + item.amount, 0);
+        if (totalAllocated !== Math.max(0, Math.round(Number(loan.amount) || 0))) continue;
+        allocations.forEach((allocation) => {
+          totalsMap[allocation.incomeSourceId] = (Number(totalsMap[allocation.incomeSourceId]) || 0) + allocation.amount;
+        });
+        repairedLoans.push({ loan, allocations });
+      }
+
       const sourceUpdatedAt = timestampKey(userData.incomeSpentTotalsUpdatedAt);
       const migration = await adminDb.runTransaction(async (transaction) => {
         const latestUser = await transaction.get(userRef);
         const latestData = latestUser.exists ? latestUser.data() || {} : {};
-        if (latestData.incomeSpentTotalsLoansReconciled === true) {
-          return { retry: false, totals: latestData.incomeSpentTotals || {} };
+        const latestReconciled = latestData.incomeSpentTotalsVersion === 1
+          && latestData.incomeSpentTotalsLoansReconciled === true
+          && Number(latestData.incomeSpentTotalsLoansReconciliationVersion) >= RECONCILIATION_VERSION;
+        if (latestReconciled) return { retry: false, totals: latestData.incomeSpentTotals || {} };
+        if (timestampKey(latestData.incomeSpentTotalsUpdatedAt) !== sourceUpdatedAt) return { retry: true, totals: null };
+
+        const repairSnapshots = await Promise.all(repairedLoans.map(({ loan }) => transaction.get(expensesRef.doc(loan.id))));
+        for (let index = 0; index < repairedLoans.length; index += 1) {
+          const { loan, allocations } = repairedLoans[index];
+          const currentSnapshot = repairSnapshots[index];
+          if (!currentSnapshot?.exists) continue;
+          const current = currentSnapshot.data() || {};
+          const currentSourceId = String(current.incomeSourceId || '').trim();
+          if (current.legacyLoanAllocationVersion === RECONCILIATION_VERSION
+            || (currentSourceId && currentSourceId !== 'all' && !currentSourceId.startsWith('pending_source_'))) continue;
+
+          const [first, ...rest] = allocations;
+          const rootRef = expensesRef.doc(loan.id);
+          const sharedExpenseId = rest.length ? loan.id : '';
+          transaction.update(rootRef, {
+            amount: first.amount,
+            incomeSourceId: first.incomeSourceId,
+            incomeSourceName: first.incomeSourceName,
+            legacyLoanAllocationVersion: RECONCILIATION_VERSION,
+            ...(sharedExpenseId ? { sharedExpenseId, sharedExpensePart: 1 } : {
+              sharedExpenseId: FieldValue.delete(),
+              sharedExpensePart: FieldValue.delete(),
+            }),
+            legacyLoanAllocationAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+
+          rest.forEach((allocation, partIndex) => {
+            const extraRef = expensesRef.doc();
+            transaction.create(extraRef, {
+              ...current,
+              amount: allocation.amount,
+              incomeSourceId: allocation.incomeSourceId,
+              incomeSourceName: allocation.incomeSourceName,
+              sharedExpenseId,
+              sharedExpensePart: partIndex + 2,
+              splitFromExpenseId: loan.id,
+              legacyLoanAllocationVersion: RECONCILIATION_VERSION,
+              createdAt: current.createdAt || FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          });
         }
-        if (timestampKey(latestData.incomeSpentTotalsUpdatedAt) !== sourceUpdatedAt) {
-          return { retry: true, totals: null };
-        }
+
+        const stillPending = legacyLoans.length > loansToRepair.length;
         transaction.set(userRef, {
           incomeSpentTotals: totalsMap,
           incomeSpentTotalsVersion: 1,
-          incomeSpentTotalsLoansReconciled: true,
+          incomeSpentTotalsLoansReconciled: !stillPending,
+          incomeSpentTotalsLoansReconciliationVersion: stillPending ? 1 : RECONCILIATION_VERSION,
           incomeSpentTotalsUpdatedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
-        return { retry: false, totals: totalsMap };
+        return { retry: false, totals: totalsMap, stillPending };
       });
 
       if (migration.retry) continue;
@@ -3938,6 +4017,7 @@ async function handleIncomeSpendTotals(request) {
           incomeId,
           spent: Math.max(0, Number(migration.totals?.[incomeId]) || 0),
         })),
+        loanReconciliationPending: migration.stillPending === true,
       });
     }
 
