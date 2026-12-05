@@ -55,13 +55,16 @@ export function normalizeBudgetSpendSummary(value, month) {
 
 export function buildBudgetSpendSummary(expenses = [], month) {
   const eligibleRows = (expenses || []).filter((expense) =>
-    String(expense?.date || '').slice(0, 7) === String(month || '') && isBudgetCountedExpense(expense)
+    String(expense?.date || '').slice(0, 7) === String(month || '')
+    && (isConsumptionExpense(expense) || isLoanEnvelopeExpense(expense))
   );
   let summary = normalizeBudgetSpendSummary(null, month);
   for (const expense of eligibleRows) {
     summary = applyBudgetSpendDelta(summary, expense, 1, { countOperation: false });
   }
-  summary.expenseCount = countExpenseOperations(eligibleRows.filter((expense) => !isLoanEnvelopeExpense(expense)));
+  // Keep legacy activity counts for ordinary expenses even when no category
+  // was selected; loan envelopes are intentionally excluded from this count.
+  summary.expenseCount = countExpenseOperations(eligibleRows.filter((expense) => isConsumptionExpense(expense)));
   return summary;
 }
 
