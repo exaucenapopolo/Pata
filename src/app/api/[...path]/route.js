@@ -17,6 +17,7 @@ import { buildIncomeBudgetRecommendation } from '@/lib/finance/incomeBudgetRecom
 import { buildRecurringExpenseReminders } from '@/lib/notifications/recurringExpenses.mjs';
 import { sumIncomeSpendTotals, isIncomeCountedAsSource } from '@/lib/finance/incomeBalances.mjs';
 import { countExpenseOperations } from '@/lib/finance/expenseOperations.mjs';
+import { isDeviceSessionOnline } from '@/lib/security/deviceSession.mjs';
 import { BUDGET_SPEND_SUMMARY_VERSION, applyBudgetSpendDelta, buildBudgetSpendSummary, getBudgetSpendAmount, normalizeBudgetSpendSummary } from '@/lib/finance/budgetSpendSummary.mjs';
 import { chatWithGroqVision, extractBillDataWithGroqVision } from '@/lib/ai/groqVision';
 import { generateImageWithPollinations } from '@/lib/ai/pollinationsImage';
@@ -33,7 +34,7 @@ import { isValidSupportProfilePhotoURL } from '@/lib/support/profilePhoto.mjs';
 import { processFapshiBusinessPayment } from '@/lib/business/server';
 import { COTISATION_CHAT_PACK_PRICE, COTISATION_CHAT_PACK_SIZE, summarizeCotisationChatQuota, consumeCotisationChatQuota, sanitizeCotisationChatMessage, cotisationChatExpiry } from '@/lib/cotisations/chatPolicy.mjs';
 import {
-  sendPataEmail, welcomeEmail, savingsCreatedEmail, customAdminEmail, pinResetEmail, referralJoinedEmail, referralRewardActivatedEmail,
+  sendPataEmail, welcomeEmail, savingsCreatedEmail, customAdminEmail, pinResetEmail, referralJoinedEmail, referralRewardActivatedEmail, newDeviceLoginEmail,
   getResendEmailConfigurationStatus,
   cotisationCreatedEmail, cotisationJoinedEmail, cotisationOwnerJoinedEmail, cotisationStartedEmail, cotisationTurnEmail, cotisationDueEmail, cotisationContributionPaidEmail, financialReminderEmail,
 } from '@/lib/email/resend';
@@ -3853,77 +3854,94 @@ async function handleIncomeSpendTotals(request) {
       .map((value) => String(value || '').trim())
       .filter((value) => value && !value.includes('/')))].slice(0, 250);
     const userRef = adminDb.collection('users').doc(uid);
-    const userSnapshot = await userRef.get();
-    const userData = userSnapshot.exists ? userSnapshot.data() || {} : {};
 
-    // Une fois initialisé, un seul document de profil suffit pour calculer
-    // les soldes de toutes les sources. Les écritures financières entretiennent
-    // ce résumé dans leur propre transaction.
-    if (userData.incomeSpentTotalsVersion === 1) {
-      const stored = userData.incomeSpentTotals || {};
+    // Réconcilie une seule fois les résumés déjà créés avant le suivi complet
+    // des prêts accordés. Le prêt reste neutre dans les statistiques, mais il
+    // consomme bien la source de trésorerie qui a financé le versement.
+    const timestampKey = (value) => {
+      if (value?.seconds != null) return String(value.seconds) + ':' + String(value.nanoseconds || 0);
+      if (value?.toMillis) return String(value.toMillis());
+      return String(value ?? '');
+    };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const userSnapshot = await userRef.get();
+      const userData = userSnapshot.exists ? userSnapshot.data() || {} : {};
+      if (!userSnapshot.exists) return errorResponse('Profil utilisateur introuvable.', 404);
+
+      if (userData.incomeSpentTotalsVersion === 1 && userData.incomeSpentTotalsLoansReconciled === true) {
+        const stored = userData.incomeSpentTotals || {};
+        return NextResponse.json({
+          success: true,
+          totals: incomeIds.map((incomeId) => ({
+            incomeId,
+            spent: Math.max(0, Number(stored[incomeId]) || 0),
+          })),
+        });
+      }
+
+      // Agrégations indexées par source : aucun téléchargement de l'historique complet.
+      const expensesRef = userRef.collection('expenses');
+      let totalsMap = {};
+      try {
+        const totals = await Promise.all(incomeIds.map(async (incomeId) => {
+          const snapshot = await expensesRef
+            .where('incomeSourceId', '==', incomeId)
+            .aggregate({ total: AggregateField.sum('amount') })
+            .get();
+          return { incomeId, spent: Math.max(0, Number(snapshot.data()?.total) || 0) };
+        }));
+        totalsMap = Object.fromEntries(totals.map((item) => [item.incomeId, item.spent]));
+      } catch (aggregateError) {
+        const message = String(aggregateError?.message || aggregateError);
+        const missingIndex = aggregateError?.code === 9
+          || String(aggregateError?.code || '').toLowerCase().includes('failed-precondition')
+          || /requires an index|index is currently building/i.test(message);
+        if (!missingIndex) throw aggregateError;
+        console.warn('[PATA INCOME BALANCE AGGREGATE FALLBACK]', message.slice(0, 500));
+
+        const matchingExpenses = [];
+        for (let offset = 0; offset < incomeIds.length; offset += 30) {
+          const group = incomeIds.slice(offset, offset + 30);
+          const snapshot = await expensesRef.where('incomeSourceId', 'in', group).get();
+          matchingExpenses.push(...snapshot.docs.map((document) => document.data() || {}));
+        }
+        totalsMap = Object.fromEntries(sumIncomeSpendTotals(incomeIds, matchingExpenses)
+          .map((item) => [item.incomeId, item.spent]));
+      }
+
+      // Une écriture financière peut arriver pendant les agrégations.
+      // Ce garde-fou empêche la migration d'écraser un solde plus récent.
+      const sourceUpdatedAt = timestampKey(userData.incomeSpentTotalsUpdatedAt);
+      const migration = await adminDb.runTransaction(async (transaction) => {
+        const latestUser = await transaction.get(userRef);
+        const latestData = latestUser.exists ? latestUser.data() || {} : {};
+        if (latestData.incomeSpentTotalsLoansReconciled === true) {
+          return { retry: false, totals: latestData.incomeSpentTotals || {} };
+        }
+        if (timestampKey(latestData.incomeSpentTotalsUpdatedAt) !== sourceUpdatedAt) {
+          return { retry: true, totals: null };
+        }
+        transaction.set(userRef, {
+          incomeSpentTotals: totalsMap,
+          incomeSpentTotalsVersion: 1,
+          incomeSpentTotalsLoansReconciled: true,
+          incomeSpentTotalsUpdatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+        return { retry: false, totals: totalsMap };
+      });
+
+      if (migration.retry) continue;
       return NextResponse.json({
         success: true,
         totals: incomeIds.map((incomeId) => ({
           incomeId,
-          spent: Math.max(0, Number(stored[incomeId]) || 0),
+          spent: Math.max(0, Number(migration.totals?.[incomeId]) || 0),
         })),
       });
     }
 
-    // Migration unique des anciens comptes : agrégations indexées, sans
-    // téléchargement des mouvements financiers.
-    const expensesRef = userRef.collection('expenses');
-    let totalsMap = {};
-    try {
-      const totals = await Promise.all(incomeIds.map(async (incomeId) => {
-        const snapshot = await expensesRef
-          .where('incomeSourceId', '==', incomeId)
-          .aggregate({ total: AggregateField.sum('amount') })
-          .get();
-        return { incomeId, spent: Math.max(0, Number(snapshot.data()?.total) || 0) };
-      }));
-      totalsMap = Object.fromEntries(totals.map((item) => [item.incomeId, item.spent]));
-    } catch (aggregateError) {
-      const message = String(aggregateError?.message || aggregateError);
-      const missingIndex = aggregateError?.code === 9
-        || String(aggregateError?.code || '').toLowerCase().includes('failed-precondition')
-        || /requires an index|index is currently building/i.test(message);
-      if (!missingIndex) throw aggregateError;
-      console.warn('[PATA INCOME BALANCE AGGREGATE FALLBACK]', message.slice(0, 500));
-
-      const matchingExpenses = [];
-      for (let offset = 0; offset < incomeIds.length; offset += 30) {
-        const group = incomeIds.slice(offset, offset + 30);
-        const snapshot = await expensesRef.where('incomeSourceId', 'in', group).get();
-        matchingExpenses.push(...snapshot.docs.map((document) => document.data() || {}));
-      }
-      totalsMap = Object.fromEntries(sumIncomeSpendTotals(incomeIds, matchingExpenses)
-        .map((item) => [item.incomeId, item.spent]));
-    }
-
-    // Le verrou de version évite qu'une migration lente écrase une écriture
-    // concurrente. La transaction n'écrit le snapshot qu'une seule fois.
-    const finalTotals = await adminDb.runTransaction(async (transaction) => {
-      const latestUser = await transaction.get(userRef);
-      const latestData = latestUser.exists ? latestUser.data() || {} : {};
-      if (latestData.incomeSpentTotalsVersion === 1) {
-        return latestData.incomeSpentTotals || {};
-      }
-      transaction.set(userRef, {
-        incomeSpentTotals: totalsMap,
-        incomeSpentTotalsVersion: 1,
-        incomeSpentTotalsUpdatedAt: FieldValue.serverTimestamp(),
-      }, { merge: true });
-      return totalsMap;
-    });
-
-    return NextResponse.json({
-      success: true,
-      totals: incomeIds.map((incomeId) => ({
-        incomeId,
-        spent: Math.max(0, Number(finalTotals[incomeId]) || 0),
-      })),
-    });
+    return errorResponse('Le solde vient de changer pendant son actualisation. Réessaie dans un instant.', 409);
   } catch (error) {
     console.error('[PATA INCOME BALANCE SUMMARY]', error.message || error);
     return errorResponse(error.message || 'Impossible de calculer les soldes des revenus.', 502);
@@ -6722,6 +6740,191 @@ async function handleCategoryTargets(request) {
     return NextResponse.json({ success: true, count: targets.length });
   } catch (error) {
     return errorResponse(error.message || 'Impossible d’enregistrer les objectifs.', 400);
+  }
+}
+
+async function handleDeviceSessionHeartbeat(request) {
+  try {
+    const decoded = await authenticate(request);
+    const body = await request.json().catch(() => ({}));
+    const deviceId = String(body.deviceId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(deviceId)) return errorResponse('Identifiant d’appareil invalide.', 400);
+
+    const requestedPlatform = String(body.platform || 'web').toLowerCase();
+    const platform = ['android', 'ios', 'web'].includes(requestedPlatform) ? requestedPlatform : 'web';
+    const deviceName = String(body.deviceName || 'Appareil inconnu')
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .trim().slice(0, 100) || 'Appareil inconnu';
+    const userRef = adminDb.collection('users').doc(decoded.uid);
+    const deviceRef = userRef.collection('deviceSessions').doc(deviceId);
+    const initialLogin = body.initialLogin === true;
+
+    const session = await adminDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(deviceRef);
+      const previous = snapshot.exists ? snapshot.data() || {} : {};
+      if (previous.revokedAt) return { revoked: true, isNew: false };
+
+      const lastSeenMs = getStoredTimestampMs(previous.lastSeenAt);
+      const shouldTouch = !lastSeenMs || Date.now() - lastSeenMs >= 60_000;
+      const serverTime = FieldValue.serverTimestamp();
+      transaction.set(deviceRef, {
+        deviceId,
+        platform,
+        deviceName,
+        status: 'active',
+        ...(!previous.createdAt ? { createdAt: serverTime } : {}),
+        ...(shouldTouch || initialLogin ? { lastSeenAt: serverTime } : {}),
+        ...(initialLogin ? { lastLoginAt: serverTime } : {}),
+        loggedOutAt: FieldValue.delete(),
+        updatedAt: serverTime,
+      }, { merge: true });
+      return { revoked: false, isNew: !snapshot.exists };
+    });
+
+    if (session.revoked) return NextResponse.json({ success: true, revoked: true });
+
+    if (session.isNew) {
+      const profileSnapshot = await userRef.get().catch(() => null);
+      const profile = profileSnapshot?.exists ? profileSnapshot.data() || {} : {};
+      const displayName = String(profile.displayName || decoded.name || 'Utilisateur').slice(0, 100);
+      const title = 'Nouvel appareil connecté';
+      const bodyText = 'Une nouvelle connexion à ton compte Pata a été détectée depuis ' + deviceName + '. Si ce n’est pas toi, vérifie tes appareils connectés.';
+      const notificationId = 'security_device_' + deviceId.slice(0, 90);
+
+      try {
+        await userRef.collection('notifications').doc(notificationId).set({
+          title,
+          body: bodyText,
+          target: '/settings',
+          date: getDoualaToday(),
+          source: 'security_new_device',
+          read: false,
+          readAt: null,
+          createdAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+      } catch (notificationError) {
+        console.warn('[PATA NEW DEVICE IN-APP ALERT]', notificationError.message || notificationError);
+      }
+
+      try {
+        await sendPataPushToUser(userRef, {
+          title,
+          body: bodyText,
+          target: '/settings',
+          source: 'security_new_device',
+          tag: 'pata-device-' + deviceId.slice(0, 14),
+        }, getPataAppUrl(request), profile);
+      } catch (pushError) {
+        console.warn('[PATA NEW DEVICE PUSH]', pushError.message || pushError);
+      }
+
+      const recipient = String(decoded.email || profile.email || '').trim();
+      if (recipient.includes('@')) {
+        const timeLabel = new Intl.DateTimeFormat('fr-FR', {
+          dateStyle: 'long',
+          timeStyle: 'short',
+          timeZone: 'Africa/Douala',
+        }).format(new Date());
+        try {
+          await sendPataEmail({
+            to: recipient,
+            subject: 'Alerte de sécurité : nouvel appareil connecté à Pata',
+            html: newDeviceLoginEmail({ name: displayName, deviceName, platform, timeLabel }),
+            idempotencyKey: 'pata-new-device-' + decoded.uid + '-' + deviceId,
+          });
+        } catch (emailError) {
+          console.warn('[PATA NEW DEVICE EMAIL]', emailError.message || emailError);
+        }
+      }
+    }
+
+    return NextResponse.json({ success: true, revoked: false, isNewDevice: session.isNew });
+  } catch (error) {
+    console.error('[PATA DEVICE SESSION HEARTBEAT]', error.message || error);
+    return errorResponse(error.message || 'Impossible de vérifier cet appareil.', 401);
+  }
+}
+
+async function handleDeviceSessionsList(request) {
+  try {
+    const { uid } = await authenticate(request);
+    const userRef = adminDb.collection('users').doc(uid);
+    const url = new URL(request.url);
+    const requestedCurrentId = String(url.searchParams.get('currentDeviceId') || '').trim();
+    const currentDeviceId = /^[a-zA-Z0-9_-]{16,100}$/.test(requestedCurrentId) ? requestedCurrentId : '';
+    const snapshot = await userRef.collection('deviceSessions').orderBy('lastSeenAt', 'desc').limit(100).get();
+    const devices = snapshot.docs.map((document) => {
+      const data = document.data() || {};
+      const lastSeenAtMs = getStoredTimestampMs(data.lastSeenAt);
+      const createdAtMs = getStoredTimestampMs(data.createdAt);
+      return {
+        deviceId: document.id,
+        deviceName: String(data.deviceName || 'Appareil inconnu').slice(0, 100),
+        platform: ['android', 'ios', 'web'].includes(data.platform) ? data.platform : 'web',
+        createdAt: createdAtMs ? new Date(createdAtMs).toISOString() : null,
+        lastSeenAt: lastSeenAtMs ? new Date(lastSeenAtMs).toISOString() : null,
+        isOnline: isDeviceSessionOnline({
+          lastSeenAt: lastSeenAtMs,
+          revokedAt: data.revokedAt,
+          loggedOutAt: data.loggedOutAt,
+        }),
+        isRevoked: Boolean(data.revokedAt),
+        isCurrentDevice: Boolean(currentDeviceId && document.id === currentDeviceId),
+      };
+    });
+    return NextResponse.json({ success: true, devices });
+  } catch (error) {
+    console.error('[PATA DEVICE SESSIONS LIST]', error.message || error);
+    return errorResponse(error.message || 'Impossible de charger les appareils connectés.', 401);
+  }
+}
+
+async function handleDeviceSessionRevoke(request) {
+  try {
+    const { uid } = await authenticate(request);
+    const body = await request.json().catch(() => ({}));
+    const deviceId = String(body.deviceId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(deviceId)) return errorResponse('Identifiant d’appareil invalide.', 400);
+    const deviceRef = adminDb.collection('users').doc(uid).collection('deviceSessions').doc(deviceId);
+    const result = await adminDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(deviceRef);
+      if (!snapshot.exists) return { found: false };
+      if (snapshot.data()?.revokedAt) return { found: true, alreadyRevoked: true };
+      transaction.update(deviceRef, {
+        revokedAt: FieldValue.serverTimestamp(),
+        revokedByUid: uid,
+        status: 'revoked',
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return { found: true, alreadyRevoked: false };
+    });
+    if (!result.found) return errorResponse('Cet appareil n’existe plus dans ton compte.', 404);
+    return NextResponse.json({ success: true, ...result });
+  } catch (error) {
+    console.error('[PATA DEVICE SESSION REVOKE]', error.message || error);
+    return errorResponse(error.message || 'Impossible de déconnecter cet appareil.', 400);
+  }
+}
+
+async function handleDeviceSessionLogout(request) {
+  try {
+    const { uid } = await authenticate(request);
+    const body = await request.json().catch(() => ({}));
+    const deviceId = String(body.deviceId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(deviceId)) return errorResponse('Identifiant d’appareil invalide.', 400);
+    const deviceRef = adminDb.collection('users').doc(uid).collection('deviceSessions').doc(deviceId);
+    const snapshot = await deviceRef.get();
+    if (!snapshot.exists) return NextResponse.json({ success: true, missing: true });
+    const revoked = Boolean(snapshot.data()?.revokedAt);
+    await deviceRef.update({
+      loggedOutAt: FieldValue.serverTimestamp(),
+      status: revoked ? 'revoked' : 'logged_out',
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.warn('[PATA DEVICE SESSION LOGOUT]', error.message || error);
+    return errorResponse(error.message || 'Impossible de clôturer cette session appareil.', 400);
   }
 }
 
@@ -12689,6 +12892,10 @@ const ROUTES = {
   'admin/email/test': { POST: handleAdminEmailTest },
   'admin/email/send': { POST: handleAdminEmailSend },
   'email/welcome': { POST: handleWelcomeEmail },
+  'security/devices/list': { GET: handleDeviceSessionsList },
+  'security/devices/heartbeat': { POST: handleDeviceSessionHeartbeat },
+  'security/devices/revoke': { POST: handleDeviceSessionRevoke },
+  'security/devices/logout': { POST: handleDeviceSessionLogout },
   'security/pin/status': { GET: handlePinStatus },
   'security/pin/set': { POST: handlePinSet },
   'security/pin/verify': { POST: handlePinVerify },

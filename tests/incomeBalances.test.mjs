@@ -71,3 +71,11 @@ test('le disponible vaut zéro lorsqu’aucune source encaissée ne reste dispon
     { remaining: 10000, balanceAvailable: true, flowType: 'debt_borrowed', availableAsFunding: false },
   ], true), 0);
 });
+
+test('un prêt accordé diminue le solde de sa source sans devenir une dépense budgétaire ordinaire', () => {
+  const totals = sumIncomeSpendTotals(['salary'], [
+    { incomeSourceId: 'salary', amount: 20000, flowType: 'normal', neutralFlow: false },
+    { incomeSourceId: 'salary', amount: 15000, flowType: 'loan_given', categoryId: 'loan_given', neutralFlow: true },
+  ]);
+  assert.deepEqual(totals, [{ incomeId: 'salary', spent: 35000 }]);
+});

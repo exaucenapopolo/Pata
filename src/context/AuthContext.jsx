@@ -12,6 +12,7 @@ import {
   signInWithCredential,
 } from 'firebase/auth';
 import { auth } from '@/lib/firebase/client';
+import { getOrCreatePataDeviceId, getPataDeviceLabel, getPataDeviceStorageKey } from '@/lib/security/deviceSession.mjs';
 
 const AuthContext = createContext({ user: null, loading: true });
 
@@ -31,24 +32,102 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (u) => {
-      setUser(u);
-      setLoading(false);
-      if (u) {
-        try {
-          const token = await u.getIdToken();
-          const platform = Capacitor.isNativePlatform() ? Capacitor.getPlatform() : 'web';
-          const passwordLoginEnabled = Array.isArray(u.providerData)
-            && u.providerData.some((provider) => provider.providerId === 'password');
-          await fetch('/api/profile/activity', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ platform, passwordLoginEnabled }),
-          });
-        } catch (error) { console.warn('Activité du compte non synchronisée :', error?.message); }
+    let currentUser = null;
+    let currentDeviceId = '';
+    let heartbeatTimer = null;
+    let heartbeatBusy = false;
+
+    const stopHeartbeat = () => {
+      if (heartbeatTimer) window.clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+      heartbeatBusy = false;
+    };
+
+    const sendDeviceHeartbeat = async (targetUser, deviceId, initialLogin = false) => {
+      if (!targetUser || !deviceId || heartbeatBusy || auth.currentUser?.uid !== targetUser.uid) return;
+      heartbeatBusy = true;
+      try {
+        const token = await targetUser.getIdToken();
+        const response = await fetch('/api/security/devices/heartbeat', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deviceId,
+            platform: Capacitor.isNativePlatform() ? Capacitor.getPlatform() : 'web',
+            deviceName: getPataDeviceLabel(),
+            initialLogin,
+          }),
+          cache: 'no-store',
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) throw new Error(result.error || 'Vérification de session indisponible.');
+        if (result.revoked === true && auth.currentUser?.uid === targetUser.uid) {
+          try { window.localStorage.removeItem(getPataDeviceStorageKey(targetUser.uid)); } catch { /* stockage local indisponible */ }
+          if (Capacitor.isNativePlatform()) {
+            try {
+              const { PataQuickCapture } = await import('@/lib/quickCapture/nativePlugin');
+              await PataQuickCapture.clearAuthSession();
+            } catch (nativeError) {
+              console.warn('La session native révoquée n’a pas pu être effacée :', nativeError?.message);
+            }
+          }
+          await signOut(auth);
+          window.location.replace('/login?reason=device-disconnected');
+        }
+      } catch (error) {
+        console.warn('Session appareil Pata non actualisée :', error?.message || error);
+      } finally {
+        heartbeatBusy = false;
       }
+    };
+
+    const syncProfileActivity = async (targetUser) => {
+      try {
+        const token = await targetUser.getIdToken();
+        const platform = Capacitor.isNativePlatform() ? Capacitor.getPlatform() : 'web';
+        const passwordLoginEnabled = Array.isArray(targetUser.providerData)
+          && targetUser.providerData.some((provider) => provider.providerId === 'password');
+        await fetch('/api/profile/activity', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ platform, passwordLoginEnabled }),
+        });
+      } catch (error) {
+        console.warn('Activité du compte non synchronisée :', error?.message);
+      }
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      stopHeartbeat();
+      currentUser = nextUser;
+      setUser(nextUser);
+      setLoading(false);
+      if (!nextUser) {
+        currentDeviceId = '';
+        return;
+      }
+      currentDeviceId = getOrCreatePataDeviceId(nextUser.uid);
+      void syncProfileActivity(nextUser);
+      void sendDeviceHeartbeat(nextUser, currentDeviceId, true);
+      heartbeatTimer = window.setInterval(() => {
+        if (currentUser?.uid === nextUser.uid && document.visibilityState === 'visible') {
+          void sendDeviceHeartbeat(nextUser, currentDeviceId, false);
+        }
+      }, 90_000);
     });
-    return unsub;
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && currentUser && currentDeviceId) {
+        void sendDeviceHeartbeat(currentUser, currentDeviceId, false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      stopHeartbeat();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      unsubscribe();
+    };
   }, []);
 
   const login = (email, password) =>
@@ -97,7 +176,17 @@ export function AuthProvider({ children }) {
 
   const logout = async () => {
     try {
-      const uid = auth.currentUser?.uid;
+      const currentUser = auth.currentUser;
+      const uid = currentUser?.uid;
+      if (currentUser && uid) {
+        const deviceId = getOrCreatePataDeviceId(uid);
+        const token = await currentUser.getIdToken();
+        await fetch('/api/security/devices/logout', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceId }),
+        });
+      }
       if (uid && typeof window !== 'undefined') window.localStorage.removeItem('pata-pin-last-background:' + uid);
     } catch { /* sessionStorage peut être indisponible */ }
     if (Capacitor.isNativePlatform()) {

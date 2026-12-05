@@ -19,6 +19,7 @@ import { useAllBudgets } from '@/hooks/useAllBudgets';
 import { convertCurrencyAmount, getPreferredCurrencyCode, getPreferredLocale } from '@/lib/utils';
 import { NotificationSettings } from '@/components/NotificationSettings';
 import { PinSecuritySettings } from '@/components/security/PinSecuritySettings';
+import { DeviceSessionsSettings } from '@/components/security/DeviceSessionsSettings';
 import { PasswordSettings } from '@/components/security/PasswordSettings';
 import { ReferralsSettings } from '@/components/ReferralsSettings';
 import { SmsImportSettings } from '@/components/SmsImportSettings';
@@ -259,6 +260,7 @@ export default function SettingsPage() {
         <div className="pata-surface-card overflow-hidden rounded-2xl border border-slate-200 bg-white divide-y divide-slate-100">
           <SettingRow icon={LockKeyhole} title="Code secret" description="Verrouille l’accès à ton espace personnel" value="PIN à 4 chiffres" tourTarget="pin-security-settings" onClick={() => setActivePanel('security')} />
           <SettingRow icon={KeyRound} title="Mot de passe" description={user?.providerData?.some((provider) => provider.providerId === 'password') ? "Modifier ou réinitialiser ton mot de passe" : "Ajouter un mot de passe à ton compte"} onClick={() => setActivePanel('password')} />
+          <SettingRow icon={Smartphone} title="Appareils connectés" description="Consulte et déconnecte les appareils qui utilisent ton compte" onClick={() => setActivePanel('devices')} />
           <SettingRow icon={Bell} title="Notifications" description="Alertes et rappels sur cet appareil" tourTarget="notifications-settings" onClick={() => setActivePanel('notifications')} />
           <SettingRow icon={MessageSquareText} title="Import SMS Mobile Money" description="Détecter les opérations MTN MoMo et Orange Money" tourTarget="sms-import-settings" onClick={() => setActivePanel('smsImport')} />
         </div>
@@ -294,6 +296,7 @@ export default function SettingsPage() {
         subscription: 'Mon abonnement',
         security: 'Code secret',
         password: 'Mot de passe',
+        devices: 'Appareils connectés',
         notifications: 'Notifications',
         smsImport: 'Import SMS Mobile Money',
         appearance: 'Apparence de Pata',
@@ -361,6 +364,7 @@ export default function SettingsPage() {
 
         {activePanel === 'security' && <PinSecuritySettings />}
         {activePanel === 'password' && <PasswordSettings />}
+        {activePanel === 'devices' && <DeviceSessionsSettings />}
         {activePanel === 'smsImport' && <SmsImportSettings />}
         {activePanel === 'notifications' && (
           <div className="space-y-4">

@@ -175,6 +175,28 @@ export async function sendPataEmail({ to, subject, html, idempotencyKey }) {
   return { id: data.id || null };
 }
 
+export function newDeviceLoginEmail({ name, deviceName, platform, timeLabel }) {
+  const bodyHtml = `
+    <p style="margin:0 0 15px;color:#334155;font-size:14px;line-height:1.75;">Bonjour ${escapeEmailHtml(name || '')}, une nouvelle connexion à ton compte Pata vient d’être détectée depuis un appareil qui n’était pas encore enregistré.</p>
+    <div style="padding:16px 18px;border:1px solid #e5eee8;border-radius:12px;background:#f8faf9;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+        <tr><td style="padding:7px 0;color:#64748b;font-size:12px;">Appareil</td><td align="right" style="padding:7px 0;color:#173b2c;font-size:13px;font-weight:700;">${escapeEmailHtml(deviceName || 'Appareil inconnu')}</td></tr>
+        <tr><td style="padding:7px 0;color:#64748b;font-size:12px;">Plateforme</td><td align="right" style="padding:7px 0;color:#173b2c;font-size:13px;font-weight:700;">${escapeEmailHtml(platform || 'web')}</td></tr>
+        <tr><td style="padding:7px 0;color:#64748b;font-size:12px;">Date et heure</td><td align="right" style="padding:7px 0;color:#173b2c;font-size:13px;font-weight:700;">${escapeEmailHtml(timeLabel || 'À l’instant')}</td></tr>
+      </table>
+    </div>
+    <p style="margin:16px 0 0;color:#334155;font-size:13px;line-height:1.75;">Si tu reconnais cette connexion, aucune action n’est nécessaire. Sinon, ouvre les paramètres de Pata, consulte les appareils connectés et déconnecte celui que tu ne reconnais pas. Change également ton mot de passe par précaution.</p>`;
+  return renderPataEmail({
+    preheader: 'Une nouvelle connexion à ton compte Pata a été détectée.',
+    eyebrow: 'ALERTE DE SÉCURITÉ',
+    headline: 'Nouvel appareil connecté à Pata',
+    bodyHtml,
+    ctaLabel: 'Vérifier mes appareils',
+    ctaUrl: '/settings',
+    signoff: 'Cette alerte a été envoyée automatiquement pour protéger ton compte.',
+  });
+}
+
 export function welcomeEmail({ name, referrerName }) {
   const displayName = name || 'et bienvenue';
   const referralIntro = referrerName ? `<div style="margin:0 0 16px;padding:14px 16px;border:1px solid #dcebe2;border-radius:12px;background:#f3faf6;color:#244b39;font-size:13px;line-height:1.7;">Tu as rejoint Pata grâce à l’invitation de <strong>${escapeEmailHtml(referrerName)}</strong>. Tu peux activer ton premier mois de Pata Premium à <strong>1 250 FCFA au lieu de 2 500 FCFA</strong>. Cette offre est réservée à une première souscription admissible.</div>` : '';
