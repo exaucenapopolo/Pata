@@ -721,6 +721,7 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
           date,
           incomeSourceId: item.incomeSourceId,
           expenseType,
+          flowType,
           neutralFlow: flowType === 'loan_given' || cashWithdrawal,
         }, 1, { countOperation: index === 0 });
       }
