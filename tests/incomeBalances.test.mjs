@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sumIncomeSpendTotals, isIncomeCountedAsSource, sumAvailableIncomeBalances } from '../src/lib/finance/incomeBalances.mjs';
+import { allocateLegacyLoanFunding } from '../src/lib/finance/legacyLoanAllocation.mjs';
 
 test('additionne les dépenses réparties sur plusieurs lignes par revenu', () => {
   const totals = sumIncomeSpendTotals(['salary', 'side'], [
@@ -78,4 +79,41 @@ test('un prêt accordé diminue le solde de sa source sans devenir une dépense 
     { incomeSourceId: 'salary', amount: 15000, flowType: 'loan_given', categoryId: 'loan_given', neutralFlow: true },
   ]);
   assert.deepEqual(totals, [{ incomeId: 'salary', spent: 35000 }]);
+});
+
+test('un ancien prêt accordé de 5 000 FCFA ramène un disponible de 15 000 à 10 000', () => {
+  const allocations = allocateLegacyLoanFunding({
+    amount: 5000,
+    date: '2026-12-01',
+    incomeSourceId: 'all',
+    incomeSourceName: 'Tous les revenus',
+  }, [
+    { id: 'salary', source: 'Salaire', amount: 20000, date: '2026-11-01' },
+  ], { salary: 5000 });
+
+  assert.deepEqual(allocations, [{
+    incomeSourceId: 'salary',
+    incomeSourceName: 'Salaire',
+    amount: 5000,
+  }]);
+
+  const remaining = 20000 - 5000 - allocations.reduce((sum, item) => sum + item.amount, 0);
+  assert.equal(remaining, 10000);
+});
+
+test('un ancien prêt garde sa source quand son nom correspond exactement à un revenu', () => {
+  const allocations = allocateLegacyLoanFunding({
+    amount: 3000,
+    date: '2026-12-01',
+    incomeSourceName: 'Salaire',
+  }, [
+    { id: 'salary', source: 'Salaire', amount: 12000, date: '2026-11-01' },
+    { id: 'side', source: 'Ventes', amount: 7000, date: '2026-11-02' },
+  ], { salary: 2000, side: 0 });
+
+  assert.deepEqual(allocations, [{
+    incomeSourceId: 'salary',
+    incomeSourceName: 'Salaire',
+    amount: 3000,
+  }]);
 });
