@@ -38,10 +38,10 @@ export function getPataDeviceLabel() {
       : /Windows/i.test(ua) ? 'Ordinateur Windows'
         : /Macintosh|Mac OS/i.test(ua) ? 'Mac'
           : /Linux/i.test(ua) ? 'Ordinateur Linux' : 'Navigateur web';
-  const browser = /Edg\\//i.test(ua) ? 'Edge'
-    : /Firefox\\//i.test(ua) ? 'Firefox'
-      : /Chrome\\//i.test(ua) && !/Edg\\//i.test(ua) ? 'Chrome'
-        : /Safari\\//i.test(ua) && !/Chrome\\//i.test(ua) ? 'Safari' : 'Navigateur';
+  const browser = /Edg\//i.test(ua) ? 'Edge'
+    : /Firefox\//i.test(ua) ? 'Firefox'
+      : /Chrome\//i.test(ua) && !/Edg\//i.test(ua) ? 'Chrome'
+        : /Safari\//i.test(ua) && !/Chrome\//i.test(ua) ? 'Safari' : 'Navigateur';
   return (platform + ' · ' + browser).slice(0, 100);
 }
 
