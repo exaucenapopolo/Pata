@@ -1,6 +1,6 @@
 import { countExpenseOperations } from './expenseOperations.mjs';
 
-export const BUDGET_SPEND_SUMMARY_VERSION = 3;
+export const BUDGET_SPEND_SUMMARY_VERSION = 4;
 
 function safeAmount(value) {
   const amount = Number(value);
@@ -11,15 +11,20 @@ function safeMap(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
+function isLoanEnvelopeExpense(expense = {}) {
+  return expense.flowType === 'loan_given' && String(expense.categoryId || '').trim() === 'loan_given';
+}
+
 function isConsumptionExpense(expense = {}) {
-  if (expense.neutralFlow === true) return false;
+  if (expense.neutralFlow === true || isLoanEnvelopeExpense(expense)) return false;
   const type = ['consumption', 'project', 'savings', 'investment'].includes(expense.expenseType)
     ? expense.expenseType : 'consumption';
   return type === 'consumption';
 }
 
 export function isBudgetCountedExpense(expense = {}) {
-  return isConsumptionExpense(expense) && Boolean(String(expense.categoryId || '').trim());
+  return isLoanEnvelopeExpense(expense)
+    || (isConsumptionExpense(expense) && Boolean(String(expense.categoryId || '').trim()));
 }
 
 export function normalizeBudgetSpendSummary(value, month) {
@@ -50,32 +55,33 @@ export function normalizeBudgetSpendSummary(value, month) {
 
 export function buildBudgetSpendSummary(expenses = [], month) {
   const eligibleRows = (expenses || []).filter((expense) =>
-    String(expense?.date || '').slice(0, 7) === String(month || '') && isConsumptionExpense(expense)
+    String(expense?.date || '').slice(0, 7) === String(month || '') && isBudgetCountedExpense(expense)
   );
   let summary = normalizeBudgetSpendSummary(null, month);
-  // Keep every allocation in category/source totals, but count the parent
-  // transaction only once even when it has several income-source rows.
   for (const expense of eligibleRows) {
     summary = applyBudgetSpendDelta(summary, expense, 1, { countOperation: false });
   }
-  summary.expenseCount = countExpenseOperations(eligibleRows);
+  summary.expenseCount = countExpenseOperations(eligibleRows.filter((expense) => !isLoanEnvelopeExpense(expense)));
   return summary;
 }
 
 export function applyBudgetSpendDelta(value, expense, direction = 1, options = {}) {
   const month = String(value?.month || '').slice(0, 7);
   const summary = normalizeBudgetSpendSummary(value, month);
-  if (!isConsumptionExpense(expense)
+  const loanEnvelope = isLoanEnvelopeExpense(expense);
+  if ((!loanEnvelope && !isConsumptionExpense(expense))
     || String(expense?.date || '').slice(0, 7) !== month) return summary;
 
   const categoryId = String(expense.categoryId || '').trim();
   const sourceId = String(expense.incomeSourceId || 'unassigned').trim() || 'unassigned';
   const multiplier = Number(direction) < 0 ? -1 : 1;
   const amount = safeAmount(expense.amount) * multiplier;
-  if (options.countOperation !== false) {
-    summary.expenseCount = Math.max(0, summary.expenseCount + multiplier);
+
+  // A loan belongs to its own envelope, not to ordinary monthly expenses.
+  if (!loanEnvelope) {
+    if (options.countOperation !== false) summary.expenseCount = Math.max(0, summary.expenseCount + multiplier);
+    summary.totalAmount = Math.max(0, summary.totalAmount + amount);
   }
-  summary.totalAmount = Math.max(0, summary.totalAmount + amount);
   if (!categoryId) return summary;
 
   const nextCategory = Math.max(0, (Number(summary.categoryTotals[categoryId]) || 0) + amount);

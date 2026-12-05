@@ -77,7 +77,7 @@ export default function BudgetsPage() {
   // Firestore partagé évite de relire les mêmes opérations en navigation.
   const { expenses } = useExpenses({ startDate: month + '-01', endDate: getMonthEndDate(month), limit: 1000 });
   const { categories: allExpenseCategories } = useCustomCategories('expense');
-  const expenseCategories = useMemo(() => allExpenseCategories.filter((category) => category.id !== 'loan_given'), [allExpenseCategories]);
+  const expenseCategories = allExpenseCategories;
   const categoryTargets = useMemo(() => (Array.isArray(profile?.categoryTargets) ? profile.categoryTargets : [])
     .filter((item) => item && typeof item.categoryId === 'string' && ['daily', 'weekly', 'monthly'].includes(item.period)
       && Number.isSafeInteger(Number(item.amount)) && Number(item.amount) > 0),

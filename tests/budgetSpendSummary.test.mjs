@@ -96,3 +96,31 @@ test('applies all shared allocations while incrementing the operation count only
   assert.equal(getBudgetSpendAmount(summary, 'food', 'business'), 300);
   assert.equal(getBudgetSpendAmount(summary, 'food', 'side'), 200);
 });
+
+test('un prêt accordé consomme son enveloppe dédiée sans gonfler les dépenses ordinaires', () => {
+  const summary = buildBudgetSpendSummary([
+    { date: '2026-11-20', amount: 1200, categoryId: 'food', incomeSourceId: 'salary' },
+    { date: '2026-11-21', amount: 5000, categoryId: 'loan_given', incomeSourceId: 'salary', flowType: 'loan_given', neutralFlow: true },
+    { date: '2026-11-22', amount: 900, categoryId: 'loan_given', incomeSourceId: 'salary', neutralFlow: true },
+  ], '2026-11');
+
+  assert.equal(summary.expenseCount, 1);
+  assert.equal(summary.totalAmount, 1200);
+  assert.equal(getBudgetSpendAmount(summary, 'food', 'all'), 1200);
+  assert.equal(getBudgetSpendAmount(summary, 'loan_given', 'all'), 5000);
+  assert.equal(getBudgetSpendAmount(summary, 'loan_given', 'salary'), 5000);
+});
+
+test('la suppression d’un prêt annule son enveloppe sans modifier le total de consommation', () => {
+  let summary = buildBudgetSpendSummary([
+    { date: '2026-11-20', amount: 1200, categoryId: 'food', incomeSourceId: 'salary' },
+    { date: '2026-11-21', amount: 5000, categoryId: 'loan_given', incomeSourceId: 'salary', flowType: 'loan_given', neutralFlow: true },
+  ], '2026-11');
+  summary = applyBudgetSpendDelta(summary, {
+    date: '2026-11-21', amount: 5000, categoryId: 'loan_given', incomeSourceId: 'salary', flowType: 'loan_given', neutralFlow: true,
+  }, -1);
+
+  assert.equal(summary.expenseCount, 1);
+  assert.equal(summary.totalAmount, 1200);
+  assert.equal(getBudgetSpendAmount(summary, 'loan_given', 'all'), 0);
+});
