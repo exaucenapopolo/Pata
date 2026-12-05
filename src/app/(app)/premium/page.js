@@ -206,150 +206,60 @@ export default function PremiumPage() {
   };
 
   return (
-    <div className="pata-premium-page mx-auto flex w-full max-w-[440px] flex-col gap-3 pb-2">
-      <header className="flex flex-col items-center text-center">
-        <Image
-          src="/pata-premium-piggy.svg"
-          alt="Tirelire Pata Premium avec pièce et couronne dorées"
-          width={170}
-          height={145}
-          priority
-          className="h-[100px] w-[118px] object-contain"
-        />
-        <h1 className="mt-0.5 text-[26px] font-extrabold leading-8 tracking-[-.045em] text-slate-950 dark:text-white">
-          Passer à <span className="text-brand-700 dark:text-emerald-300">Premium</span>
-        </h1>
-        <p className="mt-0.5 max-w-[340px] text-[12px] leading-[18px] text-slate-600 dark:text-slate-300">
-          Plus de liberté pour gérer ton argent, avec les outils avancés de Pata.
-        </p>
-        {isPremium && (
-          <p className="mt-1 text-[10px] font-semibold text-brand-700 dark:text-emerald-300">
-            Abonnement actif · {daysLeft} jour(s) restant(s)
-          </p>
-        )}
+    <div className="pata-premium-page mx-auto flex w-full max-w-[620px] flex-col gap-5 pb-4">
+      <header className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#14211a]">
+        <Image src="/pata-premium-piggy.svg" alt="" width={112} height={112} priority className="h-[76px] w-[76px] shrink-0 object-contain"/>
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-[.14em] text-emerald-700 dark:text-emerald-300">Pata Premium</p>
+          <h1 className="mt-1 text-[23px] font-extrabold leading-tight tracking-[-.04em] text-slate-950 dark:text-white">Plus de liberté. Moins de limites.</h1>
+          <p className="mt-1.5 text-[12px] leading-5 text-slate-600 dark:text-slate-300">Des outils avancés pour garder tes finances sous contrôle.</p>
+          {isPremium && <p className="mt-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">Actif · {daysLeft} jour(s) restant(s)</p>}
+        </div>
       </header>
-
-      <section aria-labelledby="premium-quick-benefits" className="px-1">
-        <h2 id="premium-quick-benefits" className="mb-1.5 text-[10px] font-extrabold uppercase tracking-[.14em] text-brand-700 dark:text-emerald-300">
-          Les avantages Premium
-        </h2>
-        <div className="space-y-1">
+      <section aria-labelledby="premium-quick-benefits">
+        <h2 id="premium-quick-benefits" className="mb-2 px-1 text-[13px] font-bold tracking-tight text-slate-900 dark:text-white">Ce que Premium débloque</h2>
+        <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white px-3.5 dark:divide-slate-800 dark:border-slate-800 dark:bg-[#14211a]">
           {QUICK_BENEFITS.map(({ icon: BenefitIcon, title }) => (
-            <div key={title} className="flex min-h-[29px] items-center gap-2.5">
-              <span className="flex h-[25px] w-[25px] shrink-0 items-center justify-center rounded-full bg-[#e8f1e9] text-brand-700 dark:bg-[#20372b] dark:text-emerald-300">
-                <BenefitIcon size={14} strokeWidth={2.1} />
-              </span>
-              <span className="min-w-0 flex-1 text-[12px] font-semibold leading-[17px] text-slate-800 dark:text-slate-100">
-                {title}
-              </span>
-              <Check size={15} className="shrink-0 text-brand-700 dark:text-emerald-300" />
+            <div key={title} className="flex min-h-[48px] items-center gap-3 py-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-[#203229] dark:text-emerald-200"><BenefitIcon size={16}/></span>
+              <span className="min-w-0 flex-1 text-[12px] font-semibold leading-5 text-slate-800 dark:text-slate-100">{title}</span>
+              <Check size={16} className="shrink-0 text-emerald-700 dark:text-emerald-300"/>
             </div>
           ))}
         </div>
-        <p className="mt-1 text-[9px] leading-3 text-slate-400">
-          * La détection des SMS et le widget nécessitent l’application Android et les autorisations correspondantes.
-        </p>
+        <p className="mt-2 px-1 text-[11px] leading-4 text-slate-500 dark:text-slate-400">L’import SMS, le widget et les raccourcis permanents nécessitent l’application Android et les autorisations correspondantes.</p>
       </section>
-
-      <section id="premium-checkout" className="rounded-[18px] border border-[#dce7df] bg-white px-3 py-3 shadow-[0_2px_9px_rgba(18,62,39,.045)] dark:border-slate-700 dark:bg-[#18251f]">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[13px] font-extrabold text-slate-900 dark:text-white">Choisis ton accès</h2>
-          <span className="text-[9px] font-medium text-slate-500 dark:text-slate-400">Sans renouvellement automatique</span>
+      <section id="premium-checkout" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_4px_18px_rgba(18,62,39,.045)] dark:border-slate-800 dark:bg-[#14211a] sm:p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div><h2 className="text-[15px] font-extrabold text-slate-950 dark:text-white">Choisis ta durée</h2><p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Paiement unique · Sans renouvellement automatique</p></div>
+          <ShieldCheck size={20} className="shrink-0 text-slate-500 dark:text-slate-400"/>
         </div>
-
-        <div className="mt-2 grid grid-cols-4 gap-1.5" role="group" aria-label="Durée de l’abonnement">
+        <div className="mt-4 grid grid-cols-4 gap-2" role="group" aria-label="Durée de l’abonnement">
           {[1, 3, 6, 12].map((option) => {
             const optionPricing = calculatePremiumPricing(option, discountEligible);
             const selected = months === option;
             return (
-              <button
-                key={option}
-                type="button"
-                onClick={() => setMonths(option)}
-                aria-pressed={selected}
-                className={'flex min-h-[39px] flex-col items-center justify-center rounded-[10px] border px-1 py-1 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 ' + (
-                  selected
-                    ? 'border-brand-700 bg-[#edf4ee] text-brand-900 dark:border-emerald-500 dark:bg-[#20372b] dark:text-emerald-100'
-                    : 'border-slate-200 bg-white text-slate-600 hover:border-brand-300 dark:border-slate-700 dark:bg-[#14221b] dark:text-slate-300'
-                )}
-              >
-                <span className="text-[11px] font-extrabold">{option} mois</span>
-                {optionPricing.bundleSavings > 0 && (
-                  <span className="text-[8px] font-semibold text-emerald-700 dark:text-emerald-300">
-                    {option === 3 ? '−501 FCFA' : option === 6 ? '1 mois offert' : '2 mois offerts'}
-                  </span>
-                )}
+              <button key={option} type="button" onClick={() => setMonths(option)} aria-pressed={selected}
+                className={'flex min-h-[54px] flex-col items-center justify-center rounded-xl border px-1 py-2 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ' + (
+                  selected ? 'border-[#0b5c46] bg-[#edf4ef] text-[#064b38] dark:border-emerald-600 dark:bg-[#203229] dark:text-emerald-100'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-[#101b15] dark:text-slate-200'
+                )}>
+                <span className="text-[12px] font-bold">{option} mois</span>
+                {optionPricing.bundleSavings > 0 && <span className="mt-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">{option === 3 ? 'Économie' : option === 6 ? '1 mois offert' : '2 mois offerts'}</span>}
               </button>
             );
           })}
         </div>
-
-        <div className="mt-2.5 flex items-end justify-between gap-2">
-          <div>
-            <p className="text-[9px] font-semibold uppercase tracking-[.1em] text-slate-500 dark:text-slate-400">Total à payer</p>
-            <div className="mt-0.5 flex items-baseline gap-1.5">
-              <strong className="text-[25px] font-extrabold leading-7 tracking-[-.04em] text-slate-950 dark:text-white">
-                {formatCurrency(totalAmount)}
-              </strong>
-              {pricing.totalSavings > 0 && (
-                <span className="text-[10px] font-medium text-slate-400 line-through">{formatCurrency(pricing.regularAmount)}</span>
-              )}
-            </div>
-          </div>
-          <span className="pb-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-            {months === 1 ? '30 jours' : (months * 30) + ' jours'}
-          </span>
+        <div className="mt-5 flex items-end justify-between gap-3">
+          <div><p className="text-[11px] font-semibold uppercase tracking-[.1em] text-slate-500 dark:text-slate-400">Total à payer</p><div className="mt-1 flex items-baseline gap-2"><strong className="text-[30px] font-extrabold leading-none tracking-[-.05em] text-slate-950 dark:text-white">{formatCurrency(totalAmount)}</strong>{pricing.totalSavings > 0 && <span className="text-[11px] text-slate-400 line-through">{formatCurrency(pricing.regularAmount)}</span>}</div></div>
+          <span className="pb-0.5 text-[11px] text-slate-500 dark:text-slate-400">{months === 1 ? '30 jours' : (months * 30) + ' jours'}</span>
         </div>
-
-        {(pricing.referralDiscount > 0 || pricing.durationDiscount > 0) && (
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
-            {pricing.referralDiscount > 0 && <span>Parrainage : −{formatCurrency(pricing.referralDiscount)}</span>}
-            {pricing.durationDiscount > 0 && <span>Forfait : −{formatCurrency(pricing.durationDiscount)}</span>}
-          </div>
-        )}
-
-        {error && (
-          <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[11px] leading-4 text-red-700 dark:border-red-900 dark:bg-[#3a2423] dark:text-red-200">
-            {error}
-          </p>
-        )}
-
-        {success && (
-          <p role="status" aria-live="polite" className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[11px] font-semibold text-emerald-800 dark:bg-[#173329] dark:text-emerald-200">
-            Paiement confirmé. Ton accès Premium a été prolongé.
-          </p>
-        )}
-
-        <Button
-          onClick={handlePayWithFapshi}
-          disabled={Boolean(paymentMethod)}
-          size="lg"
-          className="mt-2.5 min-h-[45px] w-full rounded-xl text-[13px] font-extrabold shadow-none"
-        >
-          {paymentMethod === 'fapshi' ? 'Préparation du paiement…' : isPremium ? 'Prolonger Premium' : 'Acheter Premium'}
-          {paymentMethod !== 'fapshi' && <ArrowRight size={16} />}
-        </Button>
-
-        {balance >= totalAmount ? (
-          <button
-            type="button"
-            onClick={handlePayWithBalance}
-            disabled={Boolean(paymentMethod)}
-            className="mt-1.5 flex min-h-[27px] w-full items-center justify-center gap-1.5 text-[10px] font-bold text-brand-700 hover:underline disabled:opacity-60 dark:text-emerald-300"
-          >
-            <Wallet size={12} />
-            Ou payer avec mon portefeuille Pata
-          </button>
-        ) : (
-          <p className="mt-1.5 text-center text-[10px] text-slate-500 dark:text-slate-400">
-            Solde Pata : {formatCurrency(balance)} · <Link href="/wallet" className="font-bold text-brand-700 hover:underline dark:text-emerald-300">Recharger</Link>
-          </p>
-        )}
-
-        <p className="mt-1 flex items-center justify-center gap-1 text-[9px] leading-3 text-slate-400">
-          <ShieldCheck size={11} className="shrink-0 text-brand-700 dark:text-emerald-300" />
-          Paiement sécurisé · Aucun renouvellement automatique
-        </p>
+        {(pricing.referralDiscount > 0 || pricing.durationDiscount > 0) && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">{pricing.referralDiscount > 0 && <span>Parrainage : −{formatCurrency(pricing.referralDiscount)}</span>}{pricing.durationDiscount > 0 && <span>Forfait : −{formatCurrency(pricing.durationDiscount)}</span>}</div>}
+        {error && <p role="alert" className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 text-[12px] leading-5 text-red-700 dark:bg-[#3a2423] dark:text-red-200">{error}</p>}
+        {success && <p role="status" className="mt-3 rounded-xl bg-emerald-50 px-3 py-2.5 text-[12px] font-semibold text-emerald-800 dark:bg-[#173329] dark:text-emerald-200">Paiement confirmé. Ton accès Premium a été prolongé.</p>}
+        <Button onClick={handlePayWithFapshi} disabled={Boolean(paymentMethod)} size="lg" className="mt-4 min-h-[50px] w-full rounded-xl text-[13px] font-extrabold shadow-none">{paymentMethod === 'fapshi' ? 'Préparation du paiement…' : isPremium ? 'Prolonger Premium' : 'Activer Premium'}{paymentMethod !== 'fapshi' && <ArrowRight size={16}/>}</Button>
+        {balance >= totalAmount ? <button type="button" onClick={handlePayWithBalance} disabled={Boolean(paymentMethod)} className="mt-2 flex min-h-10 w-full items-center justify-center gap-2 text-[12px] font-semibold text-emerald-800 hover:underline disabled:opacity-60 dark:text-emerald-300"><Wallet size={15}/> Payer avec mon portefeuille Pata</button> : <p className="mt-2 text-center text-[11px] text-slate-500 dark:text-slate-400">Portefeuille Pata : {formatCurrency(balance)} · <Link href="/wallet" className="font-semibold text-emerald-800 hover:underline dark:text-emerald-300">Recharger</Link></p>}
+        <p className="mt-2 text-center text-[11px] leading-4 text-slate-400">Paiement sécurisé · Aucun débit récurrent</p>
       </section>
 
       <section className="rounded-[14px] border border-[#e1e9e3] bg-white dark:border-slate-700 dark:bg-[#18251f]">
@@ -361,7 +271,7 @@ export default function PremiumPage() {
         >
           <span>
             <strong className="block text-[11px] font-extrabold text-slate-800 dark:text-slate-100">En savoir plus sur Premium</strong>
-            <span className="mt-0.5 block text-[9px] text-slate-500 dark:text-slate-400">Comparer toutes les fonctionnalités</span>
+            <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-slate-400">Comparer toutes les fonctionnalités</span>
           </span>
           {showAllBenefits ? <ChevronUp size={16} className="text-slate-500" /> : <ChevronDown size={16} className="text-slate-500" />}
         </button>
@@ -379,7 +289,7 @@ export default function PremiumPage() {
                   type="button"
                   aria-pressed={benefitFilter === value}
                   onClick={() => setBenefitFilter(value)}
-                  className={'min-h-8 rounded-lg border px-2.5 py-1.5 text-[10px] font-semibold transition ' + (
+                  className={'min-h-8 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ' + (
                     benefitFilter === value
                       ? 'border-brand-700 bg-brand-700 text-white'
                       : 'border-slate-200 bg-white text-slate-600 dark:border-slate-600 dark:bg-[#14221b] dark:text-slate-300'
@@ -400,15 +310,15 @@ export default function PremiumPage() {
                 : 'grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]';
               return (
                 <section key={group.group} className="space-y-2">
-                  <h3 className="text-[9px] font-bold uppercase tracking-[.12em] text-slate-500 dark:text-slate-400">{group.group}</h3>
+                  <h3 className="text-[11px] font-bold uppercase tracking-[.12em] text-slate-500 dark:text-slate-400">{group.group}</h3>
                   <div className={grid + ' items-center gap-2 border-b border-slate-200 pb-1.5 dark:border-slate-700'}>
-                    <p className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Fonctionnalité</p>
-                    {benefitFilter !== 'premium' && <p className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Gratuit</p>}
-                    {benefitFilter !== 'free' && <p className="text-[9px] font-bold uppercase tracking-wide text-brand-700 dark:text-emerald-300">Premium</p>}
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Fonctionnalité</p>
+                    {benefitFilter !== 'premium' && <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Gratuit</p>}
+                    {benefitFilter !== 'free' && <p className="text-[11px] font-bold uppercase tracking-wide text-brand-700 dark:text-emerald-300">Premium</p>}
                   </div>
                   {visibleItems.map(([label, free, paid]) => (
                     <div key={label} className={grid + ' items-start gap-2 border-b border-slate-100 py-2 last:border-0 dark:border-slate-700'}>
-                      <p className="text-[10px] leading-4 text-slate-700 dark:text-slate-300">{label}</p>
+                      <p className="text-[11px] leading-4 text-slate-700 dark:text-slate-300">{label}</p>
                       {benefitFilter !== 'premium' && <div><Value value={free} /></div>}
                       {benefitFilter !== 'free' && <div><Value value={paid} /></div>}
                     </div>
@@ -417,7 +327,7 @@ export default function PremiumPage() {
               );
             })}
 
-            <div className="space-y-1 text-[9px] leading-4 text-slate-500 dark:text-slate-400">
+            <div className="space-y-1 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
               <p>Les fonctions d’intelligence artificielle restent soumises à leur disponibilité et aux règles de sécurité de Pata. Premium élargit l’accès sans garantir une disponibilité illimitée.</p>
               <p>L’import automatique des SMS Mobile Money, la notification permanente et le widget financier nécessitent l’application Android officielle et les autorisations correspondantes.</p>
               <p>Tu peux conserver la version gratuite aussi longtemps que tu le souhaites. Premium ajoute des capacités sans supprimer l’accès à tes fonctions essentielles.</p>
