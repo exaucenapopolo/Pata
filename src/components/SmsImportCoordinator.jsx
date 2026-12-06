@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { PataSms } from '@/lib/sms/nativePlugin';
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Check, FileText, MessageSquareText, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Check, ClipboardPaste, FileText, MessageSquareText, X } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/hooks/useAuth';
@@ -123,6 +123,12 @@ export function SmsImportCoordinator() {
   const [notice, setNotice] = useState('');
   const [budgetPrompt, setBudgetPrompt] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [pasteProvider, setPasteProvider] = useState('auto');
+  const [pastePreview, setPastePreview] = useState(null);
+  const [pasteError, setPasteError] = useState('');
+  const [pasteWorking, setPasteWorking] = useState(false);
   const [businesses, setBusinesses] = useState([]);
   const [businessesLoaded, setBusinessesLoaded] = useState(false);
   const [businessesLoading, setBusinessesLoading] = useState(false);
@@ -156,7 +162,7 @@ export function SmsImportCoordinator() {
   }, [user?.uid]);
 
   const loadPending = useCallback(async () => {
-    if (!user) return;
+    if (!user) return [];
     const token = await user.getIdToken();
     const response = await fetch('/api/sms-import', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
     const result = await response.json().catch(() => ({}));
@@ -168,7 +174,9 @@ export function SmsImportCoordinator() {
         hints = JSON.parse(local.hintsJson || '{}');
       } catch { hints = {}; }
     }
-    setPending((result.pending || []).map((item) => ({ ...item, ...(hints[item.id] || {}) })));
+    const rows = (result.pending || []).map((item) => ({ ...item, ...(hints[item.id] || {}) }));
+    setPending(rows);
+    return rows;
   }, [user]);
 
   const stageParsed = useCallback(async (parsed, sourceMode = 'automatic') => {
@@ -188,6 +196,67 @@ export function SmsImportCoordinator() {
     if (!response.ok || !result.success) throw new Error(result.error || 'La transaction SMS n’a pas pu être enregistrée.');
     return transactionHash;
   }, [user]);
+
+  useEffect(() => {
+    const openPaste = () => {
+      setPasteText('');
+      setPasteProvider('auto');
+      setPastePreview(null);
+      setPasteError('');
+      setPasteOpen(true);
+    };
+    window.addEventListener('pata:sms-paste-open', openPaste);
+    return () => window.removeEventListener('pata:sms-paste-open', openPaste);
+  }, []);
+
+  const analyzePastedSms = () => {
+    const text = String(pasteText || '').trim();
+    if (!text) {
+      setPasteError('Colle d’abord le texte complet du SMS Mobile Money.');
+      setPastePreview(null);
+      return;
+    }
+    const sender = pasteProvider === 'mtn_momo' ? 'MTN MoMo'
+      : pasteProvider === 'orange_money' ? 'Orange Money' : '';
+    const parsed = parseMobileMoneySms(text, { sender, receivedAt: new Date() });
+    if (!parsed) {
+      setPastePreview(null);
+      setPasteError('Aucune confirmation de transaction reconnue. Vérifie que le message est complet, qu’il vient bien de MTN MoMo ou Orange Money et qu’il confirme une opération réellement effectuée.');
+      return;
+    }
+    setPasteError('');
+    setPastePreview(parsed);
+  };
+
+  const submitPastedSms = async () => {
+    if (!pastePreview || pasteWorking) return;
+    setPasteWorking(true);
+    setPasteError('');
+    try {
+      const transactionHash = await stageParsed(pastePreview, 'paste');
+      if (Capacitor.isNativePlatform() && (pastePreview.counterparty || pastePreview.balance != null)) {
+        await PataSms.saveLocalHints({
+          transactionHash,
+          counterparty: pastePreview.counterparty || '',
+          balance: pastePreview.balance == null ? null : Number(pastePreview.balance),
+        });
+      }
+      const rows = await loadPending();
+      const staged = rows.some((row) => row.id === transactionHash);
+      setPasteOpen(false);
+      setPastePreview(null);
+      setPasteText('');
+      setPasteError('');
+      setModalOpen(staged);
+      setNotice(staged
+        ? 'SMS analysé. Vérifie les informations dans la fenêtre Mobile Money avant de confirmer.'
+        : 'Cette transaction a déjà été traitée ou refusée. Pata n’a créé aucun doublon.');
+    } catch (error) {
+      setPasteError(error?.message || 'Impossible de préparer cette transaction SMS.');
+    } finally {
+      setPasteWorking(false);
+    }
+  };
 
   const syncDeviceInbox = useCallback(async () => {
     if (!user || !Capacitor.isNativePlatform()) return;
@@ -569,6 +638,42 @@ export function SmsImportCoordinator() {
 
   return (
     <>
+      <Modal open={pasteOpen} onClose={() => { setPasteOpen(false); setPastePreview(null); setPasteError(''); }} title="Coller un SMS Mobile Money" className="max-w-lg">
+        <div className="space-y-3">
+          <div className="flex items-start gap-2 rounded-xl bg-slate-50 p-3">
+            <ClipboardPaste size={16} className="mt-0.5 shrink-0 text-emerald-800"/>
+            <p className="text-xs leading-5 text-slate-600">Copie le texte du SMS dans ton application Messages, reviens ici, puis colle-le dans ce champ. Le texte reste sur cet appareil : seules les informations reconnues sont préparées pour la confirmation.</p>
+          </div>
+          <label className="block text-xs font-semibold text-slate-700">Opérateur
+            <select value={pasteProvider} onChange={(event) => { setPasteProvider(event.target.value); setPastePreview(null); setPasteError(''); }} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal">
+              <option value="auto">Détection automatique</option>
+              <option value="mtn_momo">MTN MoMo</option>
+              <option value="orange_money">Orange Money</option>
+            </select>
+          </label>
+          <label className="block text-xs font-semibold text-slate-700">Texte du SMS
+            <textarea rows={6} maxLength={5000} value={pasteText}
+              onChange={(event) => { setPasteText(event.target.value); setPastePreview(null); setPasteError(''); }}
+              placeholder="Colle ici le message complet reçu de MTN MoMo ou Orange Money…"
+              className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm leading-6 text-slate-800 outline-none focus:border-emerald-700"/>
+          </label>
+          {pastePreview && <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-800">Transaction reconnue</p>
+            <p className="mt-1 text-sm font-semibold text-slate-900">{pastePreview.provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money'} · {pastePreview.eventType === 'receive' ? 'Réception' : pastePreview.eventType === 'send' ? 'Transfert envoyé' : pastePreview.eventType === 'payment' ? 'Paiement' : 'Retrait'}</p>
+            <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900">{Number(pastePreview.amount).toLocaleString('fr-FR')} FCFA</p>
+            <p className="mt-1 text-xs text-slate-600">{pastePreview.date} à {pastePreview.time}{pastePreview.counterparty ? ' · ' + pastePreview.counterparty : ''}</p>
+            {pastePreview.eventType === 'withdrawal' && <p className="mt-2 text-[11px] leading-5 text-amber-900">Un retrait sera traité comme un transfert vers les espèces, pas comme une dépense ordinaire.</p>}
+          </section>}
+          {pasteError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">{pasteError}</p>}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" onClick={() => setPasteOpen(false)} disabled={pasteWorking} className="min-h-11 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700 disabled:opacity-50">Annuler</button>
+            {pastePreview
+              ? <button type="button" onClick={submitPastedSms} disabled={pasteWorking} className="min-h-11 rounded-xl bg-[#075b43] px-4 text-xs font-bold text-white disabled:opacity-50">{pasteWorking ? 'Préparation…' : 'Continuer vers la confirmation'}</button>
+              : <button type="button" onClick={analyzePastedSms} className="min-h-11 rounded-xl bg-[#075b43] px-4 text-xs font-bold text-white">Analyser le SMS</button>}
+          </div>
+        </div>
+      </Modal>
+
       <Modal open={pending.length > 0 && modalOpen} onClose={() => setModalOpen(false)} title="Opération Mobile Money détectée" className="max-w-xl">
         <div className="space-y-4">
           <p className="text-xs leading-5 text-slate-600">Vérifie chaque opération détectée avant son enregistrement. Le SMS original reste sur le téléphone.</p>
@@ -633,7 +738,7 @@ export function SmsImportCoordinator() {
                     {incoming ? <ArrowDownLeft size={19}/> : <ArrowUpRight size={19}/>}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label} · {item.eventType === 'withdrawal' ? 'Retrait' : incoming ? 'Réception' : item.eventType === 'payment' ? 'Paiement' : 'Envoi'}</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label} · {item.eventType === 'withdrawal' ? 'Retrait' : incoming ? 'Réception' : item.eventType === 'payment' ? 'Paiement' : 'Envoi'}{item.source === 'paste' ? ' · Collé manuellement' : ''}</p>
                     <p className="mt-1 text-xl font-bold tracking-tight text-slate-900">{money.format(item.amount)} FCFA</p>
                     <p className="mt-1 text-[10px] text-slate-500">{item.date} à {item.time}</p>
                     {item.counterparty && <p className="mt-1 text-xs font-medium text-slate-700">Contrepartie : {item.counterparty}</p>}

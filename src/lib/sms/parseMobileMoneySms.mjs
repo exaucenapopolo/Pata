@@ -5,6 +5,7 @@
 const FAILURE_RE = /(?:\b[eé]chec\b|\bfailed\b|\brefus[eé]\b|\bannul[eé]\b|\bnot\s+completed\b|\btransaction\s+rejet[eé]e\b|\bop[eé]ration\s+non\s+aboutie\b)/i;
 const PENDING_RE = /(?:en\s+cours\s+de\s+traitement|transaction\s+en\s+cours|op[eé]ration\s+en\s+cours|pending|processing|transaction\s+initiated|en\s+attente\s+de\s+confirmation)/i;
 const CURRENCY = '(?:FCFA|F\\s*\\.?\\s*CFA|XAF|CFA|F)';
+const PROMOTIONAL_RE = /\b(?:a\s+gagner|gagnez|gagner|remporter|remportez|cadeau|cadeaux|concours|tirage\s+au\s+sort|promotion|promo|participez|bonus|recompense|recompenses|lots?|fetes|fin\s+d[' ]annee|noel|chance\s+de\s+gagner)\b/i;
 
 function normalize(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -49,6 +50,16 @@ function parseEventType(text) {
   if (/(vous\s+(avez\s+recu|venez\s+de\s+recevoir)|transfert\s+recu|recu\s+de|reception\s+de|compte.{0,25}credite|credit.{0,20}compte|depot\s+(recu|effectue|confirme)|cash\s*in|cashin|received|credited|incoming\s+transfer)/.test(value)) return 'receive';
   if (/(vous\s+avez\s+envoye|transfert\s+(?:de.{0,100}vers|de\s+[0-9][0-9\s.,]*\s*(?:fcfa|xaf|cfa|f)\s+effectue|effectue|envoye|confirme)|effectue\s+(un\s+)?transfert|envoye\s+(a|au|vers)|compte.{0,25}debite|debite.{0,20}compte|debit|debited|sent\s+to|paid\s+to|you\s+sent|outgoing\s+transfer|transaction\s+de.{0,80}effectuee?\s+par)/.test(value)) return 'send';
   return null;
+}
+
+function hasCompletedTransactionEvidence(text, eventType) {
+  const evidence = {
+    receive: /\b(?:vous\s+(?:avez\s+recu|venez\s+de\s+recevoir)|transfert\s+recu|depot\s+(?:recu|effectue|confirme)|compte.{0,35}credite|credit.{0,20}compte|received|credited|cash\s*in|cashin)\b/i,
+    send: /\bvous\s+avez\s+envoye\b|\btransfert.{0,140}\b(?:reussi|effectue|envoye|confirme)\b|\bcompte.{0,35}debite\b|\b(?:paid\s+to|sent\s+to|you\s+sent|outgoing\s+transfer)\b|\btransaction.{0,140}effectuee?\s+par.{0,140}(?:terminee?\s+avec\s+succes|successfully|completed)\b/i,
+    payment: /\bpaiement.{0,100}\b(?:reussi|effectue|confirme)\b|\b(?:payment|bill\s+payment).{0,100}\b(?:successful|completed|succeeded|paid)\b|\b(?:achat|purchase).{0,80}\b(?:reussi|effectue|successful|completed)\b|\bvotre\s+paiement.{0,100}\ba\s+ete\s+effectue\b|\bbill\s+paid\b/i,
+    withdrawal: /\bretrait.{0,100}\b(?:reussi|effectue|confirme)\b|\beffectue.{0,50}\bretrait\b|\byou\s+have\s+withdrawn\b|\bwithdrawn.{0,80}\b(?:from|account)\b/i,
+  };
+  return Boolean(evidence[eventType]?.test(text));
 }
 
 function parseMoney(value) {
@@ -208,12 +219,19 @@ export function parseMobileMoneySms(rawText, options = {}) {
 
   const provider = parseProvider(text, sender);
   const eventType = parseEventType(text);
+  if (!provider || !eventType || !hasCompletedTransactionEvidence(normalized, eventType)) return null;
+
+  const explicitTransactionId = parseTransactionId(text);
+  // Les concours et publicités peuvent citer un opérateur, un retrait ou plusieurs montants.
+  // Sans référence de transaction, on ne transforme pas ces annonces en opérations financières.
+  if (PROMOTIONAL_RE.test(normalized) && !explicitTransactionId) return null;
+
   const amount = parseAmount(text);
-  if (!provider || !eventType || amount == null) return null;
+  if (amount == null) return null;
 
   const dateTime = parseDateAndTime(text, receivedAt);
   const timestamp = receivedAt instanceof Date ? receivedAt.getTime() : new Date(receivedAt).getTime();
-  const transactionId = parseTransactionId(text) || stableFallbackId(text, Number.isFinite(timestamp) ? timestamp : Date.now());
+  const transactionId = explicitTransactionId || stableFallbackId(text, Number.isFinite(timestamp) ? timestamp : Date.now());
   const direction = eventType === 'receive' ? 'income' : eventType === 'withdrawal' ? 'withdrawal' : 'expense';
   return {
     provider, transactionId, amount, eventType, direction,

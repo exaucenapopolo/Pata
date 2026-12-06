@@ -307,3 +307,39 @@ test('reconnaît le SMS MTN MoMo « Transfert de ... FCFA effectué avec succès
   assert.equal(result?.time, '15:13');
   assert.equal(result?.balance, 54590);
 });
+
+
+test('ignore une publicité Mobile Money qui mentionne des montants à gagner', () => {
+  const result = parseMobileMoneySms(
+    "MTN MoMo : Pour les fêtes de fin d'année, tentez de gagner 1 000 000 FCFA. 25 000 cadeaux à gagner ! Une promotion exceptionnelle pour les clients.",
+    { sender: 'MTN', receivedAt }
+  );
+  assert.equal(result, null);
+});
+
+test('ignore une publicité qui cite retrait et paiement sans confirmer une opération', () => {
+  const result = parseMobileMoneySms(
+    "MTN MoMo : Retrait de 25 000 FCFA et paiement de 1 000 000 FCFA à gagner pendant notre concours de fin d'année.",
+    { sender: 'MTN', receivedAt }
+  );
+  assert.equal(result, null);
+});
+
+test('ignore un bonus publicitaire présenté comme un crédit sans référence de transaction', () => {
+  const result = parseMobileMoneySms(
+    "Orange Money : Votre compte a été crédité d'un bonus exceptionnel de 25 000 FCFA.",
+    { sender: 'OrangeMoney', receivedAt }
+  );
+  assert.equal(result, null);
+});
+
+test('conserve une vraie transaction même si le SMS contient une publicité en pied de message', () => {
+  const result = parseMobileMoneySms(
+    "MTN MoMo : Transfert de 5 000 FCFA effectué avec succès à PAUL le 2026-11-09 10:20. Transaction ID: 19661775298. Tentez de gagner 1 000 000 FCFA pendant les fêtes.",
+    { sender: 'MTN', receivedAt }
+  );
+  assert.equal(result?.eventType, 'send');
+  assert.equal(result?.direction, 'expense');
+  assert.equal(result?.amount, 5000);
+  assert.equal(result?.transactionId, '19661775298');
+});

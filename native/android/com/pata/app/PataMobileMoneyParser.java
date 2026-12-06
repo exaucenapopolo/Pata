@@ -12,6 +12,10 @@ import java.util.regex.Pattern;
 /** Parse les confirmations MTN MoMo et Orange Money sans conserver le SMS brut. */
 public final class PataMobileMoneyParser {
     private static final String CURRENCY = "(?:FCFA|F\\s*\\.?\\s*CFA|XAF|CFA|F)";
+    private static final Pattern PROMOTIONAL = Pattern.compile(
+        "\\b(?:a\\s+gagner|gagnez|gagner|remporter|remportez|cadeau|cadeaux|concours|tirage\\s+au\\s+sort|promotion|promo|participez|bonus|recompense|recompenses|lots?|fetes|fin\\s+d[' ]annee|noel|chance\\s+de\\s+gagner)\\b",
+        Pattern.CASE_INSENSITIVE
+    );
     private static final Pattern FAILURE = Pattern.compile(
         "(\\bechec\\b|\\bfailed\\b|\\brefuse\\b|\\bannule\\b|not completed|transaction rejetee|operation non aboutie)",
         Pattern.CASE_INSENSITIVE
@@ -32,15 +36,19 @@ public final class PataMobileMoneyParser {
 
         String provider = detectProvider(source, normalize(sender));
         String event = detectEvent(normalized);
+        if (provider == null || event == null || !hasCompletedTransactionEvidence(normalized, event)) return null;
+
+        String transactionId = detectTransactionId(body);
+        if (PROMOTIONAL.matcher(normalized).find() && transactionId == null) return null;
+
         Integer amount = detectAmount(normalized);
-        if (provider == null || event == null || amount == null) return null;
+        if (amount == null) return null;
 
         long timestamp = receivedAt > 0 ? receivedAt : System.currentTimeMillis();
-        String transactionId = detectTransactionId(body);
-        String identity = transactionId == null
-            ? provider + ":" + timestamp + ":" + normalized
-            : provider + ":" + transactionId.toUpperCase(Locale.ROOT);
-        String hash = sha256(identity);
+        String stableTransactionId = transactionId == null
+            ? stableFallbackId(normalized, timestamp)
+            : transactionId;
+        String hash = sha256(provider + ":" + stableTransactionId);
         if (hash.isEmpty()) return null;
 
         Calendar calendar = Calendar.getInstance();
@@ -85,6 +93,36 @@ public final class PataMobileMoneyParser {
         if (Pattern.compile("(vous\\s+(avez\\s+recu|venez\\s+de\\s+recevoir)|transfert\\s+recu|recu\\s+de|reception\\s+de|compte.{0,25}credite|credit.{0,20}compte|depot\\s+(recu|effectue|confirme)|cash\\s*in|cashin|received|credited|incoming\\s+transfer)").matcher(text).find()) return "receive";
         if (Pattern.compile("(vous\\s+avez\\s+envoye|transfert\\s+(?:de.{0,100}vers|de\\s+[0-9][0-9\\s.,]*\\s*(?:fcfa|xaf|cfa|f)\\s+effectue|effectue|envoye|confirme)|effectue\\s+(un\\s+)?transfert|envoye\\s+(a|au|vers)|compte.{0,25}debite|debite.{0,20}compte|debit|debited|sent\\s+to|paid\\s+to|you\\s+sent|outgoing\\s+transfer|transaction\\s+de.{0,80}effectuee?\\s+par)").matcher(text).find()) return "send";
         return null;
+    }
+
+    private static boolean hasCompletedTransactionEvidence(String text, String event) {
+        if ("receive".equals(event)) {
+            return Pattern.compile("\\b(?:vous\\s+(?:avez\\s+recu|venez\\s+de\\s+recevoir)|transfert\\s+recu|depot\\s+(?:recu|effectue|confirme)|compte.{0,35}credite|credit.{0,20}compte|received|credited|cash\\s*in|cashin)\\b")
+                .matcher(text).find();
+        }
+        if ("send".equals(event)) {
+            return Pattern.compile("\\bvous\\s+avez\\s+envoye\\b|\\btransfert.{0,140}\\b(?:reussi|effectue|envoye|confirme)\\b|\\bcompte.{0,35}debite\\b|\\b(?:paid\\s+to|sent\\s+to|you\\s+sent|outgoing\\s+transfer)\\b|\\btransaction.{0,140}effectuee?\\s+par.{0,140}(?:terminee?\\s+avec\\s+succes|successfully|completed)\\b")
+                .matcher(text).find();
+        }
+        if ("payment".equals(event)) {
+            return Pattern.compile("\\bpaiement.{0,100}\\b(?:reussi|effectue|confirme)\\b|\\b(?:payment|bill\\s+payment).{0,100}\\b(?:successful|completed|succeeded|paid)\\b|\\b(?:achat|purchase).{0,80}\\b(?:reussi|effectue|successful|completed)\\b|\\bvotre\\s+paiement.{0,100}\\ba\\s+ete\\s+effectue\\b|\\bbill\\s+paid\\b")
+                .matcher(text).find();
+        }
+        if ("withdrawal".equals(event)) {
+            return Pattern.compile("\\bretrait.{0,100}\\b(?:reussi|effectue|confirme)\\b|\\beffectue.{0,50}\\bretrait\\b|\\byou\\s+have\\s+withdrawn\\b|\\bwithdrawn.{0,80}\\b(?:from|account)\\b")
+                .matcher(text).find();
+        }
+        return false;
+    }
+
+    private static String stableFallbackId(String normalizedText, long timestamp) {
+        String input = normalizedText + "|" + timestamp;
+        int hash = 0x811c9dc5;
+        for (int index = 0; index < input.length(); index++) {
+            hash ^= input.charAt(index);
+            hash *= 0x01000193;
+        }
+        return "AUTO-" + timestamp + "-" + Integer.toUnsignedString(hash, 16);
     }
 
     private static Integer firstPositiveAmount(String text, Pattern pattern, int amountGroup) {

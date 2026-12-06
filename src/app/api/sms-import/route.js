@@ -789,7 +789,7 @@ export async function POST(request) {
 
     if (action === 'stage') {
       const parsed = validateParsedPayload(body);
-      const sourceMode = body.source === 'sharesheet' ? 'sharesheet' : 'automatic';
+      const sourceMode = body.source === 'paste' ? 'paste' : body.source === 'sharesheet' ? 'sharesheet' : 'automatic';
       const ref = transactionRef(uid, body.transactionHash);
       const { userRef } = await getUserAndPremium(uid);
       const result = await adminDb.runTransaction(async (transaction) => {
