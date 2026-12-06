@@ -10,3 +10,4 @@ Vérification complémentaire : validation HMAC de la réponse native par compte
 Correction parseur SMS : montant principal contextualisé, frais séparés, nouveau solde jamais extrait ni affiché.
 Correction frais à zéro et libellé des achats de forfaits.
 Alignement du test MTN forfait sur le type sortant historique.
+Ajustement de test : normalisation des espaces dans le nom du bénéficiaire.

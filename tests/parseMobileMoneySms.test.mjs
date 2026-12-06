@@ -389,7 +389,7 @@ test('reconnaît un paiement marchand MTN finalisé avec numéro du bénéficiai
   assert.equal(result?.eventType, 'payment');
   assert.equal(result?.amount, 3700);
   assert.equal(result?.feeAmount, 0);
-  assert.equal(result?.counterparty, 'NEERO  CAISSE');
+  assert.equal(result?.counterparty, 'NEERO CAISSE');
 });
 
 test('reconnaît une réception MTN au milieu du SMS et extrait l’expéditeur', () => {
