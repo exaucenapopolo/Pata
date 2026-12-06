@@ -85,7 +85,6 @@ public final class PataMobileMoneyParser {
 
     private static String detectEvent(String text) {
         if (Pattern.compile("\\b(retrait|retirer|withdrawal|withdrawn|withdraw|cash\\s*out|cashout)\\b").matcher(text).find()) return "withdrawal";
-        if (Pattern.compile("(bundles[_\\s-]*forfaits|mtn[_\\s-]*bundles|mtnc\\s+bundles)").matcher(text).find()) return "payment";
         if (Pattern.compile("(paiement|payment|marchand|merchant|achat\\s+(reussi|effectue)|recharge|airtime|top.?up|achat\\s+(?:de\\s+)?credit|bill\\s+paid|facture\\s+payee)").matcher(text).find()) return "payment";
         if (Pattern.compile("(vous\\s+(avez\\s+recu|venez\\s+de\\s+recevoir)|transfert\\s+recu|recu\\s+de|reception\\s+de|compte.{0,25}credite|credit.{0,20}compte|depot\\s+(recu|effectue|confirme)|cash\\s*in|cashin|received|credited|incoming\\s+transfer)").matcher(text).find()) return "receive";
         if (Pattern.compile("(vous\\s+avez\\s+envoye|transfert\\s+(?:de.{0,100}vers|de\\s+[0-9][0-9\\s.,]*\\s*(?:fcfa|xaf|cfa|f)\\s+effectue|effectue|envoye|confirme)|effectue\\s+(un\\s+)?transfert|envoye\\s+(a|au|vers)|compte.{0,25}debite|debite.{0,20}compte|debit|debited|sent\\s+to|paid\\s+to|you\\s+sent|outgoing\\s+transfer|transaction\\s+de.{0,80}effectuee?\\s+par)").matcher(text).find()) return "send";
@@ -164,6 +163,7 @@ public final class PataMobileMoneyParser {
         String number = "([0-9]+(?:(?:[\\s\\u00a0][0-9]{3})|(?:[.,][0-9]{3}))*(?:[.,][0-9]{1,2})?)";
         Pattern[] patterns = new Pattern[] {
             Pattern.compile("\\b(?:les\\s+)?frais\\s+s'elevaient\\s+a\\s+(?:" + CURRENCY + "\\s*)?" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\b(?:les\\s+)?frais\\s*[:#\\-]?\\s*(?:" + CURRENCY + ")\\s*" + number + "\\b", Pattern.CASE_INSENSITIVE),
             Pattern.compile("\\b(?:les\\s+)?frais\\s*[:#\\-]?\\s*(?:" + CURRENCY + "\\s*)?" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
             Pattern.compile("\\bfees?\\s*(?:amounted\\s+to\\s*)?(?:" + CURRENCY + "\\s*)?" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE)
         };

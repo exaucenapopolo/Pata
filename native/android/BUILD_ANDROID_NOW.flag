@@ -8,3 +8,4 @@ Dépendance Firebase Messaging exposée au classpath app Gradle pour compiler le
 Vérification technique complémentaire : parseur natif Mobile Money aligné sur le parseur manuel et rejet des SMS promotionnels sans référence transactionnelle.
 Vérification complémentaire : validation HMAC de la réponse native par compte et conversation avant écriture Firestore.
 Correction parseur SMS : montant principal contextualisé, frais séparés, nouveau solde jamais extrait ni affiché.
+Correction frais à zéro et libellé des achats de forfaits.
