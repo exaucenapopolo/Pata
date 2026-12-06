@@ -12478,6 +12478,15 @@ async function handleSupportSend(request) {
     const adminMode = Boolean(staffContext);
     const body = await request.json();
     const conversationIdInput = String(body.conversationId || '').trim();
+    // Les réponses depuis les notifications portent un jeton HMAC lié au compte
+    // Firebase connecté et à cette conversation. Les messages de l'interface
+    // normale continuent d'utiliser l'authentification et les contrôles de propriété.
+    const notificationReplyToken = String(body.supportReplyToken || '').trim();
+    const notificationReplyAuthorized = Boolean(notificationReplyToken)
+      && verifySupportNotificationReplyToken(notificationReplyToken, decoded.uid, conversationIdInput);
+    if (notificationReplyToken && !notificationReplyAuthorized) {
+      return errorResponse('Le jeton de réponse à la notification est invalide ou expiré.', 403);
+    }
     const targetUserIdInput = adminMode ? String(body.targetUserId || '').trim().slice(0, 150) : '';
     if (adminMode && !conversationIdInput && !targetUserIdInput) return errorResponse('Choisis un utilisateur avant de démarrer une conversation.', 400);
     if (!adminMode && body.targetUserId) return errorResponse('Tu ne peux pas démarrer une conversation au nom d’un autre compte.', 403);

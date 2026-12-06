@@ -82,8 +82,12 @@ test('les réponses natives utilisent le stockage Firestore et évitent les doub
   assert.match(api, /if \(conversationData\.duplicate\)/);
   assert.match(api, /support-conversation:/);
   assert.match(api, /function createSupportNotificationReplyToken/);
-  assert.match(api, /verifySupportNotificationReplyToken\(body\.supportReplyToken, decoded\.uid, conversationIdInput\)/);
-  assert.match(api, /if \(adminMode && !notificationReplyAuthorized\) await requireSupportAdmin\(request\)/);
+  assert.match(api, /function verifySupportNotificationReplyToken/);
+  assert.match(api, /const notificationReplyToken = String\(body\.supportReplyToken \|\| ''\)\.trim\(\)/);
+  assert.match(api, /verifySupportNotificationReplyToken\(notificationReplyToken, decoded\.uid, conversationIdInput\)/);
+  assert.match(api, /if \(notificationReplyToken && !notificationReplyAuthorized\)[\s\S]*?403\)/);
+  assert.match(api, /const staffContext = await getSupportStaffContext\(decoded\)/);
+  assert.match(api, /if \(conversationIdInput && !adminMode && current\.userId !== decoded\.uid\)/);
   assert.match(api, /existingMessageSnap\?\.exists/);
 });
 
