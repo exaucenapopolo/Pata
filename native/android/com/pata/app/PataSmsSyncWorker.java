@@ -46,6 +46,8 @@ public class PataSmsSyncWorker extends Worker {
             payload.put("date", getInputData().getString("date"));
             payload.put("time", getInputData().getString("time"));
             payload.put("counterparty", getInputData().getString("counterparty"));
+            double feeAmount = getInputData().getDouble("feeAmount", -1d);
+            if (feeAmount >= 0d) payload.put("feeAmount", feeAmount);
 
             connection = (HttpURLConnection) new URL(ENDPOINT).openConnection();
             connection.setRequestMethod("POST");
@@ -98,6 +100,7 @@ public class PataSmsSyncWorker extends Worker {
                         getInputData().getString("direction"),
                         getInputData().getInt("amount", 0),
                         getInputData().getString("provider"),
+                        getInputData().getDouble("feeAmount", -1d),
                         response.optString("target", "/dashboard"));
                 }
                 return Result.success();

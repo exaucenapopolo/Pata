@@ -55,11 +55,19 @@ function transactionRef(uid, transactionHash) {
   return adminDb.collection('users').doc(uid).collection('smsImports').doc(transactionHash);
 }
 
+function formatSmsFeeNote(value) {
+  if (value == null || value === '') return '';
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0) return '';
+  return ' · Frais opérateur : ' + amount.toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' FCFA';
+}
+
 function validateParsedPayload(body = {}) {
   const provider = String(body.provider || '');
   const eventType = String(body.eventType || '');
   const direction = String(body.direction || '');
   const amount = Number(body.amount);
+  const feeAmount = body.feeAmount == null || body.feeAmount === '' ? null : Number(body.feeAmount);
   const date = String(body.date || '');
   const time = String(body.time || '');
   const rawCounterparty = String(body.counterparty || '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -69,10 +77,13 @@ function validateParsedPayload(body = {}) {
   const expectedDirection = eventType === 'receive' ? 'income' : eventType === 'withdrawal' ? 'withdrawal' : 'expense';
   if (direction !== expectedDirection) throw new Error('Sens de transaction incohérent.');
   if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1_000_000_000) throw new Error('Montant SMS invalide.');
+  if (feeAmount != null && (!Number.isFinite(feeAmount) || feeAmount < 0 || feeAmount > 1_000_000_000 || Math.round(feeAmount * 100) !== feeAmount * 100)) {
+    throw new Error('Frais Mobile Money invalides.');
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
     throw new Error('Date ou heure de transaction invalide.');
   }
-  return { provider, eventType, direction, amount, date, time, counterparty };
+  return { provider, eventType, direction, amount, feeAmount, date, time, counterparty };
 }
 
 async function getUserAndPremium(uid) {
@@ -204,6 +215,7 @@ async function createSmsIncome(uid, transactionHash, item, providerName) {
     stats.incomes = (Number(stats.incomes) || 0) + 1;
     stats.lastResetMonth = monthNow;
     const note = item.eventType === 'receive' ? 'Réception Mobile Money' : 'Revenu Mobile Money';
+    const operationNote = (item.counterparty ? note + ' · ' + item.counterparty : note) + formatSmsFeeNote(item.feeAmount);
     transaction.create(incomeRef, {
       amount: item.amount,
       source: providerName,
@@ -211,7 +223,7 @@ async function createSmsIncome(uid, transactionHash, item, providerName) {
       month: item.date.slice(0, 7),
       date: item.date,
       time: item.time,
-      note: item.counterparty ? note + ' · ' + item.counterparty : note,
+      note: operationNote,
       paymentMethod: item.provider,
       details: item.counterparty || '',
       smsImportId: 'sms_' + transactionHash,
@@ -249,11 +261,12 @@ async function notifyAutomaticSmsTransaction(uid, profile, transaction) {
     : transaction.direction === 'income' ? 'Nouveau revenu enregistré' : 'Nouvelle dépense enregistrée';
   const kind = transaction.direction === 'income' ? 'revenu' : 'dépense';
   const amount = Number(transaction.amount).toLocaleString('fr-FR') + ' FCFA';
+  const feeText = transaction.feeAmount == null ? '' : ' · Frais opérateur : ' + Number(transaction.feeAmount).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' FCFA';
   const body = requiresReview
     ? 'Un ' + eventLabel + ' de ' + amount + ' via ' + transaction.providerName
       + (transaction.counterparty ? ' · ' + transaction.counterparty : '')
-      + ' a été détecté. Il n’est pas encore comptabilisé : ouvre Pata pour choisir sa catégorie et sa nature.'
-    : 'Pata a enregistré automatiquement un ' + kind + ' de ' + amount + ' via ' + transaction.providerName + '.';
+      + feeText + ' a été détecté. Il n’est pas encore comptabilisé : ouvre Pata pour choisir sa catégorie et sa nature.'
+    : 'Pata a enregistré automatiquement un ' + kind + ' de ' + amount + ' via ' + transaction.providerName + feeText + '.';
   const notificationId = 'sms-' + transaction.transactionHash;
   const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SITE_URL || 'https://www.pata-yam.site';
   let appUrl = 'https://www.pata-yam.site';
@@ -276,6 +289,7 @@ async function notifyAutomaticSmsTransaction(uid, profile, transaction) {
     operationId: transaction.operationId || null,
     provider: transaction.provider,
     amount: transaction.amount,
+    feeAmount: transaction.feeAmount == null ? null : transaction.feeAmount,
     date: transaction.date || null,
     time: transaction.time || null,
     categoryId: transaction.categoryId || null,
@@ -419,6 +433,7 @@ async function notifyAutomaticSmsTransaction(uid, profile, transaction) {
       ['Heure', timeLabel],
       ['Catégorie', categoryLabel],
       ['Correspondant / marchand', counterpartyLabel],
+      ...(transaction.feeAmount == null ? [] : [['Frais opérateur', escapeEmailHtml(Number(transaction.feeAmount).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' FCFA')]]),
       ['Statut', requiresReview ? 'En attente de classification — non comptabilisé' : 'Enregistré dans Pata'],
     ];
     const detailsTable = '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid #e2e8f0;border-radius:12px;">' +
@@ -560,6 +575,7 @@ async function handleAutomaticDeviceImport(body) {
       requiresReview: true,
       eventType: parsed.eventType,
       amount: parsed.amount,
+      feeAmount: parsed.feeAmount,
       provider: parsed.provider,
       providerName,
       date: parsed.date,
@@ -590,7 +606,7 @@ async function handleAutomaticDeviceImport(body) {
   const noteBase = parsed.eventType === 'withdrawal' ? 'Retrait Mobile Money'
     : parsed.eventType === 'payment' ? 'Paiement Mobile Money'
       : parsed.direction === 'income' ? 'Réception Mobile Money' : 'Transfert Mobile Money';
-  const note = counterparty ? noteBase + ' · ' + counterparty : noteBase;
+  const note = (counterparty ? noteBase + ' · ' + counterparty : noteBase) + formatSmsFeeNote(parsed.feeAmount);
 
   try {
     let operationId;
@@ -649,6 +665,7 @@ async function handleAutomaticDeviceImport(body) {
       transactionHash: hash,
       direction: parsed.direction === 'income' ? 'income' : 'expense',
       amount: parsed.amount,
+      feeAmount: parsed.feeAmount,
       provider: parsed.provider,
       providerName,
       date: parsed.date,
@@ -703,8 +720,8 @@ export async function GET(request) {
         return right - left;
       })
       .slice(0, 20)
-      .map(({ id, provider, eventType, direction, amount, date, time, counterparty, suggestedCategoryId, source, createdAt, billPayment, billId, billDueDate, billName, billType, billFrequency, billNextDueDate, billExpenseCategoryId, categoryId }) => ({
-        id, provider, eventType, direction, amount, date, time,
+      .map(({ id, provider, eventType, direction, amount, feeAmount, date, time, counterparty, suggestedCategoryId, source, createdAt, billPayment, billId, billDueDate, billName, billType, billFrequency, billNextDueDate, billExpenseCategoryId, categoryId }) => ({
+        id, provider, eventType, direction, amount, feeAmount: feeAmount == null ? null : feeAmount, date, time,
         counterparty: counterparty || null,
         suggestedCategoryId: suggestedCategoryId || null,
         source: source || 'sharesheet',
@@ -1028,9 +1045,10 @@ export async function POST(request) {
           : item.eventType === 'payment' ? 'Paiement' : 'Transfert';
       const billDetails = claim.billDetails || null;
       if (billDetails) categoryId = billDetails.expenseCategoryId;
-      const note = billDetails
-        ? ('Paiement facture : ' + billDetails.name + ' · ' + providerName + (item.counterparty ? ' · ' + item.counterparty : '')).slice(0, 250)
+      const noteBase = billDetails
+        ? ('Paiement facture : ' + billDetails.name + ' · ' + providerName + (item.counterparty ? ' · ' + item.counterparty : '')).slice(0, 210)
         : eventLabel + ' ' + providerName + (item.counterparty ? ' · ' + item.counterparty : '');
+      const note = (noteBase + formatSmsFeeNote(item.feeAmount)).slice(0, 250);
       const isExpense = operationType === 'expense';
       const effectiveExpenseType = billDetails ? 'consumption' : expenseType;
       const isCashWithdrawal = item.eventType === 'withdrawal';
@@ -1229,6 +1247,7 @@ export async function POST(request) {
         direction: isExpense ? 'expense' : 'income',
         eventType: item.eventType,
         amount: item.amount,
+        feeAmount: item.feeAmount,
         provider: item.provider,
         providerName,
         date: item.date,

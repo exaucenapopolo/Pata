@@ -118,6 +118,7 @@ public class PataSmsReceiver extends BroadcastReceiver {
             .putString("date", parsed.optString("date"))
             .putString("time", parsed.optString("time"))
             .putString("counterparty", parsed.optString("counterparty", ""))
+            .putDouble("feeAmount", parsed.optDouble("feeAmount", -1d))
             .build();
         Constraints constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
         OneTimeWorkRequest work = new OneTimeWorkRequest.Builder(PataSmsSyncWorker.class)
@@ -176,11 +177,14 @@ public class PataSmsReceiver extends BroadcastReceiver {
         } catch (Exception ignored) { }
     }
 
-    static void showProcessedNotification(Context context, String direction, int amount, String provider, String target) {
+    static void showProcessedNotification(Context context, String direction, int amount, String provider, double feeAmount, String target) {
         String title = "income".equals(direction) ? "Nouveau revenu enregistré" : "Nouvelle dépense enregistrée";
         String operator = "mtn_momo".equals(provider) ? "MTN MoMo" : "Orange Money";
         String value = String.format(java.util.Locale.FRANCE, "%,d FCFA", amount).replace(',', ' ');
-        showNotification(context, title, value + " · " + operator + " · Touchez pour ouvrir Pata.", target);
+        String fee = feeAmount >= 0d
+            ? " · Frais : " + java.text.NumberFormat.getNumberInstance(java.util.Locale.FRANCE).format(feeAmount) + " FCFA"
+            : "";
+        showNotification(context, title, value + fee + " · " + operator + " · Touchez pour ouvrir Pata.", target);
     }
 
     static void showStatusNotification(Context context, String title, String body) {

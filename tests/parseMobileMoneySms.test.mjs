@@ -36,7 +36,7 @@ test('parse un SMS de paiement marchand Orange Money sans exiger de modèle uniq
   assert.equal(result?.amount, 2018);
   assert.equal(result?.eventType, 'payment');
   assert.equal(result?.direction, 'expense');
-  assert.equal(result?.balance, 12500);
+
 });
 
 test('parse une réception MTN MoMo avec milliers séparés par espaces', () => {
@@ -49,7 +49,7 @@ test('parse une réception MTN MoMo avec milliers séparés par espaces', () => 
   assert.equal(result?.direction, 'income');
   assert.equal(result?.eventType, 'receive');
   assert.equal(result?.transactionId, '123456789012');
-  assert.equal(result?.balance, 30000);
+
 });
 
 test('reconnaît un transfert Orange sans identifiant structuré', () => {
@@ -254,7 +254,7 @@ test('reconnaît le retrait MTN MoMo en français avec « solde est de »', () =
   assert.equal(result?.eventType, 'withdrawal');
   assert.equal(result?.direction, 'withdrawal');
   assert.equal(result?.amount, 2000);
-  assert.equal(result?.balance, 1473);
+
   assert.equal(result?.transactionId, '19684640557');
   assert.equal(result?.date, '2026-11-11');
   assert.equal(result?.time, '11:32');
@@ -269,7 +269,7 @@ test('reconnaît le retrait MTN MoMo en anglais avec « You have withdrawn »', 
   assert.equal(result?.eventType, 'withdrawal');
   assert.equal(result?.direction, 'withdrawal');
   assert.equal(result?.amount, 2000);
-  assert.equal(result?.balance, 1473);
+
   assert.equal(result?.transactionId, '19684640557');
   assert.equal(result?.date, '2026-11-11');
   assert.equal(result?.time, '11:32');
@@ -285,7 +285,7 @@ test('reconnaît exactement le SMS MTN de retrait fourni pour la détection auto
   assert.equal(result?.eventType, 'withdrawal');
   assert.equal(result?.direction, 'withdrawal');
   assert.equal(result?.amount, 1000);
-  assert.equal(result?.balance, 107);
+
   assert.equal(result?.transactionId, '19701698948');
   assert.equal(result?.date, '2026-11-12');
   assert.equal(result?.time, '12:43');
@@ -305,7 +305,7 @@ test('reconnaît le SMS MTN MoMo « Transfert de ... FCFA effectué avec succès
   assert.equal(result?.transactionId, '19950546410');
   assert.equal(result?.date, '2026-11-27');
   assert.equal(result?.time, '15:13');
-  assert.equal(result?.balance, 54590);
+
 });
 
 
@@ -342,4 +342,83 @@ test('conserve une vraie transaction même si le SMS contient une publicité en 
   assert.equal(result?.direction, 'expense');
   assert.equal(result?.amount, 5000);
   assert.equal(result?.transactionId, '19661775298');
+});
+
+
+test('extrait le transfert MTN même après une publicité placée au début et ignore le nouveau solde', () => {
+  const result = parseMobileMoneySms(
+    "Fais une transaction MoMo d'au moins 5 237 F et tente de gagner GROS: Laptop, Internet à vie, Bons d'achat de 25 000F ! Et ce n'est pas tout : profite d'ENCORE PLUS de Bonus Data & Appels avec TOP DEALS+, EXCLUSIVEMENT sur la New MoMo App. Télécharge ici: link.mtn.cm/NewMoMoAppRef. Transfert de 2250 FCFA effectue avec succes a JANNET MBONG NGONG EPOUSE WHASS (237678917634) le 2026-12-06 11:59:23. FRAIS 0 FCFA. transaction Id: 20099652588. Reference: 1. Nouveau solde est: 5077 FCFA.",
+    { sender: 'MTN MoMo', receivedAt: new Date('2026-12-06T11:59:23+01:00') }
+  );
+  assert.equal(result?.eventType, 'send');
+  assert.equal(result?.amount, 2250);
+  assert.equal(result?.feeAmount, 0);
+  assert.equal(result?.counterparty, 'JANNET MBONG NGONG EPOUSE WHASS');
+  assert.equal(result?.transactionId, '20099652588');
+  assert.equal(Object.hasOwn(result || {}, 'balance'), false);
+});
+
+test('extrait le montant et les frais MTN même lorsque la publicité vient après la transaction', () => {
+  const result = parseMobileMoneySms(
+    "Transfert de 18700 FCFA effectue avec succes a JOSEPH DITCHOU (237675905488) le 2026-12-04 14:16:31. FRAIS 41 FCFA. transaction Id: 20067189490. Reference: 1. Nouveau solde est: 10437 FCFA. C'est la Rentrée...MoMo Te Gère ! Pour toute transactions d'au moins 5 237 F , tente de gagner chaque jour: Un Laptop + 50 000 F + une Home Box. Tape *126*6# ou télécharge la New MoMo App : link.mtn.cm/NewMoMoAppRef. Infos : 8787 | WhatsApp 650 528 787.",
+    { sender: 'MTN MoMo', receivedAt: new Date('2026-12-04T14:16:31+01:00') }
+  );
+  assert.equal(result?.eventType, 'send');
+  assert.equal(result?.amount, 18700);
+  assert.equal(result?.feeAmount, 41);
+  assert.equal(result?.counterparty, 'JOSEPH DITCHOU');
+});
+
+test('reconnaît un paiement MTN de forfait sans confondre le nouveau solde et les frais', () => {
+  const result = parseMobileMoneySms(
+    "Une transaction de 500 XAF effectuee par MTNC BUNDLES_FORFAITS   (MTN_Bundles) sur votre compte d'argent mobile s'est terminee avec succes a 2026-12-04 09:02:55. Le montant faisait l'objet d'une remise de 0 et de bons de reduction d'une valeur de 0. Message du destinataire du debit : . Votre nouveau solde : 32232 XAF. Les frais s'elevaient a 0 XAF, les frais de fidelite a 0 et la recompense de fidelite a 0. Identifiant de transaction financiere : 20062277115. ID de transaction externe : 175386350403002145. Emprunte jusqu'à 100 000 FCFA d'avance en quelques secondes pour tes transactions. Tape *126*6# ou télécharge la nouvelle MoMo App ici  link.mtn.cm/NewMoMoAppRef.",
+    { sender: 'MTN MoMo', receivedAt: new Date('2026-12-04T09:02:55+01:00') }
+  );
+  assert.equal(result?.eventType, 'payment');
+  assert.equal(result?.amount, 500);
+  assert.equal(result?.feeAmount, 0);
+  assert.equal(result?.counterparty, 'MTNC BUNDLES FORFAITS');
+  assert.equal(Object.hasOwn(result || {}, 'balance'), false);
+});
+
+test('reconnaît un paiement marchand MTN finalisé avec numéro du bénéficiaire entre parenthèses', () => {
+  const result = parseMobileMoneySms(
+    "Votre paiement de 3700 XAF a NEERO  CAISSE (237682998211) a ete finalise a 2026-12-02 12:21:15. Message : . Votre nouveau solde : 33838 XAF. Les frais s'elevaient a 0 XAF. Le montant faisait l'objet d'une reduction de 0 XAF et de coupons d'une valeur de . Identifiant de transaction financiere : 20031311510. ID de transaction externe : -. }. C'est la Rentrée...MoMo Te Gère ! Pour toute transactions d'au moins 5 237 F , tente de gagner chaque jour: Un Laptop + 50 000 F + une Home Box. Tape *126*6# ou télécharge la New MoMo App : link.mtn.cm/NewMoMoAppRef. Infos : 8787 | WhatsApp 650 528 787.",
+    { sender: 'MTN MoMo', receivedAt: new Date('2026-12-02T12:21:15+01:00') }
+  );
+  assert.equal(result?.eventType, 'payment');
+  assert.equal(result?.amount, 3700);
+  assert.equal(result?.feeAmount, 0);
+  assert.equal(result?.counterparty, 'NEERO  CAISSE');
+});
+
+test('reconnaît une réception MTN au milieu du SMS et extrait l’expéditeur', () => {
+  const result = parseMobileMoneySms(
+    "Vous avez reçu 5540 XAF de MANSAR CAMEROUN SARL (237652455154) sur votre compte mobile money à 2026-12-01 20:05:03. Message de l'expéditeur: Vous avez reçu un dépôt de SOLFI. Votre nouveau solde: 37538 XAF. FRAIS: FCFA 0. Financial Transaction Id: 20022699955.",
+    { sender: 'MTN MoMo', receivedAt: new Date('2026-12-01T20:05:03+01:00') }
+  );
+  assert.equal(result?.eventType, 'receive');
+  assert.equal(result?.direction, 'income');
+  assert.equal(result?.amount, 5540);
+  assert.equal(result?.feeAmount, 0);
+  assert.equal(result?.counterparty, 'MANSAR CAMEROUN SARL');
+  assert.equal(Object.hasOwn(result || {}, 'balance'), false);
+});
+
+test('un montant publicitaire seul ne devient jamais le montant de transaction', () => {
+  const result = parseMobileMoneySms(
+    "MTN MoMo : Fais une transaction MoMo d'au moins 5 237 F et tente de gagner 25 000 F de bons d'achat. Bonus data et cadeaux à gagner chaque jour.",
+    { sender: 'MTN MoMo', receivedAt }
+  );
+  assert.equal(result, null);
+});
+
+test('extrait les frais avec décimales sans les ajouter au montant principal', () => {
+  const result = parseMobileMoneySms(
+    "Orange Money : Transfert effectué de 2 500 FCFA. Frais : 14.1 FCFA. Nouveau solde : 1 046.62 FCFA.",
+    { sender: 'OrangeMoney', receivedAt }
+  );
+  assert.equal(result?.amount, 2500);
+  assert.equal(result?.feeAmount, 14.1);
+  assert.equal(Object.hasOwn(result || {}, 'balance'), false);
 });

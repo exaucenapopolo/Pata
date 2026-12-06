@@ -12,10 +12,6 @@ import java.util.regex.Pattern;
 /** Parse les confirmations MTN MoMo et Orange Money sans conserver le SMS brut. */
 public final class PataMobileMoneyParser {
     private static final String CURRENCY = "(?:FCFA|F\\s*\\.?\\s*CFA|XAF|CFA|F)";
-    private static final Pattern PROMOTIONAL = Pattern.compile(
-        "\\b(?:a\\s+gagner|gagnez|gagner|remporter|remportez|cadeau|cadeaux|concours|tirage\\s+au\\s+sort|promotion|promo|participez|bonus|recompense|recompenses|lots?|fetes|fin\\s+d[' ]annee|noel|chance\\s+de\\s+gagner)\\b",
-        Pattern.CASE_INSENSITIVE
-    );
     private static final Pattern FAILURE = Pattern.compile(
         "(\\bechec\\b|\\bfailed\\b|\\brefuse\\b|\\bannule\\b|not completed|transaction rejetee|operation non aboutie)",
         Pattern.CASE_INSENSITIVE
@@ -39,8 +35,6 @@ public final class PataMobileMoneyParser {
         if (provider == null || event == null || !hasCompletedTransactionEvidence(normalized, event)) return null;
 
         String transactionId = detectTransactionId(body);
-        if (PROMOTIONAL.matcher(normalized).find() && transactionId == null) return null;
-
         Integer amount = detectAmount(normalized);
         if (amount == null) return null;
 
@@ -63,6 +57,8 @@ public final class PataMobileMoneyParser {
             result.put("eventType", event);
             result.put("direction", "receive".equals(event) ? "income" : "withdrawal".equals(event) ? "withdrawal" : "expense");
             result.put("amount", amount);
+            Double feeAmount = detectFeeAmount(normalized);
+            if (feeAmount != null) result.put("feeAmount", feeAmount);
             result.put("date", String.format(Locale.ROOT, "%04d-%02d-%02d",
                 calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH) + 1, calendar.get(Calendar.DAY_OF_MONTH)));
             result.put("time", String.format(Locale.ROOT, "%02d:%02d",
@@ -71,8 +67,6 @@ public final class PataMobileMoneyParser {
             if (counterparty != null) result.put("counterparty", counterparty);
             String suggestedCategoryId = detectSuggestedCategory(normalized, event);
             if (suggestedCategoryId != null) result.put("suggestedCategoryId", suggestedCategoryId);
-            Integer balance = detectBalance(normalized);
-            if (balance != null) result.put("balance", balance);
             return result;
         } catch (Exception error) {
             return null;
@@ -83,12 +77,15 @@ public final class PataMobileMoneyParser {
         if (source.matches("(?s).*(orange\\s*(money|cash)|orange\\s*cm|omcm|orange-money|\\bom\\b).*")
             || sender.equals("om") || sender.contains("orange")) return "orange_money";
         if (source.matches("(?s).*(\\bmtn\\b|momo|mobile\\s*money|yello\\s*money|yel'lo).*")
-            || (source.matches("(?s).*fapshi\\s*inc.*") && source.matches("(?s).*compte d'argent mobile.*"))) return "mtn_momo";
+            || (source.matches("(?s).*fapshi\\s*inc.*") && source.matches("(?s).*compte d'argent mobile.*"))
+            || ((source.matches("(?s).*identifiant de transaction financiere.*") || source.matches("(?s).*financial transaction id.*")) && source.matches("(?s).*\\bxaf\\b.*"))) return "mtn_momo";
         return null;
     }
 
+
     private static String detectEvent(String text) {
         if (Pattern.compile("\\b(retrait|retirer|withdrawal|withdrawn|withdraw|cash\\s*out|cashout)\\b").matcher(text).find()) return "withdrawal";
+        if (Pattern.compile("(bundles[_\\s-]*forfaits|mtn[_\\s-]*bundles|mtnc\\s+bundles)").matcher(text).find()) return "payment";
         if (Pattern.compile("(paiement|payment|marchand|merchant|achat\\s+(reussi|effectue)|recharge|airtime|top.?up|achat\\s+(?:de\\s+)?credit|bill\\s+paid|facture\\s+payee)").matcher(text).find()) return "payment";
         if (Pattern.compile("(vous\\s+(avez\\s+recu|venez\\s+de\\s+recevoir)|transfert\\s+recu|recu\\s+de|reception\\s+de|compte.{0,25}credite|credit.{0,20}compte|depot\\s+(recu|effectue|confirme)|cash\\s*in|cashin|received|credited|incoming\\s+transfer)").matcher(text).find()) return "receive";
         if (Pattern.compile("(vous\\s+avez\\s+envoye|transfert\\s+(?:de.{0,100}vers|de\\s+[0-9][0-9\\s.,]*\\s*(?:fcfa|xaf|cfa|f)\\s+effectue|effectue|envoye|confirme)|effectue\\s+(un\\s+)?transfert|envoye\\s+(a|au|vers)|compte.{0,25}debite|debite.{0,20}compte|debit|debited|sent\\s+to|paid\\s+to|you\\s+sent|outgoing\\s+transfer|transaction\\s+de.{0,80}effectuee?\\s+par)").matcher(text).find()) return "send";
@@ -105,7 +102,7 @@ public final class PataMobileMoneyParser {
                 .matcher(text).find();
         }
         if ("payment".equals(event)) {
-            return Pattern.compile("\\bpaiement.{0,100}\\b(?:reussi|effectue|confirme)\\b|\\b(?:payment|bill\\s+payment).{0,100}\\b(?:successful|completed|succeeded|paid)\\b|\\b(?:achat|purchase).{0,80}\\b(?:reussi|effectue|successful|completed)\\b|\\bvotre\\s+paiement.{0,100}\\ba\\s+ete\\s+effectue\\b|\\bbill\\s+paid\\b")
+            return Pattern.compile("\\bpaiement.{0,120}\\b(?:reussi|effectue|confirme|finalise|termine)\\b|\\b(?:payment|bill\\s+payment).{0,120}\\b(?:successful|completed|succeeded|paid)\\b|\\b(?:achat|purchase).{0,80}\\b(?:reussi|effectue|successful|completed)\\b|\\bvotre\\s+paiement.{0,120}\\ba\\s+ete\\s+(?:effectue|finalise)\\b|\\bbill\\s+paid\\b|\\btransaction.{0,160}\\b(?:effectuee?\\s+par.{0,120})?(?:terminee?\\s+avec\\s+succes|completed|successfully)\\b")
                 .matcher(text).find();
         }
         if ("withdrawal".equals(event)) {
@@ -136,51 +133,64 @@ public final class PataMobileMoneyParser {
 
     private static Integer detectAmount(String text) {
         String number = "([0-9]+(?:(?:[\\s\\u00a0][0-9]{3})|(?:[.,][0-9]{3}))*(?:[.,]00)?)";
-        String withoutBalance = text.replaceAll(
-            "(your\\s+new\\s+balance|nouveau\\s+solde|solde)(\\s+disponible)?(\\s+(est|is))?(\\s+de)?\\s*[:\\-]?\\s*(?:" + CURRENCY + "\\s*)?" + number + "\\s*(?:" + CURRENCY + ")?", " "
-        );
         Pattern[] authoritative = new Pattern[] {
-            Pattern.compile("\\b(?:une\\s+)?transaction\\s+de\\s+" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("\\bmontant\\s+(?:(?:de\\s+)?(?:la\\s+)?)?transaction\\s*[:#\\-]?\\s*" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("\\b(?:votre\\s+)?paiement\\s+(?:de\\s+)?" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("\\b(?:you\\s+have\\s+withdrawn|withdrawn|withdrawal(?:\\s+(?:of|de))?|withdraw|retrait(?:\\s+(?:reussi|effectue))?|vous\\s+avez\\s+(?:recu|envoye)|recu|envoye)\\s+(?:de\\s+)?" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE)
+            Pattern.compile("\\b(?:transfert|transfer)\\s+(?:(?:effectue|effectued)\\s+)?(?:de|of)\\s+" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\b(?:une\\s+)?transaction\\s+(?:de|of)\\s+" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bmontant\\s+(?:(?:de\\s+)?(?:la\\s+)?transaction)\\s*[:#\\-]?\\s*" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\b(?:votre\\s+)?paiement\\s+(?:de\\s+)?"+ number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\b(?:you\\s+have\\s+withdrawn|withdrawn|withdrawal(?:\\s+(?:of|de))?|withdraw|retrait(?:\\s+(?:reussi|effectue))?|vous\\s+avez\\s+(?:recu|envoye)|recu|received)\\s+(?:de\\s+)?"+ number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\b(?:depot|deposit)\\s+(?:de\\s+)?"+ number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE)
         };
         for (Pattern pattern : authoritative) {
-            Integer amount = firstPositiveAmount(withoutBalance, pattern, 1);
+            Integer amount = firstPositiveAmount(text, pattern, 1);
             if (amount != null) return amount;
         }
         Pattern labeled = Pattern.compile(
-            "\\b(?:montant|amount|somme|paiement|payment)\\s*(?:[:#\\-])?\\s*(?:de\\s+)?" + number + "\\s*(?:" + CURRENCY + ")\\b",
+            "\\b(?:montant(?:\\s+(?:de\\s+)?(?:la\\s+)?transaction)?|amount(?:\\s+(?:of\\s+)?(?:the\\s+)?transaction)?|somme|paiement|payment|prix|price)\\s*(?:[:#\\-])?\\s*(?:de\\s+)?"
+                + number + "\\s*(?:" + CURRENCY + ")\\b",
             Pattern.CASE_INSENSITIVE
         );
-        Integer labeledAmount = firstPositiveAmount(withoutBalance, labeled, 1);
+        Integer labeledAmount = firstPositiveAmount(text, labeled, 1);
         if (labeledAmount != null) return labeledAmount;
-        Pattern currencyLast = Pattern.compile(number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE);
-        Matcher matcher = currencyLast.matcher(withoutBalance);
-        while (matcher.find()) {
-            String context = withoutBalance.substring(Math.max(0, matcher.start() - 55), matcher.start());
-            if (Pattern.compile("(frais|fees?|remise|reduction|commission|recompense|reward|discount|bonus|solde|balance)").matcher(context).find()) continue;
-            Integer amount = parseMoney(matcher.group(1));
-            if (amount != null) return amount;
-        }
-        Pattern currencyFirst = Pattern.compile("(?:" + CURRENCY + ")\\s*[:#\\-]?\\s*" + number, Pattern.CASE_INSENSITIVE);
-        matcher = currencyFirst.matcher(withoutBalance);
-        while (matcher.find()) {
-            String context = withoutBalance.substring(Math.max(0, matcher.start() - 55), matcher.start());
-            if (Pattern.compile("(frais|fees?|remise|reduction|commission|recompense|reward|discount|bonus|solde|balance)").matcher(context).find()) continue;
-            Integer amount = parseMoney(matcher.group(1));
-            if (amount != null) return amount;
+        Pattern creditedCurrencyFirst = Pattern.compile(
+            "\\b(?:compte|account).{0,35}\\b(?:credite|credited)\\s+(?:de\\s+)?(?:"
+                + CURRENCY + ")\\s*" + number + "\\b",
+            Pattern.CASE_INSENSITIVE
+        );
+        return firstPositiveAmount(text, creditedCurrencyFirst, 1);
+    }
+
+    private static Double detectFeeAmount(String text) {
+        String number = "([0-9]+(?:(?:[\\s\\u00a0][0-9]{3})|(?:[.,][0-9]{3}))*(?:[.,][0-9]{1,2})?)";
+        Pattern[] patterns = new Pattern[] {
+            Pattern.compile("\\b(?:les\\s+)?frais\\s+s'elevaient\\s+a\\s+(?:" + CURRENCY + "\\s*)?" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\b(?:les\\s+)?frais\\s*[:#\\-]?\\s*(?:" + CURRENCY + "\\s*)?" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bfees?\\s*(?:amounted\\s+to\\s*)?(?:" + CURRENCY + "\\s*)?" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE)
+        };
+        for (Pattern pattern : patterns) {
+            Matcher matcher = pattern.matcher(text);
+            if (matcher.find()) {
+                Double value = parseFeeValue(matcher.group(1));
+                if (value != null) return value;
+            }
         }
         return null;
     }
 
-    private static Integer detectBalance(String text) {
-        Matcher matcher = Pattern.compile(
-            "(?:your\\s+new\\s+balance|(?:nouveau\\s+)?solde(?:\\s+disponible)?)(?:\\s+(?:est|is))?(?:\\s+de)?\\s*[:\\-]?\\s*([0-9][0-9\\s.,']{0,22})\\s*(?:" + CURRENCY + ")",
-            Pattern.CASE_INSENSITIVE
-        ).matcher(text);
-        return matcher.find() ? parseMoney(matcher.group(1)) : null;
+    private static Double parseFeeValue(String value) {
+        if (value == null) return null;
+        String compact = value.replaceAll("[\\s\\u00a0']", "");
+        if (compact.isEmpty()) return null;
+        if (compact.matches("[0-9]{1,3}(?:[.,][0-9]{3})+")) compact = compact.replaceAll("[.,]", "");
+        else if (compact.matches("[0-9]+[.,][0-9]{1,2}")) compact = compact.replace(',', '.');
+        else if (compact.matches(".*[.,].*")) return null;
+        try {
+            double amount = Double.parseDouble(compact);
+            return Double.isFinite(amount) && amount >= 0 && amount <= 1000000000d
+                ? Math.round(amount * 100d) / 100d : null;
+        } catch (Exception error) { return null; }
     }
+
 
     private static Integer parseMoney(String value) {
         if (value == null) return null;
@@ -225,14 +235,14 @@ public final class PataMobileMoneyParser {
 
     private static String detectCounterparty(String text) {
         Pattern[] patterns = new Pattern[] {
-            Pattern.compile("(?:paiement\\s*(?:reussi|effectue)|payment\\s*(?:successful|completed))[.!,:-]\\s*([\\p{L}][\\p{L}'’ .-]{1,50})[.!,:-]\\s*(?:montant|transaction|somme)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(?:paiement\\s*(?:reussi|effectue|finalise)|payment\\s*(?:successful|completed))[.!,:-]\\s*([\\p{L}][\\p{L}'’ .-]{1,50})[.!,:-]\\s*(?:montant|transaction|somme)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("(?:paid\\s+to|paye?\\s+(?:a|au)|sent\\s+to)\\s+([\\p{L}][\\p{L}'’ _.-]{1,50}?)(?=\\s+via\\b|[,.;]|$)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("transfert\\s+de\\s+\\d{8,15}\\s+[\\p{L}][\\p{L}'’ .-]{1,40}\\s+vers\\s+\\d{8,15}\\s+([\\p{L}][\\p{L}'’ .-]{1,50}?)(?=\\s+reussi|[,.;]|$)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("depot\\s+effectue\\s+par\\s+\\d{8,15}\\s+([\\p{L}][\\p{L}'’ .-]{1,50}?)(?=\\s+to\\b|[,.;]|$)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("paiement\\s+([\\p{L}][\\p{L}'’ .-]{1,40}?)\\s+reussi\\s+par\\b", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("paiement\\s+de\\s+[0-9][0-9\\s.,]*\\s*(?:fcfa|xaf|cfa)\\s+a\\s+([\\p{L}][\\p{L}'’ .-]{1,40}?)\\s+a\\s+ete\\s+effectue", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("(?:vous\\s+(?:avez\\s+)?recu|recu|received)\\s+[0-9][0-9\\s.,]*\\s*(?:fcfa|xaf|cfa|f)\\s+(?:de|from)\\s+([\\p{L}][\\p{L}'’ .-]{1,50}?)(?=\\s*\\(|[,.;]|$)", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("(?:recu|received)\\s+(?:de|from)\\s+([\\p{L}][\\p{L}'’ .-]{1,50}?)(?=\\s*\\(|[,.;]|$)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("paiement\\s+de\\s+[0-9][0-9\\s.,]*\\s*(?:fcfa|xaf|cfa)\\s+[aà]\\s+([\\p{L}][\\p{L}'’ .-]{1,40}?)(?:\\s*\\([^)]*\\))?\\s+[aà]\\s+et[eé]\\s+(?:effectu[eé]|finalis[eé]|r[eé]ussi)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(?:vous\\s+(?:avez\\s+)?r[eé][cç]u|r[eé][cç]u|received)\\s+[0-9][0-9\\s.,]*\\s*(?:fcfa|xaf|cfa|f)\\s+(?:de|from)\\s+([\\p{L}][\\p{L}'’ .-]{1,50}?)(?=\\s*\\(|[,.;]|$)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(?:r[eé][cç]u|received)\\s+(?:de|from)\\s+([\\p{L}][\\p{L}'’ .-]{1,50}?)(?=\\s*\\(|[,.;]|$)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("effectuee?\\s+par\\s+([\\p{L}][\\p{L}'’ _.-]{1,50}?)(?=\\s*\\(|[,.;]|$)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("transfert\\s+de\\s+[0-9][0-9\\s.,]*\\s*(?:fcfa|xaf|cfa|f)\\s+effectuee?\\s+avec\\s+succes\\s+a\\s+([\\p{L}][\\p{L}'’ .-]{1,50}?)(?=\\s*\\(|[,.;]|$)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("(?:envoye?\\s+(?:a|au|vers)|transfert\\s+vers|sent\\s+to)\\s+([\\p{L}][\\p{L}'’ .-]{1,50}?)(?=[,.;]|$)", Pattern.CASE_INSENSITIVE)

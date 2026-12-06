@@ -167,14 +167,7 @@ export function SmsImportCoordinator() {
     const response = await fetch('/api/sms-import', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
     const result = await response.json().catch(() => ({}));
     if (!response.ok || !result.success) throw new Error(result.error || 'Imports SMS indisponibles.');
-    let hints = {};
-    if (Capacitor.isNativePlatform()) {
-      try {
-        const local = await PataSms.getLocalHints();
-        hints = JSON.parse(local.hintsJson || '{}');
-      } catch { hints = {}; }
-    }
-    const rows = (result.pending || []).map((item) => ({ ...item, ...(hints[item.id] || {}) }));
+    const rows = result.pending || [];
     setPending(rows);
     return rows;
   }, [user]);
@@ -190,6 +183,7 @@ export function SmsImportCoordinator() {
         action: 'stage', source: sourceMode, provider: parsed.provider, transactionHash,
         amount: parsed.amount, eventType: parsed.eventType, direction: parsed.direction,
         date: parsed.date, time: parsed.time, counterparty: parsed.counterparty || null,
+        feeAmount: parsed.feeAmount == null ? null : Number(parsed.feeAmount),
       }),
     });
     const result = await response.json().catch(() => ({}));
@@ -234,13 +228,6 @@ export function SmsImportCoordinator() {
     setPasteError('');
     try {
       const transactionHash = await stageParsed(pastePreview, 'paste');
-      if (Capacitor.isNativePlatform() && (pastePreview.counterparty || pastePreview.balance != null)) {
-        await PataSms.saveLocalHints({
-          transactionHash,
-          counterparty: pastePreview.counterparty || '',
-          balance: pastePreview.balance == null ? null : Number(pastePreview.balance),
-        });
-      }
       const rows = await loadPending();
       const staged = rows.some((row) => row.id === transactionHash);
       setPasteOpen(false);
@@ -276,13 +263,6 @@ export function SmsImportCoordinator() {
         if (parsed) {
           try {
             const transactionHash = await stageParsed(parsed, 'sharesheet');
-            if (parsed.counterparty || parsed.balance != null) {
-              await PataSms.saveLocalHints({
-                transactionHash,
-                counterparty: parsed.counterparty || '',
-                balance: parsed.balance == null ? null : Number(parsed.balance),
-              });
-            }
             await PataSms.clearSharedSms();
             setNotice('SMS partagé analysé sur cet appareil. Vérifie les informations puis confirme l’opération.');
           } catch (error) {
@@ -661,6 +641,7 @@ export function SmsImportCoordinator() {
             <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-800">Transaction reconnue</p>
             <p className="mt-1 text-sm font-semibold text-slate-900">{pastePreview.provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money'} · {pastePreview.eventType === 'receive' ? 'Réception' : pastePreview.eventType === 'send' ? 'Transfert envoyé' : pastePreview.eventType === 'payment' ? 'Paiement' : 'Retrait'}</p>
             <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900">{Number(pastePreview.amount).toLocaleString('fr-FR')} FCFA</p>
+            {pastePreview.feeAmount != null && <p className="mt-1 text-xs font-semibold text-slate-700">Frais opérateur : {Number(pastePreview.feeAmount).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} FCFA</p>}
             <p className="mt-1 text-xs text-slate-600">{pastePreview.date} à {pastePreview.time}{pastePreview.counterparty ? ' · ' + pastePreview.counterparty : ''}</p>
             {pastePreview.eventType === 'withdrawal' && <p className="mt-2 text-[11px] leading-5 text-amber-900">Un retrait sera traité comme un transfert vers les espèces, pas comme une dépense ordinaire.</p>}
           </section>}
@@ -742,7 +723,7 @@ export function SmsImportCoordinator() {
                     <p className="mt-1 text-xl font-bold tracking-tight text-slate-900">{money.format(item.amount)} FCFA</p>
                     <p className="mt-1 text-[10px] text-slate-500">{item.date} à {item.time}</p>
                     {item.counterparty && <p className="mt-1 text-xs font-medium text-slate-700">Contrepartie : {item.counterparty}</p>}
-                    {item.balance != null && <p className="mt-1 text-[10px] text-slate-500">Solde après opération : {money.format(Number(item.balance))} FCFA (visible sur cet appareil uniquement)</p>}
+                    {item.feeAmount != null && <p className="mt-1 text-[10px] font-semibold text-slate-600">Frais opérateur : {Number(item.feeAmount).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} FCFA</p>}
                   </div>
                 </div>
                 {businessScopeAllowed && <section className="mt-3 space-y-2 rounded-xl border border-slate-200 p-3">
