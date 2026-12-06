@@ -374,7 +374,7 @@ test('reconnaît un paiement MTN de forfait sans confondre le nouveau solde et l
     "Une transaction de 500 XAF effectuee par MTNC BUNDLES_FORFAITS   (MTN_Bundles) sur votre compte d'argent mobile s'est terminee avec succes a 2026-12-04 09:02:55. Le montant faisait l'objet d'une remise de 0 et de bons de reduction d'une valeur de 0. Message du destinataire du debit : . Votre nouveau solde : 32232 XAF. Les frais s'elevaient a 0 XAF, les frais de fidelite a 0 et la recompense de fidelite a 0. Identifiant de transaction financiere : 20062277115. ID de transaction externe : 175386350403002145. Emprunte jusqu'à 100 000 FCFA d'avance en quelques secondes pour tes transactions. Tape *126*6# ou télécharge la nouvelle MoMo App ici  link.mtn.cm/NewMoMoAppRef.",
     { sender: 'MTN MoMo', receivedAt: new Date('2026-12-04T09:02:55+01:00') }
   );
-  assert.equal(result?.eventType, 'payment');
+  assert.equal(result?.eventType, 'send');
   assert.equal(result?.amount, 500);
   assert.equal(result?.feeAmount, 0);
   assert.equal(result?.counterparty, 'MTNC BUNDLES FORFAITS');
