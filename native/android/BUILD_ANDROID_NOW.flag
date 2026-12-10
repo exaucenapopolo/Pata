@@ -5,3 +5,5 @@ Désactivation biométrique : empreinte forte ou code de verrouillage Android ob
 Publication demandée : [PUBLISH_ANDROID_RELEASE]
 Tests : vérification serveur du PIN actuel, limitation des tentatives, compilation Next.js, compilation Android et vérification de signature APK.
 Interface : surfaces blanches allégées, fond d’écran visible, thème et polices enregistrés automatiquement.
+
+Relance compilation Android après synchronisation du plugin PataSecurity pour version 1.2.7.
