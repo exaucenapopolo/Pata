@@ -140,9 +140,13 @@ export default function IncomePage() {
   }, []);
 
   useEffect(() => {
-    const isBorrowedIncome = selectedIncome?.flowType === 'debt_borrowed' || selectedIncome?.categoryId === 'debt_borrowed';
-    if (!selectedIncome?.id || selectedIncome.cashPocket || (selectedIncome.neutralFlow && !isBorrowedIncome)) {
-      setIncomeExpenseDetails({ incomeId: selectedIncome?.id || null, loading: false, loadingMore: false, totalSpent: 0, expenseCount: 0, expenses: [], nextCursor: null, error: '' });
+    if (!selectedIncome?.id) {
+      setIncomeExpenseDetails({ incomeId: null, loading: false, loadingMore: false, totalSpent: 0, expenseCount: 0, expenses: [], nextCursor: null, error: '' });
+      return undefined;
+    }
+    const isBorrowedIncome = selectedIncome.flowType === 'debt_borrowed' || selectedIncome.categoryId === 'debt_borrowed';
+    if (selectedIncome.cashPocket || (selectedIncome.neutralFlow && !isBorrowedIncome)) {
+      setIncomeExpenseDetails({ incomeId: selectedIncome.id, loading: false, loadingMore: false, totalSpent: 0, expenseCount: 0, expenses: [], nextCursor: null, error: '' });
       return undefined;
     }
     let active = true;
