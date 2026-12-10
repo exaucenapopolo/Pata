@@ -1602,22 +1602,25 @@ async function handleGoalDirectCheckout(request) {
     const decoded = await authenticate(request);
     const body = await request.json().catch(() => ({}));
     const goalId = String(body.goalId || '').trim();
-    const amount = Math.round(Number(body.amount));
+    const amount = Number(body.amount);
     const countryCode = String(body.countryCode || '').trim().toUpperCase();
     if (!goalId || !Number.isSafeInteger(amount) || amount < 100 || amount > 1000000000) return errorResponse('Montant ou objectif invalide.', 400);
     const goalRef = adminDb.collection('users').doc(decoded.uid).collection('goals').doc(goalId);
     const goalSnap = await goalRef.get();
     if (!goalSnap.exists) return errorResponse('Cette épargne n’existe plus.', 404);
     const fee = calculateServiceFee(amount);
+    const paymentProviderFee = Math.round(amount * 0.03);
+    const pataRevenue = fee - paymentProviderFee;
     const grossAmount = amount + fee;
     if (countryCode !== 'CM') {
       const result = await createAshtechPayment(request, {
         uid: decoded.uid, kind: 'goal', amountXAF: grossAmount,
         countryCode, currency: body.currency, operator: body.operator, phone: body.phone,
-        details: { goalId, creditedAmountXAF: amount, feeXAF: fee },
+        details: { goalId, creditedAmountXAF: amount, feeXAF: fee, paymentProviderFee, pataRevenue },
         onPrepared: async (reference) => adminDb.collection('goalDirectPayments').doc(reference).create({
           reference, transId: reference, userId: decoded.uid, goalId, amount, fee, grossAmount,
-          status: 'PENDING', method: 'mobile_money', createdAt: FieldValue.serverTimestamp(),
+          paymentProviderFee, pataRevenue, status: 'PENDING', method: 'mobile_money',
+          createdAt: FieldValue.serverTimestamp(),
         }),
       });
       return NextResponse.json(result);
@@ -1645,8 +1648,8 @@ async function handleGoalDirectCheckout(request) {
     const checkoutUrl = data.data?.url || data.link || data.url;
     if (!transId || !checkoutUrl) return errorResponse('Le lien de paiement est indisponible.', 502);
     await adminDb.collection('goalDirectPayments').doc(transId).create({
-      transId, userId: decoded.uid, goalId, amount, fee, grossAmount, status: 'PENDING',
-      method: 'fapshi', checkoutUrl, createdAt: FieldValue.serverTimestamp(),
+      transId, userId: decoded.uid, goalId, amount, fee, grossAmount, paymentProviderFee, pataRevenue,
+      status: 'PENDING', method: 'fapshi', checkoutUrl, createdAt: FieldValue.serverTimestamp(),
     });
     return NextResponse.json({ success: true, checkoutUrl, transId, amount, fee, grossAmount });
   } catch (error) { return errorResponse(error.message || 'Impossible de préparer ce versement.', 502); }
