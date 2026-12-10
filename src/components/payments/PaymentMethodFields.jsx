@@ -45,6 +45,7 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
   const [catalog, setCatalog] = useState(catalogCache && catalogOwner === user?.uid ? catalogCache : null);
   const [loading, setLoading] = useState(!catalog);
   const [error, setError] = useState('');
+  const [catalogWarning, setCatalogWarning] = useState('');
   const [selection, setSelection] = useState(value || { countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
 
   useEffect(() => {
@@ -54,6 +55,7 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
       if (!active) return;
       setCatalog(data);
       setError('');
+      setCatalogWarning('');
       const countries = data.countries || [];
       const preferred = countries.find((item) => item.code === selection.countryCode) ||
         countries.find((item) => item.code === 'CM') || countries[0];
@@ -67,7 +69,16 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
         setSelection(next);
         onChange?.(next);
       }
-    }).catch((err) => { if (active) setError(err.message || 'Catalogue de paiement indisponible.'); })
+    }).catch((err) => {
+      if (!active) return;
+      const cameroon = { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'] };
+      setCatalog({ countries: [cameroon], rates: { XAF: 1 } });
+      setError('');
+      setCatalogWarning('Le catalogue international est momentanément indisponible. Le paiement au Cameroun reste disponible.');
+      const next = { ...selection, countryCode: 'CM', currency: 'XAF', operator: ['MTN Mobile Money', 'Orange Money'].includes(selection.operator) ? selection.operator : 'MTN Mobile Money' };
+      setSelection(next);
+      onChange?.(next);
+    })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [user]);
@@ -92,6 +103,7 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
         <h3 className="text-xs font-bold text-slate-800">{title}</h3>
         <p className="mt-1 text-[11px] leading-4 text-slate-500">Sélectionne d’abord ton pays. Les moyens disponibles et la devise sont chargés automatiquement.</p>
       </div>
+      {catalogWarning && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-4 text-amber-800">{catalogWarning}</p>}
       {loading ? <p className="text-xs text-slate-500">Chargement des pays et des moyens de paiement…</p> : error ? (
         <p role="alert" className="text-xs text-red-600">{error}</p>
       ) : (

@@ -5,6 +5,7 @@ import { ArrowLeft, Check, CheckCheck, FileText, Loader2, MoreVertical, Papercli
 import { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { SUPPORT_ATTACHMENT_MAX_BYTES, SUPPORT_ATTACHMENT_MAX_COUNT } from '@/lib/support/policy.mjs';
 import { getSupportAgent, SUPPORT_AGENTS, SUPPORT_WALLPAPERS } from '@/lib/support/agents.mjs';
+import { reformulateSupportMessage, SUPPORT_REWRITE_OPTIONS } from '@/lib/support/localRewriter.mjs';
 
 const formatTime = (value) => {
   if (!value) return '';
@@ -74,6 +75,9 @@ async function uploadSupportFile(file) {
 export function SupportThread({ user, conversationId = '', conversation = null, targetUser = null, supportAgentId = '', adminMode = false, adminFullscreen = false, adminHeaderAddon = null, apiOverride = null, autoFocusReply = false, onBack = null, onConversationCreated, onConversationUpdated }) {
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState('');
+  const [rewritePreview, setRewritePreview] = useState('');
+  const [rewriteOption, setRewriteOption] = useState('clear');
+  const [rewritePreviewOpen, setRewritePreviewOpen] = useState(false);
   const [attachments, setAttachments] = useState([]);
   const [replyTo, setReplyTo] = useState(null);
   const [messageActionsId, setMessageActionsId] = useState('');
@@ -394,6 +398,23 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
     }
   };
 
+  const createRewritePreview = () => {
+    const next = reformulateSupportMessage(text, rewriteOption);
+    if (!next || next === text.trim()) {
+      setError('Le message est déjà suffisamment clair. Essaie un autre style.');
+      return;
+    }
+    setRewritePreview(next);
+    setRewritePreviewOpen(true);
+  };
+
+  const applyRewritePreview = () => {
+    setText(rewritePreview);
+    setRewritePreview('');
+    setRewritePreviewOpen(false);
+    messageInputRef.current?.focus();
+  };
+
   const send = async (event) => {
     event.preventDefault();
     const cleanText = text.trim();
@@ -608,7 +629,40 @@ export function SupportThread({ user, conversationId = '', conversation = null, 
           <button type="button" onClick={() => setReplyTo(null)} aria-label="Annuler la réponse" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-white"><X size={15}/></button>
         </div>
       )}
+      {rewritePreviewOpen && (
+        <div className="mx-3 mb-2 shrink-0 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-emerald-900">Aperçu modifiable avant l’envoi</p>
+              <p className="mt-0.5 text-[10px] text-emerald-800">Relis et ajuste le texte avant de l’utiliser.</p>
+            </div>
+            <button type="button" onClick={() => setRewritePreviewOpen(false)} aria-label="Fermer l’aperçu" className="flex h-8 w-8 items-center justify-center rounded-full text-emerald-800 hover:bg-emerald-100"><X size={15}/></button>
+          </div>
+          <label className="mt-2 block text-[10px] font-semibold text-emerald-900">
+            Style de reformulation
+            <select value={rewriteOption} onChange={(event) => {
+              setRewriteOption(event.target.value);
+              setRewritePreview(reformulateSupportMessage(text, event.target.value));
+            }} className="mt-1 h-9 w-full rounded-lg border border-emerald-200 bg-white px-2 text-xs text-slate-800">
+              {SUPPORT_REWRITE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <textarea value={rewritePreview} onChange={(event) => setRewritePreview(event.target.value)} maxLength={3000} rows={3}
+            className="mt-2 w-full resize-y rounded-xl border border-emerald-200 bg-white p-3 text-sm leading-5 text-slate-800 outline-none focus:border-emerald-600"/>
+          <div className="mt-2 flex justify-end gap-2">
+            <button type="button" onClick={() => setRewritePreviewOpen(false)} className="rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-white">Annuler</button>
+            <button type="button" onClick={applyRewritePreview} disabled={!rewritePreview.trim()} className="rounded-lg bg-[#075b43] px-3 py-2 text-xs font-bold text-white disabled:opacity-40">Utiliser cette version</button>
+          </div>
+        </div>
+      )}
       <form onSubmit={send} className="pata-chat-composer flex shrink-0 items-end gap-2 border-t border-slate-100 bg-white px-3 py-2.5 sm:px-4">
+        <div className="mb-1 flex shrink-0 flex-col items-center gap-1">
+          <button type="button" onClick={createRewritePreview} disabled={!text.trim() || sending || uploading}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-emerald-800 transition-colors hover:bg-emerald-50 disabled:opacity-35" aria-label="Reformuler le message" title="Reformuler">
+            <span className="text-base font-black">✧</span>
+          </button>
+          <span className="text-[9px] font-semibold text-slate-500">Reformuler</span>
+        </div>
         <input ref={fileRef} type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" onChange={addFiles} className="sr-only"/>
         <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading || attachments.length >= SUPPORT_ATTACHMENT_MAX_COUNT} aria-label="Joindre un fichier" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors active:bg-emerald-50 disabled:opacity-40"><Paperclip size={21}/></button>
         <div className="flex min-w-0 flex-1 items-end rounded-[24px] border border-slate-200 bg-slate-50 px-3 py-1.5 focus-within:border-[#0b5c46] focus-within:bg-white">
