@@ -66,7 +66,9 @@ export function DeviceUnlockSettings() {
           </p>
         </div>
         <button type="button" onClick={toggle} disabled={state.loading || state.saving || !state.available} aria-pressed={state.enabled}
-          className={\`shrink-0 rounded-full px-3.5 py-2 text-[11px] font-bold transition disabled:opacity-50 \${state.enabled ? 'bg-emerald-700 text-white' : 'border border-slate-300 bg-white text-slate-700 dark:border-slate-600 dark:bg-[#18251f] dark:text-slate-200'}\`}>
+          className={state.enabled
+            ? 'shrink-0 rounded-full bg-emerald-700 px-3.5 py-2 text-[11px] font-bold text-white transition disabled:opacity-50'
+            : 'shrink-0 rounded-full border border-slate-300 bg-white px-3.5 py-2 text-[11px] font-bold text-slate-700 transition disabled:opacity-50 dark:border-slate-600 dark:bg-[#18251f] dark:text-slate-200'}>
           {state.saving ? 'Enregistrement…' : state.enabled ? 'Désactiver' : 'Activer'}
         </button>
       </div>
