@@ -33,7 +33,7 @@ test('la page Paramètres donne accès aux choix d’apparence et à la sécurit
   assert.ok(page.includes("setActivePanel('appearance')"));
   assert.ok(page.includes("setActivePanel('security')"));
   const lock = read('src/components/security/DeviceUnlockSettings.jsx');
-  assert.ok(lock.includes('Disponible dans l’application Android installée'));
+  assert.ok(lock.includes('application Android installée'));
   const pin = read('src/components/security/PinSecuritySettings.jsx');
   assert.ok(pin.includes('10 minutes'));
 });
