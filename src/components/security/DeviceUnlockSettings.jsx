@@ -73,7 +73,7 @@ export function DeviceUnlockSettings() {
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Déverrouillage avec le téléphone</h3>
           <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
-            Utilise l’empreinte digitale ou le verrouillage sécurisé de ton Android. Pata le redemandera après 10 minutes passées en arrière-plan.
+            Utilise l’empreinte digitale ou le verrouillage sécurisé de ton Android. Pour désactiver cette protection, Android te demandera de confirmer avec ton empreinte ou le code de ton téléphone. Pata la redemandera après 10 minutes en arrière-plan.
           </p>
         </div>
       </div>
@@ -94,7 +94,7 @@ export function DeviceUnlockSettings() {
       {state.enabled && (
         <p className="mt-3 flex items-start gap-2 text-[11px] leading-5 text-emerald-800 dark:text-emerald-300">
           <ShieldCheck size={14} className="mt-0.5 shrink-0"/>
-          <span>Ce mode remplace la saisie du PIN à l’ouverture après délai. Ton PIN reste enregistré et tu pourras le réutiliser en désactivant cette protection.</span>
+          <span>Ce mode remplace la saisie du PIN à l’ouverture après délai. Pour le désactiver, confirme avec ton empreinte ou le code écran Android. Ton PIN reste conservé séparément.</span>
         </p>
       )}
       {!state.available && !state.loading && (

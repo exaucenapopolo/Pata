@@ -2555,6 +2555,52 @@ async function handlePinSet(request) {
   }
 }
 
+async function handlePinDisable(request) {
+  try {
+    const { uid } = await authenticate(request);
+    const body = await request.json();
+    const currentPin = String(body.currentPin || '');
+    if (!/^\d{4}$/.test(currentPin)) {
+      return errorResponse('Saisis les 4 chiffres de ton code PIN actuel pour confirmer la désactivation.', 400);
+    }
+
+    const userRef = adminDb.collection('users').doc(uid);
+    const ref = userRef.collection('private_security').doc('pin');
+    const snap = await ref.get();
+    const current = snap.exists ? snap.data() : {};
+    if (!current.hash || !current.salt) {
+      await userRef.set({ pinEnabled: false }, { merge: true });
+      return NextResponse.json({ success: true, enabled: false });
+    }
+
+    const now = Date.now();
+    if (Number(current.lockedUntil || 0) > now) {
+      return errorResponse('Trop de tentatives. Attends la fin du verrouillage ou utilise la réinitialisation par e-mail.', 429);
+    }
+    if (!checkPinHash(currentPin, current)) {
+      const attempts = (Number(current.failedAttempts) || 0) + 1;
+      const lockedUntil = attempts >= 5 ? now + 5 * 60 * 1000 : null;
+      await ref.set({
+        failedAttempts: attempts >= 5 ? 0 : attempts,
+        lockedUntil,
+        lastFailedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return errorResponse(
+        lockedUntil
+          ? 'Trop de tentatives. La vérification est bloquée pendant 5 minutes.'
+          : 'Le code PIN est incorrect. La protection reste activée.',
+        401
+      );
+    }
+
+    await ref.delete();
+    await userRef.set({ pinEnabled: false }, { merge: true });
+    return NextResponse.json({ success: true, enabled: false });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de désactiver le code PIN.', 500);
+  }
+}
+
 async function handlePinVerify(request) {
   try {
     const { uid } = await authenticate(request);
@@ -13769,6 +13815,7 @@ const ROUTES = {
   'security/devices/logout': { POST: handleDeviceSessionLogout },
   'security/pin/status': { GET: handlePinStatus },
   'security/pin/set': { POST: handlePinSet },
+  'security/pin/disable': { POST: handlePinDisable },
   'security/pin/verify': { POST: handlePinVerify },
   'security/pin/reset/request': { POST: handlePinResetRequest },
   'security/pin/reset/confirm': { POST: handlePinResetConfirm },
