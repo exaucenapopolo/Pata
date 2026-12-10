@@ -27,6 +27,7 @@ import { SmsImportSettings } from '@/components/SmsImportSettings';
 import { PataQuickCapture } from '@/lib/quickCapture/nativePlugin';
 import { QuickCaptureSettings } from '@/components/QuickCaptureSettings';
 import { ProfilePhotoEditor } from '@/components/profile/ProfilePhotoEditor';
+import { AppearanceSettings } from '@/components/AppearanceSettings';
 import { useLanguage } from '@/context/LanguageContext';
 import { NextBestActionPreferences } from '@/components/NextBestAction';
 import { translateText } from '@/lib/i18n/translations';
@@ -259,7 +260,7 @@ export default function SettingsPage() {
       <section className="space-y-2.5">
         <h2 className="px-1 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">Sécurité et notifications</h2>
         <div className="pata-surface-card overflow-hidden rounded-2xl border border-slate-200 bg-white divide-y divide-slate-100">
-          <SettingRow icon={LockKeyhole} title="Code secret" description="Verrouille l’accès à ton espace personnel" value="PIN à 4 chiffres" tourTarget="pin-security-settings" onClick={() => setActivePanel('security')} />
+          <SettingRow icon={LockKeyhole} title="Verrouillage de l’application" description="Code secret, biométrie Android et protection automatique" value="PIN · 10 min" tourTarget="pin-security-settings" onClick={() => setActivePanel('security')} />
           <SettingRow icon={KeyRound} title="Mot de passe" description={user?.providerData?.some((provider) => provider.providerId === 'password') ? "Modifier ou réinitialiser ton mot de passe" : "Ajouter un mot de passe à ton compte"} onClick={() => setActivePanel('password')} />
           <SettingRow icon={Smartphone} title="Appareils connectés" description="Consulte et déconnecte les appareils qui utilisent ton compte" onClick={() => setActivePanel('devices')} />
           <SettingRow icon={Bell} title="Notifications" description="Alertes et rappels sur cet appareil" tourTarget="notifications-settings" onClick={() => setActivePanel('notifications')} />
@@ -402,21 +403,12 @@ export default function SettingsPage() {
         )}
 
         {activePanel === 'appearance' && (
-          <div className="space-y-4">
-            <p className="text-xs leading-5 text-slate-500">Le thème choisi s’applique à toutes les pages de l’application, aux menus, aux tableaux et aux fenêtres.</p>
-            <div className="grid grid-cols-2 gap-3">
-              <button type="button" onClick={() => changeTheme('light')} className={`rounded-2xl border p-3 text-left transition ${theme === 'light' ? 'border-brand-500 bg-brand-50' : 'border-slate-200 bg-white'}`}>
-                <span className="mb-3 block h-16 rounded-xl border border-slate-200 bg-white p-2"><span className="block h-2 w-9 rounded bg-emerald-600"/><span className="mt-2 block h-2 w-full rounded bg-slate-100"/><span className="mt-1 block h-2 w-3/4 rounded bg-slate-100"/></span>
-                <span className="text-sm font-semibold text-slate-800">Mode clair</span><span className="mt-1 block text-[10px] text-slate-500">Fond clair, surfaces blanches</span>
-              </button>
-              <button type="button" onClick={() => changeTheme('dark')} className={`rounded-2xl border p-3 text-left transition ${theme === 'dark' ? 'border-brand-500 bg-brand-50' : 'border-slate-200 bg-white'}`}>
-                <span className="mb-3 block h-16 rounded-xl border border-slate-700 bg-[#17251e] p-2"><span className="block h-2 w-9 rounded bg-emerald-400"/><span className="mt-2 block h-2 w-full rounded bg-slate-700"/><span className="mt-1 block h-2 w-3/4 rounded bg-slate-700"/></span>
-                <span className="text-sm font-semibold text-slate-800">Mode sombre</span><span className="mt-1 block text-[10px] text-slate-500">Contraste doux, fonds profonds</span>
-              </button>
-            </div>
-            {saving && <p className="text-xs text-slate-500">Enregistrement du thème…</p>}
-            {saved && <p className="text-xs font-semibold text-emerald-700">Préférence enregistrée.</p>}
-          </div>
+          <AppearanceSettings
+            profile={profile}
+            theme={theme}
+            onThemeChange={changeTheme}
+            save={save}
+          />
         )}
 
         {activePanel === 'exports' && (

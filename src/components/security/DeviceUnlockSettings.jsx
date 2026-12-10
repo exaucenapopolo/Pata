@@ -43,7 +43,26 @@ export function DeviceUnlockSettings() {
     }
   };
 
-  if (Capacitor.getPlatform() !== 'android') return null;
+  if (Capacitor.getPlatform() !== 'android') {
+    return (
+      <section className="rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="flex items-start gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#edf5f0] text-[#0b5c46]">
+            <Fingerprint size={20}/>
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-bold text-slate-900">Verrouillage biométrique</h3>
+            <p className="mt-1 text-xs leading-5 text-slate-500">
+              L’empreinte digitale et le code de verrouillage du téléphone sont disponibles dans l’application Android installée. Sur le site et la PWA, le code secret à 4 chiffres ci-dessous protège ton espace et se redemande après 10 minutes en arrière-plan.
+            </p>
+            <a href="/telecharger" className="mt-3 inline-flex min-h-9 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50">
+              Découvrir l’application Android
+            </a>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4">

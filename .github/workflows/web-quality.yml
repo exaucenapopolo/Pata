@@ -40,6 +40,8 @@ jobs:
         run: npm run test:budget-spend-summary
       - name: Installer les dépendances
         run: npm install --no-audit --no-fund
+      - name: Vérifier les fonds d’écran, les polices et les verrouillages
+        run: node --test tests/appearanceSettings.test.mjs
       - name: Tester les notifications et leurs quotas existants
         run: npm run test:notifications
       - name: Tester les conversations du support, les pièces jointes et les actions de réponse

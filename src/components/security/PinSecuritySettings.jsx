@@ -80,7 +80,7 @@ export function PinSecuritySettings() {
   };
 
   return <section className="rounded-2xl border border-slate-200 bg-white p-4">
-    <div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#edf5f0] text-[#0b5c46] dark:bg-[#173329] dark:text-emerald-300"><LockKeyhole size={19}/></span><div><h3 className="text-sm font-bold text-slate-900">Code secret à 4 chiffres</h3><p className="mt-1 text-xs leading-5 text-slate-500">Protège l’accès à ton espace personnel avec un code à 4 chiffres.</p></div></div>
+    <div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#edf5f0] text-[#0b5c46] dark:bg-[#173329] dark:text-emerald-300"><LockKeyhole size={19}/></span><div><h3 className="text-sm font-bold text-slate-900">Code secret à 4 chiffres</h3><p className="mt-1 text-xs leading-5 text-slate-500">Protège l’accès à ton espace avec un code à 4 chiffres. Pata le redemande après 10 minutes passées en arrière-plan.</p></div></div>
     {loading ? <p className="mt-4 text-xs text-slate-400">Vérification…</p> : <>
       <p className="mt-3 flex items-center gap-2 text-xs font-semibold">{enabled?<><ShieldCheck size={15} className="text-emerald-700"/> Protection activée</>:<span className="text-slate-500">Aucun code secret configuré</span>}</p>
       <form onSubmit={resetSent?confirmReset:savePin} className="mt-4 space-y-3">
