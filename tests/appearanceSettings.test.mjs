@@ -37,3 +37,14 @@ test('la page Paramètres donne accès aux choix d’apparence et à la sécurit
   const pin = read('src/components/security/PinSecuritySettings.jsx');
   assert.ok(pin.includes('10 minutes'));
 });
+
+test('Firestore autorise uniquement les valeurs prévues pour le fond et la police', () => {
+  const rules = read('firestore.rules');
+  assert.ok(rules.includes("'theme', 'backgroundStyle', 'fontStyle'"));
+  for (const option of ['sage', 'paper', 'mist', 'grid', 'dots', 'lavender']) {
+    assert.ok(rules.includes("'" + option + "'"), 'fond absent des règles : ' + option);
+  }
+  for (const option of ['inter', 'dm-sans', 'manrope', 'nunito', 'lato', 'source-sans', 'caveat']) {
+    assert.ok(rules.includes("'" + option + "'"), 'police absente des règles : ' + option);
+  }
+});

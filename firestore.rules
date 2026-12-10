@@ -13,13 +13,30 @@ service cloud.firestore {
       allow create: if owner(userId)
         && request.resource.data.keys().hasOnly([
           'email', 'displayName', 'currency', 'currencyRates',
-          'currencyRateUpdatedAt', 'createdAt'
-        ]);
+          'currencyRateUpdatedAt', 'backgroundStyle', 'fontStyle', 'createdAt'
+        ])
+        && (!('backgroundStyle' in request.resource.data) || (
+          request.resource.data.backgroundStyle is string
+          && request.resource.data.backgroundStyle in ['sage', 'paper', 'mist', 'grid', 'dots', 'lavender']
+        ))
+        && (!('fontStyle' in request.resource.data) || (
+          request.resource.data.fontStyle is string
+          && request.resource.data.fontStyle in ['inter', 'dm-sans', 'manrope', 'nunito', 'lato', 'source-sans', 'caveat']
+        ));
       allow update: if owner(userId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'displayName', 'currency', 'currencyRates', 'currencyRateUpdatedAt',
-          'theme', 'budgetRules', 'photoURL', 'emailRemindersEnabled', 'dailySummaryEmailEnabled', 'updatedAt'
+          'theme', 'backgroundStyle', 'fontStyle', 'budgetRules', 'photoURL',
+          'emailRemindersEnabled', 'dailySummaryEmailEnabled', 'updatedAt'
         ])
+        && (!('backgroundStyle' in request.resource.data) || (
+          request.resource.data.backgroundStyle is string
+          && request.resource.data.backgroundStyle in ['sage', 'paper', 'mist', 'grid', 'dots', 'lavender']
+        ))
+        && (!('fontStyle' in request.resource.data) || (
+          request.resource.data.fontStyle is string
+          && request.resource.data.fontStyle in ['inter', 'dm-sans', 'manrope', 'nunito', 'lato', 'source-sans', 'caveat']
+        ))
         && (!('emailRemindersEnabled' in request.resource.data) || request.resource.data.emailRemindersEnabled is bool)
         && (!('dailySummaryEmailEnabled' in request.resource.data) || request.resource.data.dailySummaryEmailEnabled is bool);
       allow delete: if false;
