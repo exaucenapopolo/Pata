@@ -17,6 +17,8 @@ test('le tableau de bord réutilise le calcul partagé des soldes de la page Rev
   assert.match(dashboard, /globalBalance == null \? '—' : formatCurrency\(globalBalance\)/);
   assert.match(dashboard, /Disponible \(dettes incluses\)/);
   assert.doesNotMatch(dashboard, /formatCurrency\(periodIncomeTotal - periodExpenseTotal\)/);
-  assert.match(dashboard, /grid grid-cols-3 gap-2 border-t border-white\/15 pt-3/);
+  assert.match(dashboard, /grid grid-cols-3 gap-3 border-t border-slate-200\/80 pt-4/);
+  assert.match(dashboard, /bg-white\/80 p-5 text-slate-900/);
+  assert.doesNotMatch(dashboard, /bg-gradient-to-br from-\[#075b43\]/);
   assert.doesNotMatch(dashboard, /Solde actuel/);
 });
