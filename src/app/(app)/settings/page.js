@@ -306,7 +306,7 @@ export default function SettingsPage() {
         referrals: 'Parrainage',
         social: 'Réseaux sociaux',
         legal: 'Confidentialité et documents',
-      }[activePanel] || 'Paramètres'} className="max-w-lg">
+      }[activePanel] || 'Paramètres'} backdropClassName={activePanel === 'appearance' ? 'bg-white/25 backdrop-blur-[1px]' : undefined} className={activePanel === 'appearance' ? 'max-w-2xl border-white/80 bg-white/80 backdrop-blur-xl' : 'max-w-lg'}>
         {activePanel === 'profile' && (
           <form onSubmit={onSave} className="space-y-4">
             <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">

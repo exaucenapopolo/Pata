@@ -521,28 +521,26 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <section className="pata-dashboard-hero relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#075b43] via-[#08674b] to-[#0c8060] p-5 text-white shadow-lg shadow-emerald-950/10 sm:p-7">
-        <div className="pointer-events-none absolute -right-12 -top-16 h-56 w-56 rounded-full border-[28px] border-white/5" />
-        <div className="pointer-events-none absolute -bottom-20 right-24 h-40 w-40 rounded-full border-[20px] border-white/5" />
+      <section className="pata-dashboard-hero relative overflow-hidden rounded-[24px] border border-white/80 bg-white/80 p-5 text-slate-900 shadow-none backdrop-blur-sm sm:p-7">
         <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div><p className="text-xs font-semibold tracking-wide text-emerald-100">TON ESPACE FINANCIER</p><h1 className="mt-2 text-xl font-bold tracking-tight sm:text-2xl">Bonjour {userName}</h1><p className="mt-1 max-w-sm text-xs leading-5 text-emerald-100 sm:text-sm">{hasFinancialActivity ? (isEnglish ? 'Your key financial information, clear and easy to find.' : 'Tes repères financiers importants, faciles à retrouver.') : (isEnglish ? 'Start with one operation. Pata will help you organise the next steps.' : 'Commence par une opération. Pata t’aidera à organiser la suite.')}</p><p className="mt-2 text-[10px] font-medium text-emerald-100">Période comptée : {formatDate(startDate)} → {formatDate(endDate)}</p></div>
+          <div><p className="text-[10px] font-bold tracking-[0.14em] text-brand-700">TON ESPACE FINANCIER</p><h1 className="mt-2 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Bonjour {userName}</h1><p className="mt-1 max-w-sm text-xs leading-5 text-slate-600 sm:text-sm">{hasFinancialActivity ? (isEnglish ? 'Your key financial information, clear and easy to find.' : 'Tes repères financiers importants, faciles à retrouver.') : (isEnglish ? 'Start with one operation. Pata will help you organise the next steps.' : 'Commence par une opération. Pata t’aidera à organiser la suite.')}</p><p className="mt-2 text-[10px] font-medium text-slate-500">Période comptée : {formatDate(startDate)} → {formatDate(endDate)}</p></div>
           <div className="flex flex-wrap items-center gap-2">
             <AssistantShortcut label="Conseil personnalisé" prompt={`Fais un bilan de ma situation financière Pata uniquement pour la période du ${startDate} au ${endDate} inclus. Calcule les revenus et dépenses en ne prenant aucune opération antérieure au ${startDate} ni postérieure au ${endDate}. Explique les points forts, les risques et trois actions prioritaires adaptées à cette période. Ne mélange jamais ce bilan avec les mois précédents et ne modifie aucune donnée.`} promptEn={`Review my Pata financial situation only for the period from ${startDate} through ${endDate}, inclusive. Count no income or expense dated before ${startDate} or after ${endDate}. Explain strengths, risks and three practical priorities for this period. Never mix this with previous months and do not change any data.`} />
-            <Link href="/reports" className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/15">Voir mon bilan <ChevronRight size={14}/></Link>
+            <Link href="/reports" className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50">Voir mon bilan <ChevronRight size={14}/></Link>
           </div>
         </div>
-        <div className="relative mt-4 grid grid-cols-3 gap-2 border-t border-white/15 pt-3">
-          <div className="min-w-0 rounded-xl border border-white/15 bg-white/10 px-2.5 py-2.5 sm:px-3">
-            <p className="truncate text-[10px] font-medium text-emerald-100 sm:text-[11px]">Entrées de la période</p>
-            <p className="mt-1 break-words text-sm font-bold leading-tight tracking-tight sm:text-xl">{formatCurrency(periodIncomeTotal)}</p>
+        <div className="relative mt-5 grid grid-cols-3 gap-3 border-t border-slate-200/80 pt-4">
+          <div className="min-w-0">
+            <p className="truncate text-[10px] font-medium text-slate-500 sm:text-[11px]">Entrées de la période</p>
+            <p className="mt-1 break-words text-sm font-bold leading-tight tracking-tight text-slate-900 sm:text-xl">{formatCurrency(periodIncomeTotal)}</p>
           </div>
-          <div className="min-w-0 rounded-xl border border-white/15 bg-white/10 px-2.5 py-2.5 sm:px-3">
-            <p className="truncate text-[10px] font-medium text-emerald-100 sm:text-[11px]">Sorties de la période</p>
-            <p className="mt-1 break-words text-sm font-bold leading-tight tracking-tight sm:text-xl">{formatCurrency(periodExpenseTotal)}</p>
+          <div className="min-w-0">
+            <p className="truncate text-[10px] font-medium text-slate-500 sm:text-[11px]">Sorties de la période</p>
+            <p className="mt-1 break-words text-sm font-bold leading-tight tracking-tight text-slate-900 sm:text-xl">{formatCurrency(periodExpenseTotal)}</p>
           </div>
-          <div className="min-w-0 rounded-xl border border-white/20 bg-white/15 px-2.5 py-2.5 sm:px-3">
-            <p className="truncate text-[10px] font-semibold text-white sm:text-[11px]">Disponible (dettes incluses)</p>
-            <p className="mt-1 break-words text-sm font-bold leading-tight tracking-tight sm:text-xl">{globalBalance == null ? '—' : formatCurrency(globalBalance)}</p>
+          <div className="min-w-0">
+            <p className="truncate text-[10px] font-medium text-slate-500 sm:text-[11px]">Disponible (dettes incluses)</p>
+            <p className="mt-1 break-words text-sm font-bold leading-tight tracking-tight text-slate-900 sm:text-xl">{globalBalance == null ? '—' : formatCurrency(globalBalance)}</p>
           </div>
         </div>
       </section>

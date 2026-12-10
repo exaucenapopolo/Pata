@@ -1205,3 +1205,22 @@ html.dark .pata-chat-wallpaper[data-wallpaper="growth"] {
   .pata-wallpaper-picker { animation: none !important; }
   .pata-wallpaper-option { transition: none !important; }
 }
+
+
+/* Pata visual balance: white surfaces stay light; the selected canvas remains visible. */
+html:not(.dark) .pata-app-shell::before { opacity: .07; }
+html:not(.dark) .pata-app-shell main .pata-surface-card,
+html:not(.dark) .pata-app-shell main .rounded-2xl.border.bg-white,
+html:not(.dark) .pata-app-shell main .rounded-xl.border.bg-white {
+  background-color: rgba(255,255,255,.76) !important;
+  border-color: rgba(255,255,255,.86) !important;
+  box-shadow: 0 1px 9px rgba(23,44,31,.035) !important;
+}
+html:not(.dark) .pata-app-shell main .bg-brand-50,
+html:not(.dark) .pata-app-shell main .bg-brand-100,
+html:not(.dark) .pata-app-shell main .bg-emerald-50,
+html:not(.dark) .pata-app-shell main .bg-green-50 {
+  background-color: rgba(255,255,255,.72) !important;
+}
+html:not(.dark) .pata-app-shell main .shadow-emerald-950\/10 { box-shadow: none !important; }
+html.dark .pata-app-shell::before { opacity: .045; }

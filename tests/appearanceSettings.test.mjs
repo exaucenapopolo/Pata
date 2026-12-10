@@ -18,13 +18,18 @@ test('les réglages exposent six fonds et sept polices avec aperçu immédiat', 
 
 test('les choix de fond et de police sont persistés dans le profil', () => {
   const component = read('src/components/AppearanceSettings.jsx');
-  assert.ok(component.includes('await save({ backgroundStyle: background, fontStyle: font })'));
+  assert.ok(component.includes("save({ [key]: value })"));
+  assert.ok(component.includes('Enregistrement automatique'));
+  assert.ok(!component.includes('Enregistrer les fonds et la police'));
   assert.ok(component.includes('savedSettingsRef.current = next'));
   const layout = read('src/app/(app)/AppLayoutClient.jsx');
   assert.ok(layout.includes('root.dataset.pataBackground = background'));
   assert.ok(layout.includes('root.dataset.pataFont'));
   const css = read('src/app/globals.css');
   assert.ok(css.includes('html[data-pata-background="lavender"] .pata-app-shell'));
+  const visual = read('src/app/theme-overrides.css');
+  assert.ok(visual.includes('.pata-surface-card'));
+  assert.ok(visual.includes('rgba(255,255,255,.76)'));
 });
 
 test('la page Paramètres donne accès aux choix d’apparence et à la sécurité', () => {

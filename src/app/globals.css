@@ -126,9 +126,14 @@ html.dark .recharts-text { fill: #c8d6cd !important; }
 html.dark .shadow-sm, html.dark .shadow-md, html.dark .shadow-lg, html.dark .shadow-xl,
 html.dark .shadow-2xl { box-shadow: 0 8px 28px rgba(0, 0, 0, .24) !important; }
 html.dark .pata-dashboard-hero {
-  background-image: linear-gradient(135deg, #064b38, #075b43 58%, #0a7656) !important;
+  background-color: #18251f !important;
+  background-image: none !important;
+  border-color: #30443a !important;
+  color: #e6eee9 !important;
 }
-html.dark .pata-dashboard-hero, html.dark .pata-dashboard-hero * { color: #f3faf5; }
+html.dark .pata-dashboard-hero .text-slate-900 { color: #f3f7f4 !important; }
+html.dark .pata-dashboard-hero .text-slate-600,
+html.dark .pata-dashboard-hero .text-slate-500 { color: #afc0b5 !important; }
 html.dark [role="dialog"] { background-color: var(--pata-dark-surface) !important; border-color: var(--pata-dark-border) !important; }
 html.dark .bg-\[\#075b43\], html.dark .bg-\[\#0b5c46\] { background-color: #075b43 !important; }
 html.dark .text-\[\#075b43\], html.dark .text-\[\#0b5c46\] { color: #8ed6b3 !important; }
