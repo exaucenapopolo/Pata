@@ -11,6 +11,7 @@ import { Modal } from '@/components/ui/Modal';
 import { CloudinaryImageField } from '@/components/ui/CloudinaryImageField';
 import { Users, Plus, Copy, RefreshCw, Wallet, CalendarDays, ArrowDownToLine, Clock3, CheckCircle2, AlertCircle, ArrowUp, ArrowDown, PlayCircle, Save, Pin, MessageCircle, Send, Crown, Settings } from 'lucide-react';
 import { enqueueOfflineFinancialOperation, listOfflineFinancialOperations, saveOfflineSnapshot, getOfflineSnapshot } from '@/lib/quickCapture/offlineQueue.mjs';
+import { PaymentMethodFields, continueUnifiedPayment } from '@/components/payments/PaymentMethodFields';
 
 const currency = (value) => new Intl.NumberFormat(getPreferredLocale(), { maximumFractionDigits: 0 }).format(Number(value) || 0) + ' FCFA';
 const today = () => {
@@ -822,9 +823,11 @@ export default function CotisationsPage() {
       const result = await api('cotisations/pay', 'POST', {
         groupId: group.id,
         amount,
+        ...(form.paymentSelection || { countryCode: 'CM', currency: 'XAF' }),
               });
-      setNotice('Paiement créé : ' + currency(result.amount) + ' de cotisation + ' + currency(result.fee) + ' de frais (5 %).');
-      window.location.assign(result.checkoutUrl);
+      await continueUnifiedPayment(user, result);
+      setNotice('Paiement créé : ' + currency(result.amount) + ' de cotisation + ' + currency(result.fee) + ' de frais (5 %). La confirmation sera synchronisée automatiquement.');
+      await load();
     } catch (err) {
       setError(err.message || 'Impossible de préparer ce paiement.');
       setBusy('');
@@ -837,7 +840,7 @@ export default function CotisationsPage() {
     setBusy('verify-' + group.id);
     setError('');
     try {
-      const result = await api('fapshi/status', 'POST', { transId: pending.transId });
+      const result = await api('payments/status', 'POST', { transId: pending.transId, reference: pending.transId });
       setNotice(result.status === 'CONFIRMED' ? 'Ton versement a été confirmé.' : result.status === 'FAILED' ? 'Le paiement a échoué. Tu peux maintenant réessayer.' : 'Le paiement est toujours en attente de confirmation.');
       await load();
     } catch (err) {
@@ -846,6 +849,35 @@ export default function CotisationsPage() {
       setBusy('');
     }
   };
+
+  useEffect(() => {
+    const pending = groups
+      .map((group) => ({ groupId: group.id, transId: group.currentCycle?.pendingPayment?.transId }))
+      .filter((item) => item.transId);
+    if (!user || !pending.length) return undefined;
+    let active = true;
+    const checkPendingPayments = async () => {
+      for (const item of pending) {
+        if (!active) return;
+        try {
+          const result = await api('payments/status', 'POST', { reference: item.transId, transId: item.transId });
+          if (!active) return;
+          if (result.status === 'CONFIRMED') {
+            setNotice('Ton versement de cotisation a été confirmé.');
+            await load(true);
+          } else if (result.status === 'FAILED') {
+            setNotice('Le paiement de cotisation a échoué. Tu peux recommencer.');
+            await load(true);
+          }
+        } catch (verificationError) {
+          console.warn('[PATA COTISATION PAYMENT STATUS]', verificationError?.message || verificationError);
+        }
+      }
+    };
+    void checkPendingPayments();
+    const timer = window.setInterval(checkPendingPayments, 8000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [groups, user, api, load]);
 
   const requestWithdrawal = async (group) => {
     const form = withdrawForms[group.id] || {};
@@ -1258,7 +1290,8 @@ export default function CotisationsPage() {
                     <h4 className="text-sm font-bold text-amber-900">Un paiement est en attente</h4>
                     <p className="mt-1 text-xs leading-5 text-amber-800">Un versement de {currency(cycle.pendingPayment.amount)}{cycle.pendingPayment.penaltyAmount > 0 ? ' + ' + currency(cycle.pendingPayment.penaltyAmount) + ' de majoration' : ''} + {currency(cycle.pendingPayment.fee)} de frais a été initié. Termine le paiement déjà ouvert ; un second versement ne peut pas être lancé tant que celui-ci n’est pas confirmé ou refusé.</p>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <a href={cycle.pendingPayment.checkoutUrl} className="inline-flex h-9 items-center rounded-lg bg-brand-700 px-3 text-xs font-semibold text-white">Reprendre le paiement</a>
+                      {cycle.pendingPayment.checkoutUrl && <a href={cycle.pendingPayment.checkoutUrl} className="inline-flex h-9 items-center rounded-lg bg-brand-700 px-3 text-xs font-semibold text-white">Reprendre le paiement</a>}
+                      {cycle.pendingPayment.ussdCode && <span className="text-xs font-semibold text-amber-800">Code à composer : {cycle.pendingPayment.ussdCode}</span>}
                       <Button size="sm" variant="outline" onClick={() => verifyPendingPayment(group)} disabled={busy === 'verify-' + group.id}>{busy === 'verify-' + group.id ? 'Vérification…' : 'Vérifier le paiement'}</Button>
                     </div>
                   </div>}
@@ -1269,6 +1302,7 @@ export default function CotisationsPage() {
                       <Input label="Montant de ce versement (FCFA)" type="number" min="100" step="100" value={form.amount ?? String(cycle.myRemaining)} onChange={(e) => setPayField(group.id, 'amount', e.target.value)}/>
                       {cycle.lateFeeDue > 0 && <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">Majoration de retard prévue : <strong>{currency(cycle.lateFeeDue)}</strong>. Elle sera ajoutée une seule fois à ta contribution.</div>}
                       <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">Frais de service (5 %) : <strong>{currency(Math.round((Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue) * 0.05))}</strong> · Total à payer : <strong>{currency(Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue + Math.round((Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue) * 0.05))}</strong></div>
+                      <PaymentMethodFields user={user} value={form.paymentSelection || { countryCode: 'CM', currency: 'XAF' }} onChange={(value) => setPayField(group.id, 'paymentSelection', value)} amountXAF={Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue + Math.round((Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue) * 0.05)} disabled={busy === 'pay-' + group.id} />
                       <Button className="w-full" onClick={() => payContribution(group)} disabled={busy === 'pay-' + group.id}><Wallet size={15}/>{busy === 'pay-' + group.id ? 'Préparation…' : 'Effectuer le versement'}</Button>
                     </div>
                   </div>}

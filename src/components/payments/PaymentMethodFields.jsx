@@ -1,0 +1,205 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+
+let catalogCache = null;
+let catalogCacheAt = 0;
+let catalogPromise = null;
+let catalogOwner = null;
+
+async function loadPaymentCatalog(user) {
+  if (!user) throw new Error('Connecte-toi pour choisir un moyen de paiement.');
+  if (catalogCache && catalogOwner === user.uid && Date.now() - catalogCacheAt < 10 * 60 * 1000) return catalogCache;
+  if (catalogPromise && catalogOwner === user.uid) return catalogPromise;
+  catalogOwner = user.uid;
+  catalogPromise = (async () => {
+    const token = await user.getIdToken();
+    const response = await fetch('/api/payments/catalog', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success || !Array.isArray(data.countries)) {
+      throw new Error(data.error || 'Impossible de charger les pays disponibles.');
+    }
+    const catalogCountries = Array.isArray(data.countries) ? data.countries : [];
+    const cameroon = catalogCountries.find((item) => item.code === 'CM') || { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'] };
+    const countries = [cameroon, ...catalogCountries.filter((item) => item.code !== 'CM')];
+    const merged = { ...data, countries };
+    catalogCache = merged;
+    catalogCacheAt = Date.now();
+    return merged;
+  })();
+  try { return await catalogPromise; }
+  finally { catalogPromise = null; }
+}
+
+function localCurrency(value, currency) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '—';
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 0 }).format(Math.round(amount));
+  } catch {
+    return Math.round(amount).toLocaleString() + ' ' + currency;
+  }
+}
+
+export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disabled = false, title = 'Pays et moyen de paiement' }) {
+  const [catalog, setCatalog] = useState(catalogCache && catalogOwner === user?.uid ? catalogCache : null);
+  const [loading, setLoading] = useState(!catalog);
+  const [error, setError] = useState('');
+  const [selection, setSelection] = useState(value || { countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
+
+  useEffect(() => {
+    let active = true;
+    if (!user) { setLoading(false); setError('Connecte-toi pour continuer.'); return undefined; }
+    loadPaymentCatalog(user).then((data) => {
+      if (!active) return;
+      setCatalog(data);
+      setError('');
+      const countries = data.countries || [];
+      const preferred = countries.find((item) => item.code === selection.countryCode) ||
+        countries.find((item) => item.code === 'CM') || countries[0];
+      if (preferred) {
+        const next = {
+          ...selection,
+          countryCode: preferred.code,
+          currency: preferred.currency,
+          operator: preferred.operators.includes(selection.operator) ? selection.operator : (preferred.operators[0] || ''),
+        };
+        setSelection(next);
+        onChange?.(next);
+      }
+    }).catch((err) => { if (active) setError(err.message || 'Catalogue de paiement indisponible.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [user]);
+
+  const countries = catalog?.countries || [];
+  const selectedCountry = useMemo(
+    () => countries.find((item) => item.code === selection.countryCode) || null,
+    [countries, selection.countryCode]
+  );
+  const rate = Number(catalog?.rates?.[selection.currency] || 0);
+  const localAmount = rate > 0 ? Math.round(Number(amountXAF || 0) * rate) : 0;
+
+  const update = (patch) => {
+    const next = { ...selection, ...patch };
+    setSelection(next);
+    onChange?.(next);
+  };
+
+  return (
+    <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <div>
+        <h3 className="text-xs font-bold text-slate-800">{title}</h3>
+        <p className="mt-1 text-[11px] leading-4 text-slate-500">Sélectionne d’abord ton pays. Les moyens disponibles et la devise sont chargés automatiquement.</p>
+      </div>
+      {loading ? <p className="text-xs text-slate-500">Chargement des pays et des moyens de paiement…</p> : error ? (
+        <p role="alert" className="text-xs text-red-600">{error}</p>
+      ) : (
+        <>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block min-w-0">
+              <span className="mb-1 block text-[11px] font-semibold text-slate-600">Pays</span>
+              <select
+                value={selection.countryCode}
+                disabled={disabled || !countries.length}
+                onChange={(event) => {
+                  const country = countries.find((item) => item.code === event.target.value);
+                  if (country) update({ countryCode: country.code, currency: country.currency, operator: country.operators[0] || '' });
+                }}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 disabled:opacity-60"
+              >
+                {countries.map((country) => <option key={country.code} value={country.code}>{country.name}</option>)}
+              </select>
+            </label>
+            <label className="block min-w-0">
+              <span className="mb-1 block text-[11px] font-semibold text-slate-600">Réseau ou moyen disponible</span>
+              <select
+                value={selection.operator}
+                disabled={disabled || !selectedCountry?.operators?.length}
+                onChange={(event) => update({ operator: event.target.value })}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 disabled:opacity-60"
+              >
+                {(selectedCountry?.operators || []).map((operator) => <option key={operator} value={operator}>{operator}</option>)}
+              </select>
+            </label>
+          </div>
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-semibold text-slate-600">Numéro de téléphone</span>
+            <input
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              value={selection.phone || ''}
+              onChange={(event) => update({ phone: event.target.value })}
+              placeholder="Numéro utilisé pour le paiement"
+              disabled={disabled}
+              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-400 disabled:opacity-60"
+            />
+          </label>
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <div>
+              <p className="text-[10px] text-slate-500">Devise du pays</p>
+              <p className="text-xs font-bold text-slate-800">{selection.currency || '—'}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-[10px] text-slate-500">Estimation du total à payer</p>
+              <p className="text-sm font-extrabold text-slate-900">{rate > 0 ? localCurrency(localAmount, selection.currency) : 'Taux indisponible'}</p>
+            </div>
+          </div>
+          <p className="text-[10px] leading-4 text-slate-400">L’estimation est indicative. Le serveur recalcule le montant avec le taux de change en vigueur au moment du paiement.</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+export async function getUnifiedPaymentStatus(user, reference) {
+  if (!user || !reference) throw new Error('Référence de paiement manquante.');
+  const token = await user.getIdToken();
+  const response = await fetch('/api/payments/status', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ reference, transId: reference }),
+    cache: 'no-store',
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de vérifier le paiement.');
+  return result;
+}
+
+export async function continueUnifiedPayment(user, data) {
+  if (!data?.success) throw new Error(data?.error || 'Le paiement n’a pas pu être préparé.');
+  if (data.checkoutUrl) { window.location.assign(data.checkoutUrl); return data; }
+  if (data.waveUrl) { window.location.assign(data.waveUrl); return data; }
+
+  let current = data;
+  if (current.status === 'OTP_REQUIRED') {
+    const instruction = current.ussdCode
+      ? 'Compose ce code sur ton téléphone : ' + current.ussdCode + '\nPuis saisis le code de validation reçu.'
+      : 'Saisis le code de validation reçu sur ton téléphone.';
+    const otp = window.prompt(instruction);
+    if (otp) {
+      const token = await user.getIdToken();
+      const response = await fetch('/api/payments/otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ reference: current.reference, otp: otp.trim() }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.error || 'Le code de validation n’a pas été accepté.');
+      current = result;
+      if (current.waveUrl) { window.location.assign(current.waveUrl); return current; }
+    }
+  }
+  if (current.status === 'PENDING' || current.status === 'OTP_REQUIRED') {
+    const instructions = current.ussdCode
+      ? 'Compose ce code sur ton téléphone : ' + current.ussdCode + '\nPuis confirme le paiement auprès de ton opérateur.'
+      : 'Confirme la demande de paiement sur ton téléphone.';
+    window.alert(instructions + '\n\nPata mettra ton opération à jour après confirmation du prestataire.');
+  } else if (current.status === 'CONFIRMED') {
+    window.alert('Paiement confirmé.');
+  } else if (current.status === 'FAILED') {
+    throw new Error('Le prestataire a refusé le paiement. Aucun solde ni objectif n’a été crédité.');
+  }
+  return current;
+}

@@ -17,6 +17,7 @@ import { PushMessageListener } from '@/components/PushMessageListener';
 import { NotificationOpportunityTrigger } from '@/components/NotificationOpportunityTrigger';
 import { PinGate } from '@/components/security/PinGate';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
+import { useProfile } from '@/hooks/useProfile';
 import { SmsImportCoordinator } from '@/components/SmsImportCoordinator';
 import { QuickCaptureCoordinator } from '@/components/QuickCaptureCoordinator';
 import { AndroidUpdateChecker } from '@/components/AndroidUpdateChecker';
@@ -32,7 +33,36 @@ export default function AppLayout({ children }) {
   const pathname = usePathname() || '/dashboard';
   const isPremiumPage = pathname === '/premium';
   const { loading, user } = useAuthGuard();
+  const { profile } = useProfile();
   const lastScrollPositionRef = useRef({ windowY: 0, mainY: 0 });
+
+  useEffect(() => {
+    if (!profile) return;
+    const root = document.documentElement;
+    const theme = profile.theme === 'dark' ? 'dark' : 'light';
+    const backgrounds = ['sage', 'paper', 'mist', 'grid', 'dots', 'lavender'];
+    const fonts = {
+      inter: "'Inter', sans-serif",
+      'dm-sans': "'DM Sans', sans-serif",
+      manrope: "'Manrope', sans-serif",
+      nunito: "'Nunito', sans-serif",
+      lato: "'Lato', sans-serif",
+      'source-sans': "'Source Sans 3', sans-serif",
+      caveat: "'Caveat', cursive",
+    };
+    const background = backgrounds.includes(profile.backgroundStyle) ? profile.backgroundStyle : 'sage';
+    const font = fonts[profile.fontStyle] || fonts.inter;
+    root.classList.toggle('dark', theme === 'dark');
+    root.dataset.theme = theme;
+    root.dataset.pataBackground = background;
+    root.dataset.pataFont = profile.fontStyle && fonts[profile.fontStyle] ? profile.fontStyle : 'inter';
+    root.style.setProperty('--pata-app-font', font);
+    try {
+      localStorage.setItem('pata-theme', theme);
+      localStorage.setItem('pata-background', background);
+      localStorage.setItem('pata-font', root.dataset.pataFont);
+    } catch { /* stockage local indisponible */ }
+  }, [profile]);
 
   useEffect(() => {
     if (!user?.uid || typeof window === 'undefined') return undefined;

@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Nunito:wght@400;500;600;700;800&family=Lato:wght@400;700;900&family=Source+Sans+3:wght@400;500;600;700&family=Caveat:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -273,4 +273,49 @@ html.dark .text-\[\#075b43\], html.dark .text-\[\#0b5c46\] { color: #8ed6b3 !imp
     -webkit-overflow-scrolling: touch;
     padding-bottom: calc(1rem + env(safe-area-inset-bottom));
   }
+}
+
+
+/* Apparence personnalisable de Pata : fonds doux et typographie cohérente. */
+:root { --pata-app-font: 'Inter', sans-serif; }
+html[data-pata-font] body,
+html[data-pata-font] button,
+html[data-pata-font] input,
+html[data-pata-font] select,
+html[data-pata-font] textarea {
+  font-family: var(--pata-app-font) !important;
+}
+html[data-pata-background="sage"] .pata-app-shell {
+  background-color: #edf5ef !important;
+  background-image: radial-gradient(circle at 8% 8%, rgba(16, 125, 83, .075), transparent 34%), radial-gradient(circle at 92% 88%, rgba(95, 155, 120, .08), transparent 30%);
+}
+html[data-pata-background="paper"] .pata-app-shell {
+  background-color: #f7f4ec !important;
+  background-image: linear-gradient(135deg, rgba(178, 151, 105, .07) 25%, transparent 25%, transparent 50%, rgba(178, 151, 105, .07) 50%, rgba(178, 151, 105, .07) 75%, transparent 75%, transparent);
+  background-size: 28px 28px;
+}
+html[data-pata-background="mist"] .pata-app-shell {
+  background-color: #eff5f8 !important;
+  background-image: radial-gradient(ellipse at top right, rgba(82, 145, 184, .10), transparent 42%), linear-gradient(160deg, rgba(255,255,255,.55), transparent 55%);
+}
+html[data-pata-background="grid"] .pata-app-shell {
+  background-color: #f0f6f2 !important;
+  background-image: linear-gradient(rgba(91, 137, 112, .08) 1px, transparent 1px), linear-gradient(90deg, rgba(91, 137, 112, .08) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+html[data-pata-background="dots"] .pata-app-shell {
+  background-color: #f0f6f2 !important;
+  background-image: radial-gradient(rgba(79, 133, 105, .22) .8px, transparent .9px);
+  background-size: 16px 16px;
+}
+html[data-pata-background="lavender"] .pata-app-shell {
+  background-color: #f4f2fa !important;
+  background-image: radial-gradient(circle at 10% 12%, rgba(130, 112, 184, .09), transparent 38%), radial-gradient(circle at 90% 90%, rgba(106, 137, 190, .08), transparent 36%);
+}
+html.dark[data-pata-background] .pata-app-shell {
+  background-color: #101a16 !important;
+  background-image: radial-gradient(circle at 10% 10%, rgba(32, 110, 81, .14), transparent 42%);
+}
+html.dark[data-pata-background="lavender"] .pata-app-shell {
+  background-image: radial-gradient(circle at 10% 10%, rgba(108, 82, 158, .14), transparent 42%);
 }

@@ -1,11 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LockKeyhole, ShieldCheck, Mail, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/context/LanguageContext';
 import { PinPad } from '@/components/security/PinPad';
 import { AppLoadingScreen } from '@/components/layout/AppLoadingScreen';
+
+const PataSecurity = registerPlugin('PataSecurity');
 
 async function apiCall(user, path, body) {
   const token = await user.getIdToken();
@@ -47,15 +50,27 @@ export function PinGate() {
       return undefined;
     }
     setChecking(true);
-    apiCall(user, 'security/pin/status').then((data) => {
+    Promise.all([
+      apiCall(user, 'security/pin/status'),
+      Capacitor.getPlatform() === 'android'
+        ? PataSecurity.getStatus().catch(() => ({ enabled: false }))
+        : Promise.resolve({ enabled: false }),
+    ]).then(([pinStatus, nativeStatus]) => {
       if (!active) return;
-      setEnabled(data.enabled === true);
+      const nativeEnabled = nativeStatus?.enabled === true;
+      setEnabled(pinStatus.enabled === true && !nativeEnabled);
       let lastBackgroundAt = 0;
       try {
         lastBackgroundAt = Number(localStorage.getItem(storageKey) || 0);
         localStorage.removeItem(storageKey);
       } catch { /* stockage local indisponible */ }
-      setLocked(data.enabled === true && lastBackgroundAt > 0 && Date.now() - lastBackgroundAt >= 10 * 60 * 1000);
+      if (nativeEnabled) {
+        setLocked(false);
+        setPin('');
+        setError('');
+      } else {
+        setLocked(pinStatus.enabled === true && lastBackgroundAt > 0 && Date.now() - lastBackgroundAt >= 10 * 60 * 1000);
+      }
     }).catch((err) => {
       if (active) { setError(isEnglish ? 'Security check is unavailable.' : (err.message || 'Vérification de sécurité indisponible.')); setLocked(false); }
     }).finally(() => { if (active) setChecking(false); });
@@ -100,15 +115,38 @@ export function PinGate() {
     if (!user) return undefined;
     const refreshPinStatus = async () => {
       try {
-        const data = await apiCall(user, 'security/pin/status');
-        setEnabled(data.enabled === true);
+        const [pinStatus, nativeStatus] = await Promise.all([
+          apiCall(user, 'security/pin/status'),
+          Capacitor.getPlatform() === 'android'
+            ? PataSecurity.getStatus().catch(() => ({ enabled: false }))
+            : Promise.resolve({ enabled: false }),
+        ]);
+        const nativeEnabled = nativeStatus?.enabled === true;
+        setEnabled(pinStatus.enabled === true && !nativeEnabled);
+        if (nativeEnabled) {
+          setLocked(false);
+          setPin('');
+          setError('');
+          try { localStorage.removeItem(storageKey); } catch { /* stockage local indisponible */ }
+        } else {
+          let lastBackgroundAt = 0;
+          try {
+            lastBackgroundAt = Number(localStorage.getItem(storageKey) || 0);
+            localStorage.removeItem(storageKey);
+          } catch { /* stockage local indisponible */ }
+          setLocked(pinStatus.enabled === true && lastBackgroundAt > 0 && Date.now() - lastBackgroundAt >= 10 * 60 * 1000);
+        }
       } catch (err) {
         setError(isEnglish ? 'Security check is unavailable.' : (err.message || 'Vérification de sécurité indisponible.'));
       }
     };
     window.addEventListener('pata:pin-updated', refreshPinStatus);
-    return () => window.removeEventListener('pata:pin-updated', refreshPinStatus);
-  }, [user, isEnglish]);
+    window.addEventListener('pata:native-lock-updated', refreshPinStatus);
+    return () => {
+      window.removeEventListener('pata:pin-updated', refreshPinStatus);
+      window.removeEventListener('pata:native-lock-updated', refreshPinStatus);
+    };
+  }, [user, isEnglish, storageKey]);
 
   useEffect(() => () => {
     if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);

@@ -6,6 +6,7 @@ import { FieldValue, FieldPath, AggregateField, Timestamp } from 'firebase-admin
 import { isNotificationUnread } from '@/lib/notifications/notificationState.mjs';
 import { getNextAdminPremiumUntil, validateAdminPremiumAmount } from '@/lib/adminPremiumPolicy.mjs';
 import { calculatePremiumPricing } from '@/lib/premiumPricing.mjs';
+import { calculateLocalPaymentAmount, calculateServiceFee } from '@/lib/payments/ashtechPricing.mjs';
 import { completeWithGroq } from '@/lib/ai/groqClient';
 import { normalizeWebPushSubscription, webPushSubscriptionId, sendPataWebPush, isExpiredWebPushError } from '@/lib/notifications/webPush.mjs';
 import { dispatchPushNotification } from '@/lib/notifications/dispatcher.mjs';
@@ -1013,6 +1014,645 @@ const PLAN_LIMITS = {
   },
 };
 
+
+/* ═══════════════════ PAIEMENTS INTERNATIONAUX UNIFIÉS ═══════════════════ */
+
+const DEFAULT_ASHTECH_MERCHANT_USER_ID = 'ASHTECH63564017';
+const ASHTECH_COUNTRY_CACHE_MS = 10 * 60 * 1000;
+
+function getAshtechPaymentConfig() {
+  const apiKey = String(process.env.ASTECH_API || '').trim();
+  if (!apiKey) throw new Error('Le service de paiement international n’est pas encore configuré.');
+  const baseUrl = String(process.env.ASHTECH_API_BASE_URL || 'https://ashtechpay.com').trim().replace(/\/+$/, '');
+  let parsed;
+  try { parsed = new URL(baseUrl); } catch { throw new Error('Adresse du service de paiement invalide.'); }
+  if (parsed.protocol !== 'https:') throw new Error('Le service de paiement doit utiliser HTTPS.');
+  const merchantUserId = String(process.env.ASHTECH_MERCHANT_USER_ID || DEFAULT_ASHTECH_MERCHANT_USER_ID).trim();
+  if (!merchantUserId || /[\u0000-\u001F\u007F]/.test(merchantUserId)) throw new Error('Identifiant marchand invalide.');
+  return { apiKey, baseUrl, merchantUserId };
+}
+
+async function callAshtechPaymentApi(endpoint, method = 'GET', body) {
+  const config = getAshtechPaymentConfig();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(config.baseUrl + endpoint, {
+      method,
+      headers: {
+        Authorization: 'Bearer ' + config.apiKey,
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    const raw = await response.text();
+    let data = {};
+    try { data = raw ? JSON.parse(raw) : {}; } catch { data = { message: raw.slice(0, 400) }; }
+    return { ok: response.ok, status: response.status, data };
+  } catch (error) {
+    if (error?.name === 'AbortError') throw new Error('Le service de paiement ne répond pas. Réessaie dans quelques instants.');
+    throw error;
+  } finally { clearTimeout(timer); }
+}
+
+function normalizeAshtechPayload(payload) {
+  if (payload?.data && typeof payload.data === 'object' && !Array.isArray(payload.data)) return payload.data;
+  return payload || {};
+}
+
+async function loadAshtechPaymentCountries() {
+  const cacheRef = adminDb.collection('platformSettings').doc('ashtechCountries');
+  try {
+    const cached = await cacheRef.get();
+    const value = cached.exists ? cached.data() || {} : {};
+    const age = Date.now() - Number(value.updatedAtMs || 0);
+    if (Array.isArray(value.countries) && value.countries.length && age >= 0 && age < ASHTECH_COUNTRY_CACHE_MS) {
+      return value.countries;
+    }
+  } catch (error) { console.warn('[PATA PAYMENT CATALOG CACHE]', error?.message || error); }
+
+  const result = await callAshtechPaymentApi('/v1/countries');
+  if (!result.ok) throw new Error(result.data?.message || 'Impossible de charger les pays de paiement.');
+  const normalized = normalizeAshtechPayload(result.data);
+  const raw = Array.isArray(result.data) ? result.data
+    : Array.isArray(normalized?.countries) ? normalized.countries
+    : Array.isArray(normalized?.data) ? normalized.data
+    : [];
+  const countries = raw.map((row) => ({
+    code: String(row?.code || row?.country_code || '').trim().toUpperCase(),
+    name: String(row?.name || row?.country_name || row?.code || '').trim(),
+    currency: String(row?.currency || '').trim().toUpperCase(),
+    operators: Array.isArray(row?.operators)
+      ? row.operators.map((item) => String(typeof item === 'string' ? item : item?.name || item?.operator || '').trim()).filter(Boolean)
+      : [],
+  })).filter((item) => /^[A-Z]{2}$/.test(item.code) && item.name && /^[A-Z]{3}$/.test(item.currency) && item.operators.length);
+  if (!countries.length) throw new Error('Aucun pays de paiement n’est actuellement disponible.');
+  try {
+    await cacheRef.set({ countries, updatedAtMs: Date.now(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } catch (error) { console.warn('[PATA PAYMENT CATALOG SAVE]', error?.message || error); }
+  return countries;
+}
+
+async function loadCurrentXafRates() {
+  const cacheRef = adminDb.collection('platformSettings').doc('paymentExchangeRatesXAF');
+  try {
+    const cached = await cacheRef.get();
+    const value = cached.exists ? cached.data() || {} : {};
+    const nextUpdate = Number(value.timeNextUpdateUnix || 0) * 1000;
+    if (value.rates && value.rates.XAF === 1 && nextUpdate > Date.now() + 5 * 60 * 1000) {
+      return { rates: value.rates, updatedAt: value.updatedAt || null, timeNextUpdateUnix: value.timeNextUpdateUnix || null };
+    }
+  } catch (error) { console.warn('[PATA PAYMENT FX CACHE]', error?.message || error); }
+
+  const response = await fetch('https://open.er-api.com/v6/latest/XAF', {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(9000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.result !== 'success' || !data.rates || !Number.isFinite(Number(data.rates.USD))) {
+    throw new Error('Les taux de change ne sont pas disponibles. Réessaie plus tard.');
+  }
+  const rates = { ...data.rates, XAF: 1 };
+  const timeNextUpdateUnix = Number(data.time_next_update_unix) || Math.floor(Date.now() / 1000) + 86400;
+  const result = { rates, updatedAt: data.time_last_update_utc || new Date().toISOString(), timeNextUpdateUnix };
+  try {
+    await cacheRef.set({ ...result, updatedAtMs: Date.now(), savedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } catch (error) { console.warn('[PATA PAYMENT FX SAVE]', error?.message || error); }
+  return result;
+}
+
+async function handlePaymentCatalog(request) {
+  try {
+    await authenticate(request);
+    const [catalogCountries, fx] = await Promise.all([loadAshtechPaymentCountries(), loadCurrentXafRates()]);
+    const countries = catalogCountries.filter((country) => Number.isFinite(Number(fx.rates[country.currency])) && Number(fx.rates[country.currency]) > 0);
+    return NextResponse.json({ success: true, countries, rates: fx.rates, ratesUpdatedAt: fx.updatedAt, ratesNextUpdate: fx.timeNextUpdateUnix });
+  } catch (error) { return errorResponse(error.message || 'Catalogue de paiement indisponible.', 503); }
+}
+
+function ashtechPaymentStatus(value) {
+  const status = String(value || '').trim().toLowerCase();
+  if (['success', 'successful', 'completed', 'confirmed', 'paid'].includes(status)) return 'CONFIRMED';
+  if (['failed', 'expired', 'cancelled', 'canceled', 'rejected', 'declined'].includes(status)) return 'FAILED';
+  if (status === 'otp_required') return 'OTP_REQUIRED';
+  return 'PENDING';
+}
+
+function ashtechWebhookTokenMatches(value) {
+  const expected = String(process.env.ASHTECH_WEBHOOK_SECRET || '');
+  const supplied = String(value || '');
+  if (!expected || !supplied) return false;
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(supplied, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+async function markAshtechPaymentFailed(reference, reason) {
+  const paymentRef = adminDb.collection('ashtechPayTransactions').doc(reference);
+  const snapshot = await paymentRef.get();
+  if (!snapshot.exists || snapshot.data()?.status === 'CONFIRMED') return;
+  const payment = snapshot.data() || {};
+  await paymentRef.set({ status: 'FAILED', failureReason: String(reason || 'Paiement refusé.').slice(0, 350), failedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  if (payment.kind === 'wallet') {
+    await adminDb.collection('deposits').doc(reference).set({ status: 'FAILED', failedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } else if (payment.kind === 'goal') {
+    await adminDb.collection('goalDirectPayments').doc(reference).set({ status: 'FAILED', failedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } else if (payment.kind === 'premium') {
+    const premium = await adminDb.collection('subscriptionPayments').doc(reference).get();
+    if (premium.exists) {
+      const data = premium.data() || {};
+      await premium.ref.set({ status: 'FAILED', failedAt: FieldValue.serverTimestamp() }, { merge: true });
+      if (data.referralReservationKey) await releaseReferralDiscount(data.userId, data.referralReservationKey).catch(() => {});
+    }
+  } else if (payment.kind === 'cotisation') {
+    await releaseCotisationPayment(reference, 'FAILED').catch((error) => console.warn('[PATA COTISATION PAYMENT RELEASE]', error?.message || error));
+  }
+}
+
+async function updateAshtechPaymentUnlessFinal(reference, updates) {
+  const paymentRef = adminDb.collection('ashtechPayTransactions').doc(reference);
+  return adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(paymentRef);
+    if (!snapshot.exists) throw new Error('Transaction AshTechPay introuvable.');
+    const current = snapshot.data() || {};
+    if (['CONFIRMED', 'FAILED'].includes(String(current.status || ''))) return current.status;
+    transaction.update(paymentRef, updates);
+    return updates.status || current.status || 'PENDING';
+  });
+}
+
+async function findAshtechPayment(reference, transactionId) {
+  const collection = adminDb.collection('ashtechPayTransactions');
+  if (reference) {
+    const direct = await collection.doc(reference).get();
+    if (direct.exists) return direct;
+    const byProviderReference = await collection.where('providerReference', '==', reference).limit(1).get();
+    if (!byProviderReference.empty) return byProviderReference.docs[0];
+  }
+  if (transactionId) {
+    const byTransaction = await collection.where('providerTransactionId', '==', transactionId).limit(1).get();
+    if (!byTransaction.empty) return byTransaction.docs[0];
+  }
+  return null;
+}
+
+async function createAshtechPayment(request, options) {
+  const {
+    uid, kind, amountXAF, countryCode, currency, operator, phone, details = {}, onPrepared,
+  } = options || {};
+  const numericAmountXAF = Math.round(Number(amountXAF));
+  if (!uid || !['wallet', 'goal', 'premium', 'cotisation'].includes(kind) || !Number.isSafeInteger(numericAmountXAF) || numericAmountXAF < 1) {
+    throw new Error('Les informations du paiement sont invalides.');
+  }
+  const selectedCountryCode = String(countryCode || '').trim().toUpperCase();
+  const selectedCurrency = String(currency || '').trim().toUpperCase();
+  const selectedOperator = String(operator || '').trim();
+  const normalizedPhone = String(phone || '').replace(/\D/g, '');
+  if (!selectedCountryCode || !/^[A-Z]{3}$/.test(selectedCurrency) || !selectedOperator || normalizedPhone.length < 7 || normalizedPhone.length > 15) {
+    throw new Error('Choisis le pays, le moyen de paiement et saisis un numéro valide.');
+  }
+
+  const [countries, fx] = await Promise.all([loadAshtechPaymentCountries(), loadCurrentXafRates()]);
+  const country = countries.find((item) => item.code === selectedCountryCode && item.currency === selectedCurrency &&
+    item.operators.some((name) => name.toLowerCase() === selectedOperator.toLowerCase()));
+  if (!country) throw new Error('Le moyen de paiement choisi n’est plus disponible dans ce pays. Actualise la liste.');
+  const rate = Number(fx.rates[selectedCurrency]);
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error('La devise de ce pays ne dispose pas encore d’un taux de conversion fiable.');
+  const requestedAmount = calculateLocalPaymentAmount(numericAmountXAF, rate);
+  const config = getAshtechPaymentConfig();
+  const reference = 'PTA-' + Date.now().toString(36).toUpperCase() + '-' + randomBytes(7).toString('hex').toUpperCase();
+  const transactionRef = adminDb.collection('ashtechPayTransactions').doc(reference);
+  const record = {
+    reference, userId: uid, kind, ...details,
+    amountXAF: numericAmountXAF, requestedAmount, requestedCurrency: selectedCurrency,
+    countryCode: country.code, countryName: country.name, phone: normalizedPhone, operator: selectedOperator,
+    merchantUserId: config.merchantUserId, status: 'INITIATING',
+    rateXafToLocal: rate, fxRatesUpdatedAt: fx.updatedAt || null,
+    createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+  };
+  await transactionRef.create(record);
+  let providerRequestStarted = false;
+  try {
+    if (typeof onPrepared === 'function') await onPrepared(reference, record);
+    const webhookSecret = String(process.env.ASHTECH_WEBHOOK_SECRET || '').trim();
+    if (!webhookSecret) throw new Error('Le secret du webhook de paiement n’est pas configuré.');
+    const notifyUrl = getPataAppUrl(request) + '/api/payments/webhook?token=' + encodeURIComponent(webhookSecret);
+    providerRequestStarted = true;
+    const result = await callAshtechPaymentApi('/v1/collect', 'POST', {
+      user_id: config.merchantUserId, amount: requestedAmount, currency: selectedCurrency,
+      phone: normalizedPhone, operator: selectedOperator, country_code: country.code,
+      reference, notify_url: notifyUrl,
+    });
+    const responseData = normalizeAshtechPayload(result.data);
+    const needsOtp = (!result.ok && String(responseData.error || '').toLowerCase() === 'otp_required') ||
+      ashtechPaymentStatus(responseData.status || responseData.payment_status) === 'OTP_REQUIRED';
+    const providerReference = String(responseData.reference || '').trim();
+    const providerTransactionId = String(responseData.transaction_id || responseData.id || '').trim();
+    const providerStatus = ashtechPaymentStatus(responseData.status || responseData.payment_status);
+
+    if (!result.ok && !needsOtp && result.status >= 500) {
+      const savedStatus = await updateAshtechPaymentUnlessFinal(reference, {
+        status: 'PENDING', providerReference: providerReference || reference,
+        providerTransactionId: providerTransactionId || null,
+        providerMessage: String(responseData.message || responseData.error || 'Réponse fournisseur en cours de vérification.').slice(0, 350),
+        providerResponse: JSON.stringify(responseData).slice(0, 1800),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return { success: true, reference, status: savedStatus, amountXAF: numericAmountXAF,
+        requestedAmount, currency: selectedCurrency, countryName: country.name,
+        message: 'La réponse du prestataire est en cours de vérification.' };
+    }
+    if (!result.ok && !needsOtp) {
+      await markAshtechPaymentFailed(reference, responseData.message || responseData.error || 'Paiement refusé.');
+      return { success: true, reference, status: 'FAILED', amountXAF: numericAmountXAF,
+        requestedAmount, currency: selectedCurrency, countryName: country.name };
+    }
+    if (needsOtp && !providerReference) {
+      await markAshtechPaymentFailed(reference, 'Référence de reprise OTP absente.');
+      throw new Error('La validation supplémentaire ne peut pas être reprise pour cette transaction.');
+    }
+    if (providerStatus === 'FAILED') {
+      await markAshtechPaymentFailed(reference, responseData.message || 'Paiement refusé.');
+      return { success: true, reference, status: 'FAILED', amountXAF: numericAmountXAF,
+        requestedAmount, currency: selectedCurrency, countryName: country.name };
+    }
+
+    const initialStatus = needsOtp ? 'OTP_REQUIRED' : 'PENDING';
+    const savedStatus = await updateAshtechPaymentUnlessFinal(reference, {
+      status: initialStatus,
+      providerReference: providerReference || reference,
+      providerTransactionId: providerTransactionId || null,
+      ussdCode: responseData.ussd_code || null,
+      waveUrl: responseData.wave_url || null,
+      providerFlow: responseData.flow || null,
+      providerMessage: String(responseData.message || responseData.description || '').slice(0, 300),
+      providerResponse: JSON.stringify(responseData).slice(0, 1800),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    if (providerStatus === 'CONFIRMED' && providerTransactionId && savedStatus !== 'CONFIRMED') {
+      const verification = await callAshtechPaymentApi('/v1/transaction/' + encodeURIComponent(providerTransactionId));
+      if (verification.ok) {
+        const verifiedData = normalizeAshtechPayload(verification.data);
+        if (ashtechPaymentStatus(verifiedData.status || verifiedData.payment_status) === 'CONFIRMED') {
+          const applied = await applyAshtechPayment(reference, { ...verifiedData, transaction_id: providerTransactionId });
+          return { success: true, reference, status: applied.status, amountXAF: numericAmountXAF,
+            requestedAmount, currency: selectedCurrency, countryName: country.name };
+        }
+      }
+    }
+
+    return {
+      success: true, reference, status: savedStatus, amountXAF: numericAmountXAF,
+      requestedAmount, currency: selectedCurrency, countryName: country.name,
+      ussdCode: responseData.ussd_code || null, waveUrl: responseData.wave_url || null,
+      providerFlow: responseData.flow || null,
+    };
+  } catch (error) {
+    const fresh = await transactionRef.get().catch(() => null);
+    if (fresh?.exists && fresh.data()?.status === 'INITIATING') {
+      if (providerRequestStarted) {
+        await updateAshtechPaymentUnlessFinal(reference, {
+          status: 'PENDING',
+          providerMessage: String(error?.message || 'Réponse AshTechPay en attente de vérification.').slice(0, 350),
+          updatedAt: FieldValue.serverTimestamp(),
+        }).catch(() => {});
+      } else {
+        await markAshtechPaymentFailed(reference, error.message || 'Impossible de préparer le paiement.');
+      }
+    }
+    throw error;
+  }
+}
+
+
+async function confirmAshtechPremiumPayment(reference, payment) {
+  const paymentRef = adminDb.collection('subscriptionPayments').doc(reference);
+  const userRef = adminDb.collection('users').doc(payment.userId);
+  const referralRef = adminDb.collection('referrals').doc(payment.userId);
+  const result = await adminDb.runTransaction(async (transaction) => {
+    const [freshPayment, userSnap, referralSnap] = await Promise.all([
+      transaction.get(paymentRef), transaction.get(userRef), transaction.get(referralRef),
+    ]);
+    if (!freshPayment.exists || freshPayment.data()?.status === 'CONFIRMED') return { confirmed: true, duplicate: true, reward: null };
+    if (freshPayment.data()?.status !== 'PENDING') return { confirmed: false, reward: null };
+    if (!userSnap.exists) throw new Error('Profil utilisateur introuvable.');
+    const userData = userSnap.data() || {};
+    const now = new Date();
+    const previous = userData.premiumUntil?.toDate ? userData.premiumUntil.toDate() : new Date(userData.premiumUntil || 0);
+    const baseDate = previous > now ? previous : now;
+    const months = Math.max(1, Math.min(12, Number(payment.grantedMonths || payment.months || 1)));
+    const newExpiration = new Date(baseDate.getTime() + months * 30 * 86400000);
+    const referral = referralSnap.exists ? referralSnap.data() || {} : {};
+    const shouldReward = referral.status === 'PENDING_PREMIUM' && referral.referrerUid && referral.referrerUid !== payment.userId;
+    let reward = null;
+    if (shouldReward) {
+      const referrerRef = adminDb.collection('users').doc(referral.referrerUid);
+      const ledgerRef = referrerRef.collection('referralTransactions').doc('invite-' + payment.userId);
+      const [referrerSnap, ledgerSnap] = await Promise.all([transaction.get(referrerRef), transaction.get(ledgerRef)]);
+      if (referrerSnap.exists && !ledgerSnap.exists) {
+        const referrerData = referrerSnap.data() || {};
+        transaction.update(referrerRef, { referralBalance: (Number(referrerData.referralBalance) || 0) + 1000 });
+        transaction.create(ledgerRef, {
+          type: 'REWARD', amount: 1000, invitedUid: payment.userId,
+          invitedName: userData.displayName || payment.email || 'Filleul',
+          status: 'CONFIRMED', sourcePaymentId: reference, createdAt: FieldValue.serverTimestamp(),
+        });
+        reward = { referrerUid: referral.referrerUid, invitedName: userData.displayName || payment.email || 'Filleul' };
+      }
+      const update = {
+        status: 'REWARDED', discountUsed: true, rewardedAmount: 1000,
+        premiumPaymentId: reference, rewardedAt: FieldValue.serverTimestamp(),
+        discountReservationKey: FieldValue.delete(), discountReservedUntil: FieldValue.delete(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      transaction.set(referralRef, update, { merge: true });
+      transaction.set(adminDb.collection('users').doc(referral.referrerUid).collection('referrals').doc(payment.userId), update, { merge: true });
+    }
+    transaction.update(userRef, {
+      premiumUntil: newExpiration.toISOString(), lastPaymentDate: now.toISOString(),
+      lastPaymentAmount: payment.amount, lastPaymentMethod: 'mobile_money',
+      ...(shouldReward ? { referralDiscountUsed: true } : {}),
+    });
+    transaction.update(paymentRef, { status: 'CONFIRMED', method: 'mobile_money', confirmedAt: FieldValue.serverTimestamp() });
+    return { confirmed: true, newExpiration: newExpiration.toISOString(), reward };
+  });
+  if (result.reward) {
+    try {
+      const referrer = await adminDb.collection('users').doc(result.reward.referrerUid).get();
+      if (referrer.exists && referrer.data()?.email) {
+        await sendPataEmail({
+          to: referrer.data().email, subject: 'Ton bonus de parrainage Pata est disponible',
+          html: referralRewardActivatedEmail({ referrerName: referrer.data().displayName, invitedName: result.reward.invitedName }),
+          idempotencyKey: 'pata-referral-reward-' + payment.userId,
+        });
+      }
+    } catch (error) { console.warn('[PATA ASHTECH PREMIUM REWARD EMAIL]', error?.message || error); }
+  }
+  return result;
+}
+
+async function applyAshtechPayment(reference, providerData) {
+  const paymentRef = adminDb.collection('ashtechPayTransactions').doc(reference);
+  const snapshot = await paymentRef.get();
+  if (!snapshot.exists) throw new Error('Transaction introuvable.');
+  const payment = snapshot.data() || {};
+  if (payment.status === 'CONFIRMED') return { status: 'CONFIRMED', duplicate: true };
+  if (payment.status === 'FAILED') return { status: 'FAILED' };
+  const providerStatus = ashtechPaymentStatus(providerData?.status || providerData?.payment_status);
+  if (providerStatus !== 'CONFIRMED') return { status: providerStatus };
+  const providerId = String(providerData?.transaction_id || providerData?.id || payment.providerTransactionId || '').trim();
+  if (!providerId) throw new Error('La transaction confirmée ne possède pas d’identifiant vérifiable.');
+  if (payment.providerTransactionId && payment.providerTransactionId !== providerId) throw new Error('Identifiant de transaction incohérent.');
+  const currency = String(providerData?.currency || payment.requestedCurrency || '').toUpperCase();
+  if (currency !== payment.requestedCurrency) throw new Error('La devise confirmée ne correspond pas à la demande.');
+  const gross = providerData?.total_amount ?? providerData?.gross_amount;
+  if (gross !== undefined && gross !== null && Math.round(Number(gross)) !== Number(payment.requestedAmount)) {
+    throw new Error('Le montant confirmé ne correspond pas au montant demandé.');
+  }
+
+  if (payment.kind === 'wallet') {
+    const depositRef = adminDb.collection('deposits').doc(reference);
+    const userRef = adminDb.collection('users').doc(payment.userId);
+    await adminDb.runTransaction(async (transaction) => {
+      const [freshPayment, freshDeposit, userSnap] = await Promise.all([
+        transaction.get(paymentRef), transaction.get(depositRef), transaction.get(userRef),
+      ]);
+      if (!freshPayment.exists || freshPayment.data()?.status === 'CONFIRMED') return;
+      if (!freshDeposit.exists || freshDeposit.data()?.status !== 'PENDING' || !userSnap.exists) throw new Error('Recharge ou profil introuvable.');
+      const deposit = freshDeposit.data() || {};
+      transaction.update(userRef, { balance: (Number(userSnap.data()?.balance) || 0) + Number(deposit.amount || 0) });
+      transaction.update(depositRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
+      transaction.update(paymentRef, { status: 'CONFIRMED', providerTransactionId: providerId, providerStatus: providerData.status || 'success', providerAmount: gross ?? payment.requestedAmount, confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    });
+  } else if (payment.kind === 'goal') {
+    const directRef = adminDb.collection('goalDirectPayments').doc(reference);
+    const goalRef = adminDb.collection('users').doc(payment.userId).collection('goals').doc(payment.goalId);
+    const depositRef = goalRef.collection('deposits').doc(reference);
+    await adminDb.runTransaction(async (transaction) => {
+      const [freshPayment, freshDirect, goalSnap, depositSnap] = await Promise.all([
+        transaction.get(paymentRef), transaction.get(directRef), transaction.get(goalRef), transaction.get(depositRef),
+      ]);
+      if (!freshPayment.exists || freshPayment.data()?.status === 'CONFIRMED') return;
+      if (!freshDirect.exists || freshDirect.data()?.status !== 'PENDING' || !goalSnap.exists) throw new Error('Objectif ou paiement introuvable.');
+      if (!depositSnap.exists) transaction.create(depositRef, {
+        amount: Number(freshDirect.data()?.amount || 0), date: getDoualaDateKey(),
+        source: 'mobile_money', paymentReference: reference, createdAt: FieldValue.serverTimestamp(),
+      });
+      transaction.update(directRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
+      transaction.update(paymentRef, { status: 'CONFIRMED', providerTransactionId: providerId, providerStatus: providerData.status || 'success', confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    });
+  } else if (payment.kind === 'premium') {
+    const premiumRef = adminDb.collection('subscriptionPayments').doc(reference);
+    const premiumSnap = await premiumRef.get();
+    if (!premiumSnap.exists) throw new Error('Paiement Premium introuvable.');
+    const applied = await confirmAshtechPremiumPayment(reference, premiumSnap.data() || {});
+    if (!applied.confirmed) throw new Error('Le paiement Premium n’a pas pu être appliqué.');
+    await paymentRef.set({ status: 'CONFIRMED', providerTransactionId: providerId, providerStatus: providerData.status || 'success', confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } else if (payment.kind === 'cotisation') {
+    const confirmation = await confirmCotisationPayment(reference);
+    if (!confirmation?.confirmed) throw new Error('La cotisation confirmée par le prestataire n’a pas pu être enregistrée.');
+    await paymentRef.set({ status: 'CONFIRMED', providerTransactionId: providerId, providerStatus: providerData.status || 'success', confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } else {
+    throw new Error('Type de paiement inconnu.');
+  }
+  return { status: 'CONFIRMED' };
+}
+
+async function handleAshtechPaymentOtp(request) {
+  try {
+    const decoded = await authenticate(request);
+    const body = await request.json().catch(() => ({}));
+    const reference = String(body.reference || '').trim();
+    const otp = String(body.otp || '').trim();
+    if (!reference || !/^[0-9]{3,10}$/.test(otp)) return errorResponse('Référence ou code de validation invalide.', 400);
+    const paymentRef = adminDb.collection('ashtechPayTransactions').doc(reference);
+    const snapshot = await paymentRef.get();
+    if (!snapshot.exists || snapshot.data()?.userId !== decoded.uid) return errorResponse('Transaction introuvable.', 404);
+    const payment = snapshot.data() || {};
+    if (payment.status !== 'OTP_REQUIRED') return errorResponse('Cette transaction n’attend pas de code de validation.', 409);
+    const config = getAshtechPaymentConfig();
+    const result = await callAshtechPaymentApi('/v1/collect', 'POST', {
+      user_id: payment.merchantUserId || config.merchantUserId,
+      amount: payment.requestedAmount, currency: payment.requestedCurrency,
+      phone: payment.phone, operator: payment.operator, country_code: payment.countryCode,
+      otp, reference: payment.providerReference || reference,
+      notify_url: getPataAppUrl(request) + '/api/payments/webhook?token=' + encodeURIComponent(String(process.env.ASHTECH_WEBHOOK_SECRET || '')),
+    });
+    const data = normalizeAshtechPayload(result.data);
+    if (!result.ok && result.status >= 500) {
+      const savedStatus = await updateAshtechPaymentUnlessFinal(reference, {
+        status: 'PENDING',
+        providerMessage: String(data.message || 'Validation en cours de vérification.').slice(0, 350),
+        providerResponse: JSON.stringify(data).slice(0, 1800),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return NextResponse.json({ success: true, reference, status: savedStatus });
+    }
+    if (!result.ok && String(data.error || '').toLowerCase() !== 'otp_required') {
+      const providerStatus = ashtechPaymentStatus(data.status || data.payment_status);
+      if (providerStatus === 'FAILED') {
+        await markAshtechPaymentFailed(reference, data.message || 'Paiement refusé.');
+        return NextResponse.json({ success: true, reference, status: 'FAILED' });
+      }
+      return errorResponse(data.message || 'Code de validation refusé.', 400);
+    }
+    const providerId = String(data.transaction_id || data.id || payment.providerTransactionId || '').trim();
+    const status = ashtechPaymentStatus(data.status || data.payment_status);
+    if (status === 'FAILED') {
+      await markAshtechPaymentFailed(reference, data.message || 'Paiement refusé.');
+      return NextResponse.json({ success: true, reference, status: 'FAILED' });
+    }
+    const savedStatus = await updateAshtechPaymentUnlessFinal(reference, {
+      status: status === 'OTP_REQUIRED' ? 'OTP_REQUIRED' : 'PENDING',
+      providerTransactionId: providerId || null,
+      providerReference: data.reference || payment.providerReference || reference,
+      ussdCode: data.ussd_code || payment.ussdCode || null,
+      waveUrl: data.wave_url || payment.waveUrl || null,
+      providerResponse: JSON.stringify(data).slice(0, 1800),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    if (status === 'CONFIRMED' && providerId && savedStatus !== 'CONFIRMED') {
+      const checked = await callAshtechPaymentApi('/v1/transaction/' + encodeURIComponent(providerId));
+      if (checked.ok) {
+        const confirmed = normalizeAshtechPayload(checked.data);
+        const applied = await applyAshtechPayment(reference, { ...confirmed, transaction_id: providerId });
+        return NextResponse.json({ success: true, ...applied });
+      }
+    }
+    return NextResponse.json({
+      success: true, reference, status: savedStatus,
+      ussdCode: data.ussd_code || payment.ussdCode || null,
+      waveUrl: data.wave_url || payment.waveUrl || null,
+    });
+  } catch (error) { return errorResponse(error.message || 'Impossible de valider le paiement.', 502); }
+}
+
+
+async function handleUnifiedPaymentStatus(request) {
+  try {
+    const decoded = await authenticate(request);
+    const body = await request.json().catch(() => ({}));
+    const reference = String(body.reference || body.transId || '').trim();
+    if (!reference) return errorResponse('Référence de paiement manquante.', 400);
+    const paymentRef = adminDb.collection('ashtechPayTransactions').doc(reference);
+    const snapshot = await paymentRef.get();
+    if (!snapshot.exists) return await handleFapshiStatus(new Request(request.url, { method: 'POST', headers: request.headers, body: JSON.stringify({ transId: reference }) }));
+    const payment = snapshot.data() || {};
+    if (payment.userId !== decoded.uid) return errorResponse('Transaction introuvable.', 404);
+    if (payment.status === 'CONFIRMED' || payment.status === 'FAILED') {
+      return NextResponse.json({ success: true, status: payment.status, reference });
+    }
+    if (!payment.providerTransactionId) return NextResponse.json({ success: true, status: payment.status || 'PENDING', reference, ussdCode: payment.ussdCode || null, waveUrl: payment.waveUrl || null });
+    const result = await callAshtechPaymentApi('/v1/transaction/' + encodeURIComponent(payment.providerTransactionId));
+    if (!result.ok) return NextResponse.json({ success: true, status: 'PENDING', reference });
+    const providerData = normalizeAshtechPayload(result.data);
+    const status = ashtechPaymentStatus(providerData.status || providerData.payment_status);
+    if (status === 'CONFIRMED') {
+      const applied = await applyAshtechPayment(reference, providerData);
+      return NextResponse.json({ success: true, status: applied.status, reference });
+    }
+    if (status === 'FAILED') {
+      await markAshtechPaymentFailed(reference, providerData.message || 'Paiement refusé.');
+      return NextResponse.json({ success: true, status: 'FAILED', reference });
+    }
+    return NextResponse.json({ success: true, status, reference, ussdCode: payment.ussdCode || null, waveUrl: payment.waveUrl || null });
+  } catch (error) { return errorResponse(error.message || 'Impossible de vérifier le paiement.', 502); }
+}
+
+async function handleAshtechPaymentWebhook(request) {
+  try {
+    const url = new URL(request.url);
+    const queryToken = url.searchParams.get('token') || '';
+    const headerToken = request.headers.get('x-ashtech-webhook-secret') || '';
+    if (!ashtechWebhookTokenMatches(queryToken) && !ashtechWebhookTokenMatches(headerToken)) return NextResponse.json({ received: false }, { status: 401 });
+    const body = await request.json().catch(() => ({}));
+    const reference = String(body.reference || '').trim();
+    const transactionId = String(body.transaction_id || body.id || '').trim();
+    const event = String(body.event || body.type || '').toLowerCase();
+    if (!reference && !transactionId) return NextResponse.json({ received: true, ignored: true });
+    const paymentSnap = await findAshtechPayment(reference, transactionId);
+    if (!paymentSnap) return NextResponse.json({ received: true, ignored: true });
+    const paymentReference = paymentSnap.id;
+    const current = paymentSnap.data() || {};
+    if (event === 'payment.failed') {
+      await markAshtechPaymentFailed(paymentReference, body.message || 'Paiement refusé.');
+      return NextResponse.json({ received: true });
+    }
+    if (event !== 'payment.completed' || !transactionId) return NextResponse.json({ received: true, ignored: true });
+    if (current.providerTransactionId && current.providerTransactionId !== transactionId) return NextResponse.json({ received: false }, { status: 409 });
+    const result = await callAshtechPaymentApi('/v1/transaction/' + encodeURIComponent(transactionId));
+    if (!result.ok) return NextResponse.json({ received: true, deferred: true });
+    const providerData = normalizeAshtechPayload(result.data);
+    if (ashtechPaymentStatus(providerData.status || providerData.payment_status) !== 'CONFIRMED') return NextResponse.json({ received: true, deferred: true });
+    await applyAshtechPayment(paymentReference, { ...providerData, transaction_id: transactionId });
+    return NextResponse.json({ received: true, status: 'CONFIRMED' });
+  } catch (error) {
+    console.error('[PATA ASHTECH PAYMENT WEBHOOK]', error?.message || error);
+    return NextResponse.json({ received: true });
+  }
+}
+
+
+async function handleGoalDirectCheckout(request) {
+  try {
+    const decoded = await authenticate(request);
+    const body = await request.json().catch(() => ({}));
+    const goalId = String(body.goalId || '').trim();
+    const amount = Math.round(Number(body.amount));
+    const countryCode = String(body.countryCode || '').trim().toUpperCase();
+    if (!goalId || !Number.isSafeInteger(amount) || amount < 100 || amount > 1000000000) return errorResponse('Montant ou objectif invalide.', 400);
+    const goalRef = adminDb.collection('users').doc(decoded.uid).collection('goals').doc(goalId);
+    const goalSnap = await goalRef.get();
+    if (!goalSnap.exists) return errorResponse('Cette épargne n’existe plus.', 404);
+    const fee = calculateServiceFee(amount);
+    const grossAmount = amount + fee;
+    if (countryCode !== 'CM') {
+      const result = await createAshtechPayment(request, {
+        uid: decoded.uid, kind: 'goal', amountXAF: grossAmount,
+        countryCode, currency: body.currency, operator: body.operator, phone: body.phone,
+        details: { goalId, creditedAmountXAF: amount, feeXAF: fee },
+        onPrepared: async (reference) => adminDb.collection('goalDirectPayments').doc(reference).create({
+          reference, transId: reference, userId: decoded.uid, goalId, amount, fee, grossAmount,
+          status: 'PENDING', method: 'mobile_money', createdAt: FieldValue.serverTimestamp(),
+        }),
+      });
+      return NextResponse.json(result);
+    }
+    const API_USER = process.env.FAPSHI_API_USER;
+    const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
+    if (!API_USER || !SECRET_KEY) return errorResponse('Le paiement est momentanément indisponible.', 503);
+    const userSnap = await adminDb.collection('users').doc(decoded.uid).get();
+    const user = userSnap.exists ? userSnap.data() || {} : {};
+    const baseUrl = getBaseUrl(request);
+    const payload = {
+      amount: grossAmount, currency: 'XAF', description: 'Versement direct vers une épargne Pata',
+      externalId: 'GOAL-' + randomBytes(12).toString('hex'),
+      redirect_url: getPataAppUrl(request) + '/goals',
+      webhook_url: baseUrl + '/api/fapshi/webhook',
+      email: user.email || decoded.email || '', name: user.displayName || 'Client',
+    };
+    const response = await fetch('https://live.fapshi.com/initiate-pay', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', apiuser: API_USER, apikey: SECRET_KEY },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return errorResponse(data.message || 'Le paiement a été refusé.', 400);
+    const transId = data.transId || data.data?.transId;
+    const checkoutUrl = data.data?.url || data.link || data.url;
+    if (!transId || !checkoutUrl) return errorResponse('Le lien de paiement est indisponible.', 502);
+    await adminDb.collection('goalDirectPayments').doc(transId).create({
+      transId, userId: decoded.uid, goalId, amount, fee, grossAmount, status: 'PENDING',
+      method: 'fapshi', checkoutUrl, createdAt: FieldValue.serverTimestamp(),
+    });
+    return NextResponse.json({ success: true, checkoutUrl, transId, amount, fee, grossAmount });
+  } catch (error) { return errorResponse(error.message || 'Impossible de préparer ce versement.', 502); }
+}
+
+
 /* ═══════════════════ ROUTES FAPSHI (DÉPÔTS) ═══════════════════ */
 
 async function handleFapshiCheckout(request) {
@@ -1027,15 +1667,29 @@ async function handleFapshiCheckout(request) {
       || amount < 100
     ) return errorResponse('Le montant doit être un nombre entier d’au moins 100 FCFA, sans virgule ni point.', 400);
 
-    const API_USER = process.env.FAPSHI_API_USER;
-    const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
-    if (!API_USER || !SECRET_KEY) return errorResponse('Configuration incomplète.', 500);
-
     // Le montant saisi est celui qui sera crédité. Les frais s'ajoutent au paiement.
-    const fee = Math.round(amount * 0.05);
+    const fee = calculateServiceFee(amount);
     const paymentProviderFee = Math.round(amount * 0.03);
     const pataRevenue = fee - paymentProviderFee;
     const grossAmount = amount + fee;
+    const countryCode = String(body.countryCode || 'CM').trim().toUpperCase();
+    if (countryCode !== 'CM') {
+      const selected = await createAshtechPayment(request, {
+        uid, kind: 'wallet', amountXAF: grossAmount,
+        countryCode, currency: body.currency, operator: body.operator, phone: body.phone,
+        details: { creditedAmountXAF: amount, feeXAF: fee },
+        onPrepared: async (reference) => adminDb.collection('deposits').doc(reference).create({
+          transId: reference, userId: uid, amount, fee, grossAmount, paymentProviderFee, pataRevenue,
+          currency: 'XAF', description: 'Recharge portefeuille Pata', method: 'mobile_money',
+          status: 'PENDING', createdAt: FieldValue.serverTimestamp(), confirmedAt: null, failedAt: null,
+        }),
+      });
+      return NextResponse.json(selected);
+    }
+
+    const API_USER = process.env.FAPSHI_API_USER;
+    const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
+    if (!API_USER || !SECRET_KEY) return errorResponse('Configuration incomplète.', 500);
 
     const userDoc = await adminDb.collection('users').doc(uid).get();
     const userData = userDoc.exists ? userDoc.data() : {};
@@ -1102,8 +1756,9 @@ async function handleFapshiWebhook(request) {
     if (businessPayment?.handled) return NextResponse.json({ received: true });
     const depositRef = adminDb.collection('deposits').doc(transId);
     const cotisationPaymentRef = adminDb.collection('cotisationPayments').doc(transId);
-    const [depDoc, cotisationDoc] = await Promise.all([depositRef.get(), cotisationPaymentRef.get()]);
-    if ((!depDoc.exists || depDoc.data()?.status === 'CONFIRMED') && (!cotisationDoc.exists || cotisationDoc.data()?.status === 'CONFIRMED')) {
+    const goalDirectRef = adminDb.collection('goalDirectPayments').doc(transId);
+    const [depDoc, cotisationDoc, goalDirectDoc] = await Promise.all([depositRef.get(), cotisationPaymentRef.get(), goalDirectRef.get()]);
+    if ((!depDoc.exists || depDoc.data()?.status === 'CONFIRMED') && (!cotisationDoc.exists || cotisationDoc.data()?.status === 'CONFIRMED') && (!goalDirectDoc.exists || goalDirectDoc.data()?.status === 'CONFIRMED')) {
       return NextResponse.json({ received: true });
     }
     const API_USER = process.env.FAPSHI_API_USER;
@@ -1129,7 +1784,29 @@ async function handleFapshiWebhook(request) {
       } else if (cotisationDoc.exists) {
         validateCotisationProviderPayment(verifyData, cotisationDoc.data(), transId);
         await confirmCotisationPayment(transId);
+      } else if (goalDirectDoc.exists) {
+        const goalPayment = goalDirectDoc.data() || {};
+        const expected = Number(goalPayment.grossAmount || 0);
+        if (verifyData.amount !== undefined && verifyData.amount !== null && Math.round(Number(verifyData.amount)) !== expected) {
+          throw new Error('Le montant confirmé ne correspond pas au versement vers l’épargne.');
+        }
+        const goalRef = adminDb.collection('users').doc(goalPayment.userId).collection('goals').doc(goalPayment.goalId);
+        const goalDepositRef = goalRef.collection('deposits').doc(transId);
+        await adminDb.runTransaction(async (transaction) => {
+          const [fresh, goalSnap, depositSnap] = await Promise.all([
+            transaction.get(goalDirectRef), transaction.get(goalRef), transaction.get(goalDepositRef),
+          ]);
+          if (!fresh.exists || fresh.data()?.status === 'CONFIRMED') return;
+          if (!goalSnap.exists) throw new Error('Objectif d’épargne introuvable.');
+          if (!depositSnap.exists) transaction.create(goalDepositRef, {
+            amount: Number(fresh.data()?.amount || 0), date: getDoualaDateKey(),
+            source: 'mobile_money', paymentReference: transId, createdAt: FieldValue.serverTimestamp(),
+          });
+          transaction.update(goalDirectRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
+        });
       }
+    } else if (goalDirectDoc.exists && ['FAILED', 'EXPIRED', 'CANCELLED', 'CANCELED'].includes(providerStatus)) {
+      await goalDirectRef.set({ status: 'FAILED', failedAt: FieldValue.serverTimestamp() }, { merge: true });
     } else if (cotisationDoc.exists && ['FAILED', 'EXPIRED', 'CANCELLED', 'CANCELED'].includes(providerStatus)) {
       await releaseCotisationPayment(transId, providerStatus);
     }
@@ -1148,11 +1825,14 @@ async function handleFapshiStatus(request) {
     if (!transId) return errorResponse('Transaction introuvable.', 404);
     const depositRef = adminDb.collection('deposits').doc(transId);
     const cotisationRef = adminDb.collection('cotisationPayments').doc(transId);
-    const [depDoc, cotDoc] = await Promise.all([depositRef.get(), cotisationRef.get()]);
+    const goalDirectRef = adminDb.collection('goalDirectPayments').doc(transId);
+    const [depDoc, cotDoc, goalDirectDoc] = await Promise.all([depositRef.get(), cotisationRef.get(), goalDirectRef.get()]);
     if (depDoc.exists && depDoc.data().userId === decoded.uid) {
       if (depDoc.data().status === 'CONFIRMED') return NextResponse.json({ success: true, status: 'CONFIRMED' });
     } else if (cotDoc.exists && cotDoc.data().userId === decoded.uid) {
       if (cotDoc.data().status === 'CONFIRMED') return NextResponse.json({ success: true, status: 'CONFIRMED' });
+    } else if (goalDirectDoc.exists && goalDirectDoc.data().userId === decoded.uid) {
+      if (goalDirectDoc.data().status === 'CONFIRMED') return NextResponse.json({ success: true, status: 'CONFIRMED' });
     } else {
       return errorResponse('Transaction introuvable.', 404);
     }
@@ -1172,15 +1852,38 @@ async function handleFapshiStatus(request) {
           transaction.update(userRef, { balance: (Number(userDoc.data().balance) || 0) + Number(fresh.data().amount || 0) });
           transaction.update(depositRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
         });
-      } else {
+      } else if (cotDoc.exists) {
         validateCotisationProviderPayment(data, cotDoc.data(), transId);
         await confirmCotisationPayment(transId);
+      } else if (goalDirectDoc.exists) {
+        const goalPayment = goalDirectDoc.data() || {};
+        if (data.amount !== undefined && data.amount !== null && Math.round(Number(data.amount)) !== Number(goalPayment.grossAmount)) {
+          return errorResponse('Le montant confirmé ne correspond pas au versement.', 409);
+        }
+        const goalRef = adminDb.collection('users').doc(decoded.uid).collection('goals').doc(goalPayment.goalId);
+        const goalDepositRef = goalRef.collection('deposits').doc(transId);
+        await adminDb.runTransaction(async (transaction) => {
+          const [fresh, goalSnap, depositSnap] = await Promise.all([
+            transaction.get(goalDirectRef), transaction.get(goalRef), transaction.get(goalDepositRef),
+          ]);
+          if (!fresh.exists || fresh.data()?.status === 'CONFIRMED') return;
+          if (!goalSnap.exists) throw new Error('Objectif d’épargne introuvable.');
+          if (!depositSnap.exists) transaction.create(goalDepositRef, {
+            amount: Number(fresh.data()?.amount || 0), date: getDoualaDateKey(),
+            source: 'mobile_money', paymentReference: transId, createdAt: FieldValue.serverTimestamp(),
+          });
+          transaction.update(goalDirectRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
+        });
       }
       return NextResponse.json({ success: true, status: 'CONFIRMED' });
     }
     const providerStatus = String(data.status || '').toUpperCase();
     if (cotDoc.exists && ['FAILED', 'EXPIRED', 'CANCELLED', 'CANCELED'].includes(providerStatus)) {
       await releaseCotisationPayment(transId, providerStatus);
+      return NextResponse.json({ success: true, status: 'FAILED' });
+    }
+    if (goalDirectDoc.exists && ['FAILED', 'EXPIRED', 'CANCELLED', 'CANCELED'].includes(providerStatus)) {
+      await goalDirectRef.set({ status: 'FAILED', failedAt: FieldValue.serverTimestamp() }, { merge: true });
       return NextResponse.json({ success: true, status: 'FAILED' });
     }
     return NextResponse.json({ success: true, status: 'PENDING' });
@@ -1240,15 +1943,37 @@ async function handleSubscriptionCheckout(request) {
     uid = decoded.uid;
     const body = await request.json();
     const months = Math.max(1, Math.min(12, parseInt(body.months, 10) || 1));
-    const API_USER = process.env.FAPSHI_API_USER;
-    const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
-    if (!API_USER || !SECRET_KEY) return errorResponse('Configuration incomplète.', 500);
-
     const userDoc = await adminDb.collection('users').doc(uid).get();
     const userData = userDoc.exists ? userDoc.data() : {};
     referralReservation = await reserveReferralDiscount(uid);
     const pricing = calculatePremiumPricing(months, referralReservation.eligible);
     const amount = referralPremiumPrice(months, referralReservation.eligible);
+    const countryCode = String(body.countryCode || 'CM').trim().toUpperCase();
+    if (countryCode !== 'CM') {
+      const selected = await createAshtechPayment(request, {
+        uid, kind: 'premium', amountXAF: amount,
+        countryCode, currency: body.currency, operator: body.operator, phone: body.phone,
+        details: { months, grantedMonths: months, amount, regularAmount: pricing.regularAmount,
+          bundleDiscount: pricing.bundleSavings, referralDiscount: pricing.referralDiscount,
+          totalSavings: pricing.totalSavings, referralDiscountApplied: referralReservation.eligible === true,
+          referralReservationKey: referralReservation.reservationKey || null,
+          email: userData.email || decoded.email || '', displayName: userData.displayName || 'Client' },
+        onPrepared: async (reference) => adminDb.collection('subscriptionPayments').doc(reference).create({
+          transId: reference, userId: uid, amount, months, grantedMonths: months,
+          regularAmount: pricing.regularAmount, bundleDiscount: pricing.bundleSavings,
+          referralDiscount: pricing.referralDiscount, totalSavings: pricing.totalSavings,
+          method: 'mobile_money', paymentProviderFee: Math.round(amount * 0.03),
+          status: 'PENDING', referralDiscountApplied: referralReservation.eligible === true,
+          referralReservationKey: referralReservation.reservationKey || null,
+          createdAt: FieldValue.serverTimestamp(),
+        }),
+      });
+      return NextResponse.json(selected);
+    }
+
+    const API_USER = process.env.FAPSHI_API_USER;
+    const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
+    if (!API_USER || !SECRET_KEY) return errorResponse('Configuration incomplète.', 500);
 
     const baseUrl = getBaseUrl(request);
     const origin = request.headers.get('origin') || baseUrl;
@@ -9757,7 +10482,8 @@ async function handleCotisationsList(request) {
           if (pendingSnap.exists && pendingSnap.data()?.status === 'PENDING') {
             const payment = pendingSnap.data();
             myMemberPendingPayment = {
-              transId: payment.transId, checkoutUrl: payment.checkoutUrl,
+              transId: payment.transId, checkoutUrl: payment.checkoutUrl, ussdCode: payment.ussdCode || null,
+              method: payment.method || 'fapshi', paymentCountryCode: payment.paymentCountryCode || 'CM',
               amount: cotisationMoney(payment.amount), penaltyAmount: cotisationMoney(payment.penaltyAmount),
               fee: cotisationMoney(payment.fee), grossAmount: cotisationMoney(payment.grossAmount),
             };
@@ -11221,10 +11947,6 @@ async function handleCotisationPay(request) {
     const membersSnap = await groupRef.collection('members').where('active', '==', true).get();
     const expectedMembers = cotisationExpectedMembers(group, group.memberCount);
     if (membersSnap.size < 2 || membersSnap.size !== expectedMembers) return errorResponse('Le groupe doit être complet et lancé avant les versements.', 409);
-    const apiUser = process.env.FAPSHI_API_USER;
-    const apiKey = process.env.FAPSHI_SECRET_KEY;
-    if (!apiUser || !apiKey) return errorResponse('Le service de paiement est momentanément indisponible. Réessaie plus tard.', 503);
-
     // Réservation atomique : un seul lien Fapshi non terminé par membre et par cycle.
     const reservationId = randomBytes(18).toString('hex');
     const reservation = await adminDb.runTransaction(async (transaction) => {
@@ -11251,7 +11973,7 @@ async function handleCotisationPay(request) {
       const penaltyAmount = due > 0 && !cotisationMoney(contribution.penaltyPaid) && cotisationIsLate(fresh, freshMeta)
         ? cotisationLateFee(fresh) : 0;
       const feeBaseAmount = amount + penaltyAmount;
-      const fee = Math.round(feeBaseAmount * 0.05);
+      const fee = calculateServiceFee(feeBaseAmount);
       const paymentProviderFee = Math.round(feeBaseAmount * 0.03);
       const pataRevenue = fee - paymentProviderFee;
       const grossAmount = feeBaseAmount + fee;
@@ -11265,8 +11987,60 @@ async function handleCotisationPay(request) {
       return { group: fresh, user: freshUser.data(), due, penaltyAmount, fee, paymentProviderFee, pataRevenue, grossAmount, meta: freshMeta };
     });
 
-    const baseUrl = getBaseUrl(request);
     const userData = reservation.user;
+    const countryCode = String(body.countryCode || 'CM').trim().toUpperCase();
+    if (countryCode !== 'CM') {
+      try {
+      const selected = await createAshtechPayment(request, {
+        uid, kind: 'cotisation', amountXAF: reservation.grossAmount,
+        countryCode, currency: body.currency, operator: body.operator, phone: body.phone,
+        details: { groupId, reservationId, amount, penaltyAmount: reservation.penaltyAmount,
+          fee: reservation.fee, paymentProviderFee: reservation.paymentProviderFee,
+          pataRevenue: reservation.pataRevenue, grossAmount: reservation.grossAmount,
+          cycleKey: reservation.meta.cycleKey, cycleIndex: reservation.meta.cycleIndex,
+          cycleStartDate: reservation.meta.startDate, dueAt: reservation.meta.dueAt,
+          groupName: reservation.group.name || 'Cotisation',
+          displayName: userData.displayName || 'Membre' },
+        onPrepared: async (reference) => {
+          await adminDb.collection('cotisationPayments').doc(reference).create({
+            transId: reference, reservationId, userId: uid, groupId,
+            groupName: reservation.group.name || 'Cotisation',
+            cycleKey: reservation.meta.cycleKey, cycleIndex: reservation.meta.cycleIndex,
+            cycleStartDate: reservation.meta.startDate, dueAt: reservation.meta.dueAt,
+            displayName: userData.displayName || 'Membre', amount,
+            penaltyAmount: reservation.penaltyAmount, fee: reservation.fee,
+            grossAmount: reservation.grossAmount, paymentProviderFee: reservation.paymentProviderFee,
+            pataRevenue: reservation.pataRevenue, method: 'mobile_money', status: 'PENDING',
+            checkoutUrl: null, createdAt: FieldValue.serverTimestamp(),
+          });
+          await adminDb.runTransaction(async (transaction) => {
+            const freshMember = await transaction.get(memberRef);
+            if (freshMember.exists && freshMember.data()?.pendingPaymentId === reservationId) {
+              transaction.update(memberRef, { pendingPaymentTransId: reference });
+            }
+          });
+        },
+      });
+      await adminDb.collection('cotisationPayments').doc(selected.reference).set({
+        checkoutUrl: selected.waveUrl || null, ussdCode: selected.ussdCode || null,
+        paymentCountryCode: countryCode, paymentCurrency: selected.currency,
+      }, { merge: true });
+      return NextResponse.json({ ...selected, amount, penaltyAmount: reservation.penaltyAmount,
+        fee: reservation.fee, grossAmount: reservation.grossAmount });
+      } catch (error) {
+        await releaseCotisationReservation(groupId, uid, reservationId, error.message || 'Paiement non initialisé.').catch(() => {});
+        throw error;
+      }
+    }
+
+    const apiUser = process.env.FAPSHI_API_USER;
+    const apiKey = process.env.FAPSHI_SECRET_KEY;
+    if (!apiUser || !apiKey) {
+      await releaseCotisationReservation(groupId, uid, reservationId, 'Configuration de paiement indisponible.');
+      return errorResponse('Le service de paiement est momentanément indisponible. Réessaie plus tard.', 503);
+    }
+
+    const baseUrl = getBaseUrl(request);
     const payload = {
       amount: reservation.grossAmount, currency: 'XAF',
       description: 'Cotisation Pata — ' + String(reservation.group.name || 'Groupe').slice(0, 60),
@@ -12931,6 +13705,11 @@ async function handleSupportReopen(request) {
 }
 
 const ROUTES = {
+  'payments/catalog': { GET: handlePaymentCatalog },
+  'payments/otp': { POST: handleAshtechPaymentOtp },
+  'payments/status': { POST: handleUnifiedPaymentStatus },
+  'payments/webhook': { POST: handleAshtechPaymentWebhook },
+  'goals/pay-direct': { POST: handleGoalDirectCheckout },
   'fapshi/checkout':       { POST: handleFapshiCheckout },
   'fapshi/webhook':        { POST: handleFapshiWebhook },
   'fapshi/status':         { POST: handleFapshiStatus },

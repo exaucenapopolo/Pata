@@ -12,6 +12,7 @@ import { useDeposits } from '@/hooks/useDeposits';
 import { formatCurrency, formatDate, getPreferredLocale } from '@/lib/utils';
 import { AssistantShortcut } from '@/components/ai/AssistantShortcut';
 import { usePersistentPageState } from '@/hooks/usePersistentPageState';
+import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus } from '@/components/payments/PaymentMethodFields';
 
 const QUICK_AMOUNTS = [500, 1000, 2000, 5000, 10000, 25000];
 
@@ -34,6 +35,8 @@ export default function WalletPage() {
   const [amount, setAmount] = usePersistentPageState('wallet', 'amount', '1000', user?.uid);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [paymentNotice, setPaymentNotice] = useState('');
+  const [paymentSelection, setPaymentSelection] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
   const [walletTransactions, setWalletTransactions] = useState([]);
   const [transactionsLoading, setTransactionsLoading] = useState(true);
 
@@ -77,14 +80,13 @@ export default function WalletPage() {
     async (transId) => {
       if (!user) return false;
       try {
-        const token = await user.getIdToken();
-        const res = await fetch('/api/fapshi/status', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ transId }),
-        });
-        const data = await res.json();
-        return data.success && data.status === 'CONFIRMED';
+        const data = await getUnifiedPaymentStatus(user, transId);
+        if (data.status === 'CONFIRMED') {
+          setPaymentNotice('Recharge confirmée. Ton portefeuille a été crédité.');
+          return true;
+        }
+        if (data.status === 'FAILED') setPaymentNotice('Le paiement a échoué. Aucun montant n’a été crédité.');
+        return false;
       } catch {
         return false;
       }
@@ -110,6 +112,7 @@ export default function WalletPage() {
   const onSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setPaymentNotice('');
     const amountNum = Number(amount);
     if (!/^\d+$/.test(String(amount)) || !Number.isSafeInteger(amountNum) || amountNum < 100) {
       return setError('Saisis un montant entier, sans virgule ni point, d’au moins 100 FCFA.');
@@ -120,13 +123,13 @@ export default function WalletPage() {
       const res = await fetch('/api/fapshi/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ amount: amountNum, description: 'Recharge de solde' }),
+        body: JSON.stringify({ amount: amountNum, description: 'Recharge de solde', ...paymentSelection }),
       });
       const data = await res.json();
-      if (!data.success || !data.checkoutUrl) {
-        throw new Error('Recharge indisponible pour le moment. Réessaie dans quelques instants.');
-      }
-      window.location.href = data.checkoutUrl;
+      if (!data.success) throw new Error(data.error || 'Recharge indisponible pour le moment.');
+      const result = await continueUnifiedPayment(user, data);
+      if (result?.reference && result.status !== 'CONFIRMED') setPaymentNotice('Paiement en attente de validation. Ton portefeuille sera crédité automatiquement après confirmation.');
+      if (result?.status === 'CONFIRMED') setPaymentNotice('Recharge confirmée. Ton portefeuille a été mis à jour.');
     } catch (err) {
       setError('Impossible de lancer la recharge pour le moment. Vérifie ta connexion puis réessaie.');
       setSubmitting(false);
@@ -179,12 +182,14 @@ export default function WalletPage() {
               ))}
             </div>
           </div>
+          <PaymentMethodFields user={user} value={paymentSelection} onChange={setPaymentSelection} amountXAF={totalToPay} disabled={submitting} />
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <div className="flex items-center justify-between gap-3 text-xs text-slate-600"><span>Montant crédité au portefeuille</span><strong className="tabular-nums text-slate-900">{validAmount ? formatCurrency(parsedAmount) : '—'}</strong></div>
             <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Frais de service (5 %)</span><strong className="tabular-nums text-slate-900">{validAmount ? formatCurrency(serviceFee) : '—'}</strong></div>
             <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm font-bold text-slate-950"><span>Total à payer</span><span className="tabular-nums">{validAmount ? formatCurrency(totalToPay) : '—'}</span></div>
           </div>
           {error && <p className="text-sm text-red-600">{error}</p>}
+          {paymentNotice && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-800">{paymentNotice}</p>}
           <Button type="submit" className="w-full" disabled={submitting}>
             <Plus size={16} /> {submitting ? 'Ouverture…' : validAmount ? 'Payer ' + formatCurrency(totalToPay) : 'Recharger'}
           </Button>

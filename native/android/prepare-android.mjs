@@ -65,6 +65,7 @@ execFileSync('npx', [
 
 for (const file of [
   'MainActivity.java',
+  'PataSecurityPlugin.java',
   'PataQuickCapturePlugin.java',
   'PataQuickCaptureAuthStore.java',
   'PataQuickCaptureActivity.java',
@@ -357,6 +358,10 @@ const gradlePath = path.join(root, 'android/app/build.gradle');
 if (fs.existsSync(gradlePath)) {
   let gradle = fs.readFileSync(gradlePath, 'utf8');
   const requiredDependencies = [
+    {
+      marker: 'androidx.biometric:biometric',
+      declaration: '    implementation "androidx.biometric:biometric:1.1.0"',
+    },
     {
       marker: 'androidx.work:work-runtime',
       declaration: '    implementation "androidx.work:work-runtime:2.9.1"',

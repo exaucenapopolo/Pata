@@ -8,6 +8,12 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
 import android.os.Build;
 import android.provider.OpenableColumns;
 import com.getcapacitor.BridgeActivity;
@@ -23,11 +29,17 @@ public class MainActivity extends BridgeActivity {
     private static final String QUICK_PREFS = "PataQuickCapture";
     private static final String SITE_ORIGIN = "https://www.pata-yam.site";
     private static final long MAX_SHARED_BYTES = 12L * 1024L * 1024L;
+    private static final long APP_LOCK_TIMEOUT_MS = 10L * 60L * 1000L;
+    private final Handler securityHandler = new Handler(Looper.getMainLooper());
+    private boolean appUnlocked = false;
+    private boolean biometricPromptShowing = false;
+    private long backgroundStartedAt = 0L;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(PataSmsPlugin.class);
         registerPlugin(PataQuickCapturePlugin.class);
+        registerPlugin(PataSecurityPlugin.class);
         super.onCreate(savedInstanceState);
         createPataNotificationChannel();
         captureSharedIntent(getIntent());
@@ -40,6 +52,78 @@ public class MainActivity extends BridgeActivity {
         setIntent(intent);
         captureSharedIntent(intent);
         openShortcutOrNotificationTarget(intent);
+    }
+
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!isAppLockEnabled()) {
+            appUnlocked = true;
+            backgroundStartedAt = 0L;
+            return;
+        }
+
+        long elapsed = backgroundStartedAt > 0L ? SystemClock.elapsedRealtime() - backgroundStartedAt : APP_LOCK_TIMEOUT_MS;
+        backgroundStartedAt = 0L;
+        if (!appUnlocked || elapsed >= APP_LOCK_TIMEOUT_MS) {
+            appUnlocked = false;
+            securityHandler.postDelayed(this::requestAppLock, 250L);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (isAppLockEnabled() && appUnlocked && !biometricPromptShowing) {
+            backgroundStartedAt = SystemClock.elapsedRealtime();
+        }
+        super.onPause();
+    }
+
+    private boolean isAppLockEnabled() {
+        return getSharedPreferences(PataSecurityPlugin.PREFS, MODE_PRIVATE)
+            .getBoolean(PataSecurityPlugin.KEY_ENABLED, false);
+    }
+
+    public void requestAppLock() {
+        if (isFinishing() || isDestroyed() || biometricPromptShowing || appUnlocked || !isAppLockEnabled()) return;
+
+        int availability = BiometricManager.from(this).canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG |
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        );
+        if (availability != BiometricManager.BIOMETRIC_SUCCESS) {
+            moveTaskToBack(true);
+            return;
+        }
+
+        biometricPromptShowing = true;
+        BiometricPrompt prompt = new BiometricPrompt(this, ContextCompat.getMainExecutor(this),
+            new BiometricPrompt.AuthenticationCallback() {
+                @Override
+                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                    biometricPromptShowing = false;
+                    appUnlocked = true;
+                    backgroundStartedAt = 0L;
+                }
+
+                @Override
+                public void onAuthenticationError(int errorCode, CharSequence errorMessage) {
+                    biometricPromptShowing = false;
+                    appUnlocked = false;
+                    moveTaskToBack(true);
+                }
+            });
+
+        BiometricPrompt.PromptInfo promptInfo = new BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Déverrouiller Pata")
+            .setSubtitle("Utilise ton empreinte ou le code de verrouillage de ton téléphone")
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG |
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build();
+        prompt.authenticate(promptInfo);
     }
 
     private void createPataNotificationChannel() {

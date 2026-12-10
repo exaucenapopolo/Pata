@@ -31,6 +31,7 @@ import { translateText } from '@/lib/i18n/translations';
 import { playSuccess } from '@/lib/sound';
 import { usePersistentPageState } from '@/hooks/usePersistentPageState';
 import { useAppDialog } from '@/hooks/useAppDialog';
+import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus } from '@/components/payments/PaymentMethodFields';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -191,6 +192,36 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [directAmount, setDirectAmount] = useState('');
+  const [directPaying, setDirectPaying] = useState(false);
+  const [directError, setDirectError] = useState('');
+  const [directNotice, setDirectNotice] = useState('');
+  const [directReference, setDirectReference] = useState('');
+  const [directPaymentSelection, setDirectPaymentSelection] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
+
+  useEffect(() => {
+    if (!user || !directReference) return undefined;
+    let active = true;
+    const verify = async () => {
+      try {
+        const result = await getUnifiedPaymentStatus(user, directReference);
+        if (!active) return;
+        if (result.status === 'CONFIRMED') {
+          setDirectNotice('Paiement confirmé. Ton épargne a été mise à jour.');
+          setDirectReference('');
+          playSuccess();
+        } else if (result.status === 'FAILED') {
+          setDirectError('Le paiement a échoué. Ton objectif n’a pas été crédité.');
+          setDirectReference('');
+        }
+      } catch (verificationError) {
+        console.warn('[PATA GOAL DIRECT PAYMENT STATUS]', verificationError?.message || verificationError);
+      }
+    };
+    void verify();
+    const timer = window.setInterval(verify, 6000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [user, directReference]);
 
   const balance = profile?.balance || 0;
 
@@ -230,6 +261,39 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
         });
       }
     } catch (err) { setError(err.message); } finally { setSaving(false); }
+  };
+
+  const onDirectPayment = async (event) => {
+    event.preventDefault();
+    setDirectError('');
+    setDirectNotice('');
+    const value = Number(directAmount);
+    if (!Number.isSafeInteger(value) || value < 100) {
+      setDirectError('Saisis un montant entier d’au moins 100 FCFA.');
+      return;
+    }
+    setDirectPaying(true);
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch('/api/goals/pay-direct', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ goalId: goal.id, amount: value, ...directPaymentSelection }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success) throw new Error(data.error || 'Impossible de préparer le paiement direct.');
+      const result = await continueUnifiedPayment(user, data);
+      setDirectAmount('');
+      if (result?.status === 'CONFIRMED') {
+        playSuccess();
+        setDirectNotice('Versement confirmé. Ton épargne a été mise à jour.');
+      } else {
+        if (result?.reference) setDirectReference(result.reference);
+        setDirectNotice('Paiement en attente. Ton objectif sera crédité automatiquement après confirmation.');
+      }
+    } catch (err) {
+      setDirectError(err.message || 'Le paiement direct est indisponible pour le moment.');
+    } finally { setDirectPaying(false); }
   };
 
   return (
@@ -285,6 +349,25 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
             )}
             {!plan.hasTarget && <p className="mt-1 text-xs text-brand-800">Caisse libre, sans cible ni échéance imposée.</p>}
           </div>
+        )}
+
+        {(!plan.isReached || isPiggybank) && (
+          <form onSubmit={onDirectPayment} className="rounded-xl border border-brand-200 bg-white p-3.5">
+            <div className="mb-3">
+              <h3 className="text-sm font-bold text-slate-900">Payer directement par téléphone</h3>
+              <p className="mt-1 text-xs leading-5 text-slate-500">Verse vers cette épargne sans passer par ton portefeuille Pata. Les frais de service de 5 % sont ajoutés au paiement.</p>
+            </div>
+            <Input label="Montant à ajouter à ton épargne (FCFA)" type="number" min="100" step="1" required value={directAmount} onChange={(event) => setDirectAmount(event.target.value)} />
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center justify-between gap-3 text-xs text-slate-600"><span>Montant crédité</span><strong>{directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? formatCurrency(Number(directAmount)) : '—'}</strong></div>
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Frais de service (5 %)</span><strong>{directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? formatCurrency(Math.round(Number(directAmount) * 0.05)) : '—'}</strong></div>
+              <div className="mt-2 flex items-center justify-between gap-3 border-t border-slate-200 pt-2 text-sm font-bold text-slate-900"><span>Total à payer</span><span>{directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? formatCurrency(Number(directAmount) + Math.round(Number(directAmount) * 0.05)) : '—'}</span></div>
+            </div>
+            <PaymentMethodFields user={user} value={directPaymentSelection} onChange={setDirectPaymentSelection} amountXAF={directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? Number(directAmount) + Math.round(Number(directAmount) * 0.05) : 0} disabled={directPaying} />
+            {directError && <p role="alert" className="mt-2 text-xs leading-5 text-red-600">{directError}</p>}
+            {directNotice && <p role="status" className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-800">{directNotice}</p>}
+            <div className="mt-3 flex justify-end"><Button type="submit" disabled={directPaying || !directAmount || !Number.isSafeInteger(Number(directAmount)) || Number(directAmount) < 100}><Banknote size={14}/>{directPaying ? 'Préparation…' : 'Payer et verser à cette épargne'}</Button></div>
+          </form>
         )}
 
         {!isPiggybank && plan.notStarted && (<div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-700"><CalendarDays size={16} /><span>Démarre le {formatDate(plan.startDate)}</span></div>)}

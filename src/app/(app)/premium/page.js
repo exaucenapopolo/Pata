@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
 import { calculatePremiumPricing } from '@/lib/premiumPricing.mjs';
+import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus } from '@/components/payments/PaymentMethodFields';
 
 const BENEFITS = [
   { group: 'Automatisation et saisie intelligente', items: [
@@ -102,6 +103,9 @@ export default function PremiumPage() {
   const [paymentMethod, setPaymentMethod] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [paymentNotice, setPaymentNotice] = useState('');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [paymentSelection, setPaymentSelection] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
   const [discountEligible, setDiscountEligible] = useState(false);
   const [showAllBenefits, setShowAllBenefits] = useState(false);
   const [benefitFilter, setBenefitFilter] = useState('compare');
@@ -127,6 +131,35 @@ export default function PremiumPage() {
     loadReferralOffer();
     return () => { active = false; };
   }, [user]);
+
+  useEffect(() => {
+    if (!user || !paymentReference) return undefined;
+    let active = true;
+    let timer = null;
+    const verify = async () => {
+      try {
+        const result = await getUnifiedPaymentStatus(user, paymentReference);
+        if (!active) return;
+        if (result.status === 'CONFIRMED') {
+          setSuccess(true);
+          setPaymentNotice('Paiement confirmé. Ton abonnement Premium vient d’être activé.');
+          setPaymentMethod('');
+          setPaymentReference('');
+          return;
+        }
+        if (result.status === 'FAILED') {
+          setError('Le paiement a échoué. Ton abonnement Premium n’a pas été modifié.');
+          setPaymentMethod('');
+          setPaymentReference('');
+        }
+      } catch (verificationError) {
+        console.warn('[PATA PREMIUM PAYMENT STATUS]', verificationError?.message || verificationError);
+      }
+    };
+    void verify();
+    timer = window.setInterval(verify, 6000);
+    return () => { active = false; if (timer) window.clearInterval(timer); };
+  }, [user, paymentReference]);
 
   const pricing = calculatePremiumPricing(months, discountEligible);
   const totalAmount = pricing.totalAmount;
@@ -177,6 +210,7 @@ export default function PremiumPage() {
 
   const handlePayWithFapshi = async () => {
     setError('');
+    setPaymentNotice('');
     setSuccess(false);
     if (!user) {
       setError('Connecte-toi pour continuer.');
@@ -192,13 +226,16 @@ export default function PremiumPage() {
           'Content-Type': 'application/json',
           Authorization: 'Bearer ' + token,
         },
-        body: JSON.stringify({ months }),
+        body: JSON.stringify({ months, ...paymentSelection }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.success || !data.checkoutUrl) {
-        throw new Error(data.error || 'Impossible de préparer le paiement Mobile Money. Réessaie.');
+      if (!response.ok || !data.success) throw new Error(data.error || 'Impossible de préparer le paiement. Réessaie.');
+      const result = await continueUnifiedPayment(user, data);
+      if (result?.status === 'CONFIRMED') setSuccess(true);
+      else if (result?.reference) {
+        setPaymentReference(result.reference);
+        setPaymentNotice('Demande transmise. Valide le paiement sur ton téléphone ; Pata vérifiera automatiquement la confirmation.');
       }
-      window.location.assign(data.checkoutUrl);
     } catch (paymentError) {
       setError(paymentError.message || 'Le service de paiement est momentanément indisponible.');
       setPaymentMethod('');
@@ -254,8 +291,10 @@ export default function PremiumPage() {
           <div><p className="text-[11px] font-semibold uppercase tracking-[.1em] text-slate-500 dark:text-slate-400">Total à payer</p><div className="mt-1 flex items-baseline gap-2"><strong className="text-[30px] font-extrabold leading-none tracking-[-.05em] text-slate-950 dark:text-white">{formatCurrency(totalAmount)}</strong>{pricing.totalSavings > 0 && <span className="text-[11px] text-slate-400 line-through">{formatCurrency(pricing.regularAmount)}</span>}</div></div>
           <span className="pb-0.5 text-[11px] text-slate-500 dark:text-slate-400">{months === 1 ? '30 jours' : (months * 30) + ' jours'}</span>
         </div>
+        <PaymentMethodFields user={user} value={paymentSelection} onChange={setPaymentSelection} amountXAF={totalAmount} disabled={Boolean(paymentMethod)} />
         {(pricing.referralDiscount > 0 || pricing.durationDiscount > 0) && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">{pricing.referralDiscount > 0 && <span>Parrainage : −{formatCurrency(pricing.referralDiscount)}</span>}{pricing.durationDiscount > 0 && <span>Forfait : −{formatCurrency(pricing.durationDiscount)}</span>}</div>}
         {error && <p role="alert" className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 text-[12px] leading-5 text-red-700 dark:bg-[#3a2423] dark:text-red-200">{error}</p>}
+        {paymentNotice && <p role="status" className="mt-3 rounded-xl bg-emerald-50 px-3 py-2.5 text-[12px] leading-5 text-emerald-800 dark:bg-[#173329] dark:text-emerald-200">{paymentNotice}</p>}
         {success && <p role="status" className="mt-3 rounded-xl bg-emerald-50 px-3 py-2.5 text-[12px] font-semibold text-emerald-800 dark:bg-[#173329] dark:text-emerald-200">Paiement confirmé. Ton accès Premium a été prolongé.</p>}
         <Button onClick={handlePayWithFapshi} disabled={Boolean(paymentMethod)} size="lg" className="mt-4 min-h-[50px] w-full rounded-xl text-[13px] font-extrabold shadow-none">{paymentMethod === 'fapshi' ? 'Préparation du paiement…' : isPremium ? 'Prolonger Premium' : 'Activer Premium'}{paymentMethod !== 'fapshi' && <ArrowRight size={16}/>}</Button>
         {balance >= totalAmount ? <button type="button" onClick={handlePayWithBalance} disabled={Boolean(paymentMethod)} className="mt-2 flex min-h-10 w-full items-center justify-center gap-2 text-[12px] font-semibold text-emerald-800 hover:underline disabled:opacity-60 dark:text-emerald-300"><Wallet size={15}/> Payer avec mon portefeuille Pata</button> : <p className="mt-2 text-center text-[11px] text-slate-500 dark:text-slate-400">Portefeuille Pata : {formatCurrency(balance)} · <Link href="/wallet" className="font-semibold text-emerald-800 hover:underline dark:text-emerald-300">Recharger</Link></p>}

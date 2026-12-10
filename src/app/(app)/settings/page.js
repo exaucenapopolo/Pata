@@ -19,6 +19,7 @@ import { useAllBudgets } from '@/hooks/useAllBudgets';
 import { convertCurrencyAmount, getPreferredCurrencyCode, getPreferredLocale } from '@/lib/utils';
 import { NotificationSettings } from '@/components/NotificationSettings';
 import { PinSecuritySettings } from '@/components/security/PinSecuritySettings';
+import { DeviceUnlockSettings } from '@/components/security/DeviceUnlockSettings';
 import { DeviceSessionsSettings } from '@/components/security/DeviceSessionsSettings';
 import { PasswordSettings } from '@/components/security/PasswordSettings';
 import { ReferralsSettings } from '@/components/ReferralsSettings';
@@ -362,7 +363,7 @@ export default function SettingsPage() {
           </div>
         )}
 
-        {activePanel === 'security' && <PinSecuritySettings />}
+        {activePanel === 'security' && <div className="space-y-4"><DeviceUnlockSettings /><PinSecuritySettings /></div>}
         {activePanel === 'password' && <PasswordSettings />}
         {activePanel === 'devices' && <DeviceSessionsSettings />}
         {activePanel === 'smsImport' && <SmsImportSettings />}
