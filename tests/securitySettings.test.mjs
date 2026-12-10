@@ -34,6 +34,8 @@ test('la biométrie Android exige une authentification pour désactiver la prote
   assert.ok(plugin.includes('setAllowedAuthenticators(AUTHENTICATORS)'));
   const activity = read('native/android/com/pata/app/MainActivity.java');
   assert.ok(activity.includes('registerPlugin(PataSecurityPlugin.class)'));
+  assert.match(activity, /public void onResume\(\)/);
+  assert.match(activity, /public void onPause\(\)/);
   const prepare = read('native/android/prepare-android.mjs');
   assert.ok(prepare.includes("'PataSecurityPlugin.java'"));
   assert.ok(prepare.includes('androidx.biometric:biometric'));

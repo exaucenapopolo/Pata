@@ -8,3 +8,4 @@ Interface : surfaces blanches allégées, fond d’écran visible, thème et pol
 
 Relance compilation Android après synchronisation du plugin PataSecurity pour version 1.2.7.
 Nouvelle tentative APK biométrique après alignement des tests de version 1.2.7.
+Correction de compilation native : onResume/onPause sont publics comme l'exige BridgeActivity; relancer APK 1.2.7.

@@ -56,7 +56,7 @@ public class MainActivity extends BridgeActivity {
 
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         if (!isAppLockEnabled()) {
             appUnlocked = true;
@@ -73,7 +73,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onPause() {
+    public void onPause() {
         if (isAppLockEnabled() && appUnlocked && !biometricPromptShowing) {
             backgroundStartedAt = SystemClock.elapsedRealtime();
         }
