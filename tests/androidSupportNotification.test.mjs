@@ -110,7 +110,7 @@ test('la nouvelle version Android est supérieure à la version déjà distribu�
   assert.equal(version.version, '1.2.7');
   assert.equal(version.versionCode, 28);
   assert.match(prepare, /versionCode 28/);
-  assert.match(prepare, /versionName "1\.2\.6"/);
-  assert.match(workflow, /tag_name: android-v1\.2\.6/);
-  assert.match(workflow, /name: Pata Android 1\.2\.6/);
+  assert.match(prepare, /versionName "1\.2\.7"/);
+  assert.match(workflow, /tag_name: android-v1\.2\.7/);
+  assert.match(workflow, /name: Pata Android 1\.2\.7/);
 });
