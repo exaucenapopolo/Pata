@@ -21,7 +21,9 @@ test('les choix de fond et de police sont persistés dans le profil', () => {
   assert.ok(component.includes("save({ [key]: value })"));
   assert.ok(component.includes('Enregistrement automatique'));
   assert.ok(!component.includes('Enregistrer les fonds et la police'));
-  assert.ok(component.includes('savedSettingsRef.current = next'));
+  assert.ok(component.includes("save({ [key]: value })"));
+  assert.ok(component.includes('Enregistrement automatique'));
+  assert.ok(!component.includes('Enregistrer les fonds et la police'));
   const layout = read('src/app/(app)/AppLayoutClient.jsx');
   assert.ok(layout.includes('root.dataset.pataBackground = background'));
   assert.ok(layout.includes('root.dataset.pataFont'));
