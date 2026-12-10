@@ -1,7 +1,7 @@
 {
-  "version": "1.2.6",
-  "versionCode": 27,
-  "downloadAvailable": true,
+  "version": "1.2.7",
+  "versionCode": 28,
+  "downloadAvailable": false,
   "apkUrl": "https://github.com/exaucenapopolo/Pata/releases/latest/download/Pata-Android.apk",
-  "releaseNotes": "Pata 1.2.6 : nouveau service client avec conversations conservées, captures et documents, notifications de réponse et réponse rapide depuis les notifications Android."
+  "releaseNotes": "Pata Android 1.2.7 : verrouillage biométrique natif avec confirmation obligatoire pour la désactivation, plus des améliorations de sécurité et de présentation."
 }

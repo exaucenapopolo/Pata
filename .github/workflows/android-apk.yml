@@ -67,6 +67,8 @@ jobs:
         run: npm run test:offline-quick-capture
       - name: Vérifier la version Android et la préparation de la release
         run: npm run test:android-release-version
+      - name: Vérifier le plugin biométrique et la confirmation de désactivation
+        run: npm run test:android-security
       - name: Tester les calculs de trésorerie, salaires et obligations de l’entreprise
         run: npm run test:business-finance
 
@@ -258,7 +260,7 @@ jobs:
           fi
           echo "Keystore Android validé, certificat de distribution identique et bloc buildTypes.release configuré."
 
-      # Publication Android 1.2.2 : génération, contrôle de signature et activation du téléchargement.
+      # Publication Android 1.2.7 : verrouillage biométrique natif, contrôle de signature et activation du téléchargement.
       - name: Compiler l'APK release signée
         if: ${{ (inputs.publish_release == 'true' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[PUBLISH_ANDROID_RELEASE]'))) && env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
         run: |
@@ -286,8 +288,8 @@ jobs:
         if: ${{ (inputs.publish_release == 'true' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[PUBLISH_ANDROID_RELEASE]'))) && env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-v1.2.6
-          name: Pata Android 1.2.6
+          tag_name: android-v1.2.7
+          name: Pata Android 1.2.7
           target_commitish: main
           generate_release_notes: true
           overwrite_files: true
@@ -301,7 +303,10 @@ jobs:
           from pathlib import Path
           path = Path("public/android-version.json")
           data = json.loads(path.read_text())
+          data["version"] = "1.2.7"
+          data["versionCode"] = 28
           data["downloadAvailable"] = True
+          data["releaseNotes"] = "Pata Android 1.2.7 : verrouillage biométrique natif avec confirmation obligatoire pour la désactivation, plus des améliorations de sécurité et de présentation."
           path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
           PY
           git config user.name "github-actions[bot]"
