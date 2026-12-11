@@ -1025,7 +1025,7 @@ export function SmsImportCoordinator() {
           <button type="button" onClick={() => setModalOpen(false)} className="text-xs font-semibold text-slate-500 underline underline-offset-2">Fermer pour le moment</button>
         </div>
       </Modal>
-      {pending.length > 0 && <button type="button" onClick={() => setModalOpen(true)} className="fixed bottom-24 right-3 z-40 flex items-center gap-2 rounded-full bg-[#075b43] px-4 py-3 text-xs font-semibold text-white shadow-lg lg:bottom-6">
+      {pending.length > 0 && <button type="button" onClick={() => setModalOpen(true)} className="pata-sms-import-launcher fixed bottom-[calc(10rem+env(safe-area-inset-bottom))] right-3 z-[46] flex min-h-11 items-center gap-2 rounded-full bg-[#075b43] px-4 py-3 text-xs font-semibold text-white shadow-lg shadow-slate-900/10 transition-transform active:scale-[.98] lg:bottom-6 lg:left-1/2 lg:right-auto lg:-translate-x-1/2">
         <MessageSquareText size={15}/> {pending.length} import{pending.length > 1 ? 's' : ''} à confirmer
       </button>}
       {notice && pending.length === 0 && <div role="status" className="fixed bottom-24 left-3 right-3 z-[80] flex items-start gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-lg lg:bottom-6 lg:left-auto lg:max-w-sm">

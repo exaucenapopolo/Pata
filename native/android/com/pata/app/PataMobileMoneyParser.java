@@ -132,6 +132,16 @@ public final class PataMobileMoneyParser {
 
     private static Integer detectAmount(String text) {
         String number = "([0-9]+(?:(?:[\\s\\u00a0][0-9]{3})|(?:[.,][0-9]{3}))*(?:[.,]00)?)";
+        // Priorité au montant associé à la phrase qui confirme réellement l'opération.
+        // Ne traverse pas une ponctuation de fin de phrase vers une publicité précédente.
+        Pattern completedTransaction = Pattern.compile(
+            "\\b(?:une\\s+)?transaction\\s+(?:de|of)\\s+" + number + "\\s*(?:" + CURRENCY + ")"
+                + "(?:(?![.!?]\\s).){0,180}?\\b(?:s'est\\s+terminee?\\s+avec\\s+succes|terminee?\\s+avec\\s+succes|completed(?:\\s+successfully)?|successfully)\\b",
+            Pattern.CASE_INSENSITIVE
+        );
+        Integer completedAmount = firstPositiveAmount(text, completedTransaction, 1);
+        if (completedAmount != null) return completedAmount;
+
         Pattern[] authoritative = new Pattern[] {
             Pattern.compile("\\b(?:transfert|transfer)\\s+(?:(?:effectue|effectued)\\s+)?(?:de|of)\\s+" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),
             Pattern.compile("\\b(?:une\\s+)?transaction\\s+(?:de|of)\\s+" + number + "\\s*(?:" + CURRENCY + ")\\b", Pattern.CASE_INSENSITIVE),

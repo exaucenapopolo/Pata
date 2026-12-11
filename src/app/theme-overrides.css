@@ -1224,3 +1224,51 @@ html:not(.dark) .pata-app-shell main .bg-green-50 {
 }
 html:not(.dark) .pata-app-shell main .shadow-emerald-950\/10 { box-shadow: none !important; }
 html.dark .pata-app-shell::before { opacity: .045; }
+
+
+/* Pata — surfaces plus légères : le fond choisi reste visible et le vert
+   est réservé aux actions principales et aux états qui en ont besoin. */
+html:not(.dark) .pata-app-shell main :is(div, section, article)[class*="rounded-"][class*="border"]:not(.pata-dashboard-hero):not(.pata-dashboard-hero *):not([class*="bg-red-"]):not([class*="bg-rose-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]):not([class*="bg-green-"]):not([class*="bg-brand-"]):not([class*="bg-violet-"]):not([class*="bg-purple-"]):not([class*="bg-indigo-"]):not([class*="bg-pink-"]):not([class*="bg-orange-"]):not([class*="bg-gradient"]) {
+  background-color: rgba(255, 255, 255, .48) !important;
+  background-image: none !important;
+  border-color: rgba(100, 116, 139, .13) !important;
+  box-shadow: none !important;
+}
+html:not(.dark) .pata-app-shell main .pata-surface-card,
+html:not(.dark) .pata-app-shell main .rounded-2xl.border.bg-white,
+html:not(.dark) .pata-app-shell main .rounded-xl.border.bg-white {
+  background-color: rgba(255, 255, 255, .64) !important;
+  background-image: none !important;
+  border-color: rgba(100, 116, 139, .16) !important;
+  box-shadow: none !important;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+html:not(.dark) .pata-app-shell main :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  background-color: rgba(255, 255, 255, .76) !important;
+  border-color: rgba(100, 116, 139, .24) !important;
+  box-shadow: none !important;
+}
+html.dark .pata-app-shell main :is(div, section, article)[class*="rounded-"][class*="border"]:not(.pata-dashboard-hero):not(.pata-dashboard-hero *):not([class*="bg-red-"]):not([class*="bg-rose-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]):not([class*="bg-green-"]):not([class*="bg-brand-"]):not([class*="bg-violet-"]):not([class*="bg-purple-"]):not([class*="bg-indigo-"]):not([class*="bg-pink-"]):not([class*="bg-orange-"]):not([class*="bg-gradient"]) {
+  background-color: rgba(24, 37, 31, .60) !important;
+  background-image: none !important;
+  border-color: rgba(148, 163, 184, .12) !important;
+  box-shadow: none !important;
+}
+html.dark .pata-app-shell main .pata-surface-card,
+html.dark .pata-app-shell main .rounded-2xl.border.bg-white,
+html.dark .pata-app-shell main .rounded-xl.border.bg-white {
+  background: rgba(24, 37, 31, .76) !important;
+  border-color: rgba(148, 163, 184, .16) !important;
+  box-shadow: none !important;
+}
+html.dark .pata-app-shell main :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  background-color: rgba(20, 34, 27, .88) !important;
+  border-color: rgba(148, 163, 184, .22) !important;
+  box-shadow: none !important;
+}
+
+/* Actions flottantes : zones indépendantes, toujours sous les fenêtres modales. */
+.pata-sms-import-launcher { z-index: 46; }
+.pata-assistant-launcher,
+.pata-support-launcher { z-index: 45; }

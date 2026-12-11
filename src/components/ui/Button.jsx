@@ -5,10 +5,10 @@ import { cn } from '@/lib/utils';
 export function Button({ children, variant = 'primary', size = 'md', className, disabled, type = 'button', ...rest }) {
   const variants = {
     primary: 'bg-brand-700 text-white shadow-sm focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-offset-2 disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none',
-    secondary: 'border border-brand-100 bg-brand-50/70 text-brand-800 shadow-sm focus-visible:ring-2 focus-visible:ring-brand-200 focus-visible:ring-offset-2 disabled:opacity-50',
+    secondary: 'border border-slate-200 bg-slate-100/80 text-slate-700 shadow-none focus-visible:ring-2 focus-visible:ring-slate-300 focus-visible:ring-offset-2 disabled:opacity-50',
     ghost: 'bg-transparent text-slate-600 focus-visible:ring-2 focus-visible:ring-brand-200 focus-visible:ring-offset-2 disabled:opacity-50',
     danger: 'bg-red-700 text-white shadow-sm focus-visible:ring-2 focus-visible:ring-red-300 focus-visible:ring-offset-2 disabled:opacity-50',
-    outline: 'border border-brand-200 bg-white/70 text-brand-800 focus-visible:ring-2 focus-visible:ring-brand-200 focus-visible:ring-offset-2 disabled:opacity-50',
+    outline: 'border border-slate-200 bg-white/75 text-slate-700 focus-visible:ring-2 focus-visible:ring-slate-300 focus-visible:ring-offset-2 disabled:opacity-50',
   };
 
   const sizes = {

@@ -422,3 +422,17 @@ test('extrait les frais avec décimales sans les ajouter au montant principal', 
   assert.equal(result?.feeAmount, 14.1);
   assert.equal(Object.hasOwn(result || {}, 'balance'), false);
 });
+
+
+test('préfère le montant de la transaction MTN confirmée à la publicité placée avant', () => {
+  const result = parseMobileMoneySms(
+    "Fais une transaction MoMo d'au moins 5 237 F et tente de gagner GROS: Laptop, Internet à vie, Bons d'achat de 25 000F ! Et ce n'est pas tout : profite d'ENCORE PLUS de Bonus Data & Appels avec TOP DEALS+, EXCLUSIVEMENT sur la New MoMo App. Télécharge ici: link.mtn.cm/NewMoMoAppRef. Une transaction de 500 XAF effectuee par MTNC BUNDLES_FORFAITS   (MTN_Bundles) sur votre compte d'argent mobile s'est terminee avec succes a 2026-12-10 16:56:05. Le montant faisait l'objet d'une remise de 0 et de bons de reduction d'une valeur de 0. Message du destinataire du debit : . Votre nouveau solde : 1935 XAF. Les frais s'elevaient a 0 XAF, les frais de fidelite a 0 et la recompense de fidelite a 0. Identifiant de transaction financiere : 20175918608. ID de transaction externe : 424344063309841697.",
+    { sender: 'MTN MoMo', receivedAt: new Date('2026-12-10T16:56:05+01:00') }
+  );
+  assert.equal(result?.eventType, 'send');
+  assert.equal(result?.direction, 'expense');
+  assert.equal(result?.amount, 500);
+  assert.equal(result?.feeAmount, 0);
+  assert.equal(result?.transactionId, '20175918608');
+  assert.notEqual(result?.amount, 5237);
+});

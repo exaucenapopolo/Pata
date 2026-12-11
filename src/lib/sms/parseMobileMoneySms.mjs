@@ -93,6 +93,16 @@ function parseAmount(text) {
   const currency = CURRENCY;
   // Le montant principal doit être explicitement rattaché à une opération.
   // Aucun montant libre n'est choisi : concours, frais et solde sont exclus.
+  // Priorité au montant attaché à la phrase qui confirme réellement la transaction.
+  // La recherche est limitée à la même phrase : une publicité précédente ne peut pas gagner.
+  const completedTransaction = new RegExp(
+    "\\b(?:une\\s+)?transaction\\s+(?:de|of)\\s+" + number + "\\s*" + currency
+      + "(?:(?![.!?]\\s).){0,180}?\\b(?:s'est\\s+terminee?\\s+avec\\s+succes|terminee?\\s+avec\\s+succes|completed(?:\\s+successfully)?|successfully)\\b",
+    "ig"
+  );
+  const completedAmount = firstPositiveAmount(text, completedTransaction);
+  if (completedAmount != null) return completedAmount;
+
   const authoritative = [
     new RegExp("\\b(?:transfert|transfer)\\s+(?:(?:effectue|effectued)\\s+)?(?:de|of)\\s+" + number + "\\s*" + currency + "\\b", "ig"),
     new RegExp("\\b(?:une\\s+)?transaction\\s+(?:de|of)\\s+" + number + "\\s*" + currency + "\\b", "ig"),
