@@ -1268,7 +1268,3 @@ html.dark .pata-app-shell main :is(input:not([type="checkbox"]):not([type="radio
   box-shadow: none !important;
 }
 
-/* Actions flottantes : zones indépendantes, toujours sous les fenêtres modales. */
-.pata-sms-import-launcher { z-index: 46; }
-.pata-assistant-launcher,
-.pata-support-launcher { z-index: 45; }

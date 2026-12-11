@@ -51,6 +51,11 @@ test('les boutons flottants IA et support ont des positions distinctes sur Andro
   assert.match(support, /right-4/);
   assert.match(support, /z-\[95\]/);
   assert.match(support, /Support Pata/);
+
+  const smsImport = read('src/components/SmsImportCoordinator.jsx');
+  assert.match(smsImport, /bottom-\[calc\(10rem\+env\(safe-area-inset-bottom\)\)\]/);
+  assert.match(smsImport, /lg:left-1\/2/);
+  assert.match(smsImport, /z-\[46\]/);
 });
 
 test('la progression de navigation reste animée sans masquer ni bloquer les pages', () => {
