@@ -1,12 +1,4 @@
-Compilation Android requise : sécurité biométrique native avec authentification obligatoire pour désactiver.
-Version cible : Pata Android 1.2.7 (versionCode 28), APK release signée.
-Plugin natif : PataSecurity enregistré dans MainActivity, copié après cap sync et lié à androidx.biometric.
-Désactivation biométrique : empreinte forte ou code de verrouillage Android obligatoire avant suppression de la préférence.
+Compilation Android requise : intégrer les correctifs du parseur SMS Mobile Money natif.
+Version cible : Pata Android 1.2.8 (versionCode 29), APK release signée.
 Publication demandée : [PUBLISH_ANDROID_RELEASE]
-Tests : vérification serveur du PIN actuel, limitation des tentatives, compilation Next.js, compilation Android et vérification de signature APK.
-Interface : surfaces blanches allégées, fond d’écran visible, thème et polices enregistrés automatiquement.
-
-Relance compilation Android après synchronisation du plugin PataSecurity pour version 1.2.7.
-Nouvelle tentative APK biométrique après alignement des tests de version 1.2.7.
-Correction de compilation native : onResume/onPause sont publics comme l'exige BridgeActivity; relancer APK 1.2.7.
-SMS amount parsing priority and floating launcher layout regression checks.
+Contrôles obligatoires : import SMS, compilation Android, certificat de distribution attendu, signature cryptographique et activation du lien uniquement après validation.

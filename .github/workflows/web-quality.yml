@@ -42,6 +42,8 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Vérifier les fonds d’écran, les polices et les verrouillages
         run: node --test tests/appearanceSettings.test.mjs
+      - name: Vérifier le chargement des fiches d’objectifs
+        run: npm run test:goals-page
       - name: Vérifier la désactivation sécurisée du PIN et de la biométrie
         run: npm run test:security-settings
       - name: Tester les notifications et leurs quotas existants

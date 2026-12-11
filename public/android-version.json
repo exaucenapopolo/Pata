@@ -1,7 +1,7 @@
 {
-  "version": "1.2.7",
-  "versionCode": 28,
-  "downloadAvailable": true,
+  "version": "1.2.8",
+  "versionCode": 29,
+  "downloadAvailable": false,
   "apkUrl": "https://github.com/exaucenapopolo/Pata/releases/latest/download/Pata-Android.apk",
-  "releaseNotes": "Pata Android 1.2.7 : verrouillage biométrique natif avec confirmation obligatoire pour la désactivation, plus des améliorations de sécurité et de présentation."
+  "releaseNotes": "Pata Android 1.2.8 : fiabilisation de l’import Mobile Money MTN et amélioration de la présentation."
 }

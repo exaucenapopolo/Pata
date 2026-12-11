@@ -50,12 +50,12 @@ export default function AppLayout({ children }) {
       'source-sans': "'Source Sans 3', sans-serif",
       caveat: "'Caveat', cursive",
     };
-    const background = backgrounds.includes(profile.backgroundStyle) ? profile.backgroundStyle : 'sage';
-    const font = fonts[profile.fontStyle] || fonts.inter;
+    const background = backgrounds.includes(profile.backgroundStyle) ? profile.backgroundStyle : 'dots';
+    const font = fonts[profile.fontStyle] || fonts.nunito;
     root.classList.toggle('dark', theme === 'dark');
     root.dataset.theme = theme;
     root.dataset.pataBackground = background;
-    root.dataset.pataFont = profile.fontStyle && fonts[profile.fontStyle] ? profile.fontStyle : 'inter';
+    root.dataset.pataFont = profile.fontStyle && fonts[profile.fontStyle] ? profile.fontStyle : 'nunito';
     root.style.setProperty('--pata-app-font', font);
     try {
       localStorage.setItem('pata-theme', theme);

@@ -914,7 +914,7 @@ export default function IncomePage() {
         <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5"><p className="text-[10px] leading-4 text-slate-500">Disponible (dettes incluses)</p><p className="mt-1 break-words text-sm font-extrabold tabular-nums text-brand-800 sm:text-base">{availableThisMonth == null ? '—' : formatCurrency(availableThisMonth)}</p></div>
       </div>
       <ScheduledTransactionsPanel kinds={['income', 'debt_borrowed', 'repayment_received']} isPremium={isPremium} compact />
-      <nav aria-label={isEnglish ? 'Income sections' : 'Rubriques des revenus'} className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="tablist">
+      <nav aria-label={isEnglish ? 'Income sections' : 'Rubriques des revenus'} className="grid grid-cols-2 gap-x-4 gap-y-0 border-b border-slate-200/80 sm:grid-cols-3" role="tablist">
           {[
             ['all', isEnglish ? 'All' : 'Tout'],
             ['revenues', isEnglish ? 'Income sources' : 'Revenus'],
@@ -925,7 +925,7 @@ export default function IncomePage() {
           ].map(([value, label]) => (
             <button key={value} type="button" role="tab" aria-selected={incomeSection === value}
               onClick={() => setIncomeSection(value)}
-              className={'pata-filter-pill min-h-10 w-full rounded-xl border px-2 py-2 text-xs font-semibold leading-4 transition ' + (incomeSection === value ? 'is-active border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-800')}>
+              className={'min-h-11 w-full border-b-2 bg-transparent px-2 py-2 text-xs font-semibold leading-4 shadow-none transition ' + (incomeSection === value ? 'border-brand-700 text-brand-800' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-800')}>
               {label}
             </button>
           ))}

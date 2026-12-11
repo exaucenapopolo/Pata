@@ -52,7 +52,8 @@
     "test:android-support-notification": "node --test tests/androidSupportNotification.test.mjs",
     "test:ashtech-payments": "node --test tests/ashtechPaymentPricing.test.mjs",
     "test:security-settings": "node --test tests/securitySettings.test.mjs",
-    "test:android-security": "node --test tests/securitySettings.test.mjs"
+    "test:android-security": "node --test tests/securitySettings.test.mjs",
+    "test:goals-page": "node --test tests/goalsPageRuntime.test.mjs"
   },
   "dependencies": {
     "@capacitor-firebase/authentication": "6.3.1",

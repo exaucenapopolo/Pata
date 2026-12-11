@@ -55,3 +55,30 @@ test('Firestore autorise uniquement les valeurs prévues pour le fond et la poli
     assert.ok(rules.includes("'" + option + "'"), 'police absente des règles : ' + option);
   }
 });
+
+ 
+test('les nouveaux profils utilisent le thème clair, le fond Points et Nunito par défaut', () => {
+  const profile = read('src/lib/firestore/profile.js');
+  const component = read('src/components/AppearanceSettings.jsx');
+  const layout = read('src/app/(app)/AppLayoutClient.jsx');
+  const themeSync = read('src/components/ThemeSync.jsx');
+  assert.ok(profile.includes("theme: existing.theme || 'light'"));
+  assert.ok(profile.includes("backgroundStyle: existing.backgroundStyle || 'dots'"));
+  assert.ok(profile.includes("fontStyle: existing.fontStyle || 'nunito'"));
+  assert.ok(component.includes("BACKGROUNDS, 'dots'"));
+  assert.ok(component.includes("FONTS, 'nunito'"));
+  assert.ok(layout.includes(": 'dots'"));
+  assert.ok(layout.includes('fonts.nunito'));
+  assert.ok(themeSync.includes("profile?.theme === 'dark' ? 'dark' : 'light'"));
+});
+
+test('les onglets de sections utilisent un trait inférieur, sans fond coloré', () => {
+  const dashboard = read('src/app/(app)/dashboard/page.js');
+  const income = read('src/app/(app)/income/page.js');
+  for (const source of [dashboard, income]) {
+    assert.ok(source.includes('role="tablist"'));
+    assert.ok(source.includes('border-b-2'));
+    assert.ok(source.includes('border-brand-700 text-brand-800'));
+    assert.ok(!source.includes('bg-brand-700 text-white'));
+  }
+});

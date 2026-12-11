@@ -27,15 +27,15 @@ const normalize = (value, options, fallback) => options.some((option) => option.
 function applyAppearance(background, font) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  const selectedFont = FONTS.find((option) => option.id === font) || FONTS[0];
-  root.dataset.pataBackground = normalize(background, BACKGROUNDS, 'sage');
+  const selectedFont = FONTS.find((option) => option.id === font) || FONTS.find((option) => option.id === 'nunito');
+  root.dataset.pataBackground = normalize(background, BACKGROUNDS, 'dots');
   root.dataset.pataFont = selectedFont.id;
   root.style.setProperty('--pata-app-font', selectedFont.family);
 }
 
 export function AppearanceSettings({ profile, theme, onThemeChange, save }) {
-  const [background, setBackground] = useState(() => normalize(profile?.backgroundStyle, BACKGROUNDS, 'sage'));
-  const [font, setFont] = useState(() => normalize(profile?.fontStyle, FONTS, 'inter'));
+  const [background, setBackground] = useState(() => normalize(profile?.backgroundStyle, BACKGROUNDS, 'dots'));
+  const [font, setFont] = useState(() => normalize(profile?.fontStyle, FONTS, 'nunito'));
   const [saveState, setSaveState] = useState('idle');
   const [error, setError] = useState('');
   const queueRef = useRef(Promise.resolve());
@@ -46,6 +46,11 @@ export function AppearanceSettings({ profile, theme, onThemeChange, save }) {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+
+  useEffect(() => {
+    setBackground(normalize(profile?.backgroundStyle, BACKGROUNDS, 'dots'));
+    setFont(normalize(profile?.fontStyle, FONTS, 'nunito'));
+  }, [profile?.backgroundStyle, profile?.fontStyle]);
 
   useEffect(() => { applyAppearance(background, font); }, [background, font]);
 

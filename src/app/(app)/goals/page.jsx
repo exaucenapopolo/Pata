@@ -1,7 +1,7 @@
 /* eslint-disable react/no-unescaped-entities */
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useLanguage } from '@/context/LanguageContext';
 import confetti from 'canvas-confetti';
 import {

@@ -583,8 +583,8 @@ export default function DashboardPage() {
           </div>
         </Link>
       )}
-      <nav aria-label={isEnglish ? 'Dashboard sections' : 'Rubriques du tableau de bord'} className="-mx-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="flex min-w-max gap-2 px-1" role="tablist">
+      <nav aria-label={isEnglish ? 'Dashboard sections' : 'Rubriques du tableau de bord'} className="-mx-1 overflow-x-auto border-b border-slate-200/80 pb-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex min-w-max gap-5 px-1" role="tablist">
           {[
             ['all', isEnglish ? 'All' : 'Tout'],
             ['goals', isEnglish ? 'Financial goals' : 'Objectifs financiers'],
@@ -593,7 +593,7 @@ export default function DashboardPage() {
           ].map(([value, label]) => (
             <button key={value} type="button" role="tab" aria-selected={dashboardView === value}
               onClick={() => changeDashboardView(value)}
-              className={'min-h-10 shrink-0 rounded-xl border px-3.5 text-xs font-semibold transition ' + (dashboardView === value ? 'border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-800')}>
+              className={'min-h-11 shrink-0 border-b-2 bg-transparent px-1.5 text-xs font-semibold shadow-none transition ' + (dashboardView === value ? 'border-brand-700 text-brand-800' : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800')}>
               {label}
             </button>
           ))}
