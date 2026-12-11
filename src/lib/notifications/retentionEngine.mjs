@@ -432,6 +432,7 @@ const PREMIUM_FEATURE_HIGHLIGHTS = Object.freeze([
   { title: 'Premium : suis tes dépenses sans limite', body: 'Tu peux enregistrer tes dépenses et suivre leur évolution sans être bloqué par les limites de l’offre gratuite.', target: '/premium' },
   { title: 'Premium : suis tes revenus sans limite', body: 'Garde une trace complète de tes revenus, de leurs sources et de leur évolution au fil des mois.', target: '/premium' },
   { title: 'Premium : développe tes budgets', body: 'Crée et suis tes enveloppes budgétaires pour mieux répartir tes dépenses et voir plus clairement ce qu’il te reste.', target: '/premium' },
+  { title: 'Premium : gère aussi ton entreprise dans Pata', body: 'Sépare tes finances professionnelles de ton argent personnel. Suis les factures clients, les créances et les obligations à payer, puis consulte tes budgets et rapports financiers professionnels.', target: '/businesses' },
   { title: 'Premium : demande conseil à Mč', body: 'L’assistante Mč peut t’aider à examiner tes données financières et à mieux comprendre les choix possibles.', target: '/premium' },
   { title: 'Premium : anticipe avec les prévisions', body: 'Les prévisions avancées t’aident à regarder au-delà du solde du jour et à préparer tes prochaines échéances.', target: '/premium' },
   { title: 'Premium : comprends mieux tes habitudes', body: 'Les analyses avancées t’aident à repérer les catégories qui pèsent le plus et à suivre leur évolution.', target: '/premium' },

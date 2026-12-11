@@ -404,6 +404,20 @@ export function financialReminderEmail({name,headline,message,category,amount,bu
      : /facture/.test(context)
        ? ['Consulte la prochaine échéance.', 'Vérifie les paiements déjà enregistrés.', 'Mets à jour les détails si le montant ou la date a changé.']
        : ['Ouvre la rubrique concernée dans Pata.', 'Vérifie les montants et les opérations réellement enregistrés.', 'Choisis une action simple et réaliste pour la suite.'];
+ const quickLinks = /premium|découverte|decouverte/.test(context)
+   ? [['Avantages Premium', '/premium'], ['Gestion de mes entreprises', '/businesses'], ['Tableau de bord', '/dashboard']]
+   : /objectif|épargne|epargne/.test(context)
+     ? [['Mes objectifs', '/goals'], ['Mes budgets', '/budgets'], ['Mon rapport financier', '/reports']]
+     : /facture/.test(context)
+       ? [['Mes factures', '/bills'], ['Mes dépenses', '/expenses'], ['Mon tableau de bord', '/dashboard']]
+       : /dette|remboursement/.test(context)
+         ? [['Mes dettes', '/debts'], ['Mes dépenses', '/expenses'], ['Mes rapports', '/reports']]
+         : /cotisation/.test(context)
+           ? [['Mes cotisations', '/cotisations'], ['Mes objectifs', '/goals'], ['Mon tableau de bord', '/dashboard']]
+           : [['Mon tableau de bord', '/dashboard'], ['Mes dépenses', '/expenses'], ['Mes rapports', '/reports']];
+ const quickLinksHtml = quickLinks.map(([label, path]) =>
+   `<a href="${escapeEmailHtml(new URL(path, APP_URL).toString())}" style="display:inline-block;margin:0 9px 7px 0;color:#0b5c46;font-size:12px;font-weight:700;text-decoration:underline;">${escapeEmailHtml(label)}</a>`
+ ).join('');
  const actionHtml = actions.map((item, index) => `<tr><td valign="top" style="padding:5px 9px 5px 0;color:#0b5c46;font-size:13px;font-weight:700;">${index + 1}.</td><td style="padding:5px 0;color:#334155;font-size:13px;line-height:1.65;">${escapeEmailHtml(item)}</td></tr>`).join('');
  const bodyHtml = `
    <p style="margin:0 0 14px;color:#334155;font-size:14px;line-height:1.75;">Bonjour ${escapeEmailHtml(name || '')},</p>
@@ -413,6 +427,10 @@ export function financialReminderEmail({name,headline,message,category,amount,bu
    <div style="margin:16px 0;padding:15px 16px;border:1px solid #e5eee8;border-radius:12px;background:#f8faf9;">
      <p style="margin:0 0 8px;color:#173b2c;font-size:13px;font-weight:700;">Ce que tu peux faire</p>
      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${actionHtml}</table>
+   </div>
+   <div style="margin:14px 0;padding:14px 16px;border:1px solid #e5eee8;border-radius:12px;background:#fbfcfb;">
+     <p style="margin:0 0 8px;color:#173b2c;font-size:13px;font-weight:700;">Accès rapides</p>
+     <p style="margin:0;line-height:1.9;">${quickLinksHtml}</p>
    </div>
    <p style="margin:0;color:#475569;font-size:13px;line-height:1.75;">Tu peux retrouver le contexte et les informations détaillées dans ton espace Pata. Prends le temps de vérifier les données avant toute décision.</p>`;
  return renderPataEmail({preheader:headline || 'Un point sur tes finances.',eyebrow:'TON SUIVI FINANCIER',headline:headline || 'Un point mérite ton attention.',bodyHtml,ctaLabel:'Voir les détails dans Pata',ctaUrl:targetUrl});

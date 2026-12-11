@@ -25,10 +25,16 @@ import {
 test('fait tourner les avantages Premium et les conseils financiers des comptes inactifs', () => {
   const firstPremium = getPremiumFeatureHighlight('2026-12-11');
   const nextPremium = getPremiumFeatureHighlight('2026-12-12');
-  const laterPremium = getPremiumFeatureHighlight('2026-12-25');
+  const laterPremium = getPremiumFeatureHighlight('2026-12-26');
   assert.notEqual(firstPremium.title, nextPremium.title);
   assert.notEqual(firstPremium.title, laterPremium.title);
   assert.match(firstPremium.body, /SMS|notifications|budgets|Mč|prévisions/i);
+  const premiumCycle = [];
+  for (let offset = 0; offset < 14; offset += 1) {
+    const date = new Date(Date.UTC(2026, 11, 11 + offset)).toISOString().slice(0, 10);
+    premiumCycle.push(getPremiumFeatureHighlight(date).body);
+  }
+  assert.ok(premiumCycle.some((body) => /entreprise|factures clients|créances/i.test(body)));
   const firstAdvice = getInactiveFinancialAdvice('2026-12-11');
   const nextAdvice = getInactiveFinancialAdvice('2026-12-12');
   assert.notEqual(firstAdvice, nextAdvice);

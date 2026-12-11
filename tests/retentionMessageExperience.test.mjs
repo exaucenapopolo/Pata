@@ -18,6 +18,8 @@ test('les e-mails de secours sont enrichis et distincts du contenu push', () => 
   assert.match(email, /Ce que tu peux faire/);
   assert.match(email, /Prends le temps de vérifier les données/);
   assert.match(email, /Voir les détails dans Pata/);
+  assert.match(email, /Accès rapides/);
+  assert.match(email, /new URL\(path, APP_URL\)/);
   assert.match(email, /Ce message est un point de repère/);
 });
 
