@@ -1477,7 +1477,7 @@ const DEFAULT_BUSINESS_ASHTECH_USER_ID = 'ASHTECH63564017';
 function getBusinessAshtechConfig() {
  const apiKey=String(process.env.ASTECH_API||'').trim();
  if(!apiKey)throw new BusinessError('Le paiement international est momentanément indisponible.',503,'PAYMENT_PROVIDER_CONFIG');
- const baseUrl=String(process.env.ASHTECH_API_BASE_URL||'https://ashtechpay.com').trim().replace(/\\/+$/,'');
+ const baseUrl=String(process.env.ASHTECH_API_BASE_URL||'https://ashtechpay.com').trim().replace(/\/+$/,'');
  let parsed;try{parsed=new URL(baseUrl);}catch{throw new BusinessError('Adresse de paiement invalide.',503);}
  if(parsed.protocol!=='https:')throw new BusinessError('Le service de paiement doit utiliser HTTPS.',503);
  const merchantUserId=String(process.env.ASHTECH_MERCHANT_USER_ID||DEFAULT_BUSINESS_ASHTECH_USER_ID).trim();
@@ -1523,7 +1523,7 @@ async function getBusinessXafRates(){
  return rates;
 }
 async function createPublicBusinessAshtechCheckout({link,attempt,reviewToken,buyerInput,paymentLinkId}){
- const countryCode=String(buyerInput.countryCode||'').trim().toUpperCase(),currency=String(buyerInput.currency||'').trim().toUpperCase(),operator=cleanText(buyerInput.operator,100),phone=String(buyerInput.phone||'').replace(/\\D/g,'');
+ const countryCode=String(buyerInput.countryCode||'').trim().toUpperCase(),currency=String(buyerInput.currency||'').trim().toUpperCase(),operator=cleanText(buyerInput.operator,100),phone=String(buyerInput.phone||'').replace(/\D/g,'');
  if(!/^[A-Z]{2}$/.test(countryCode)||countryCode==='CM'||!/^[A-Z]{3}$/.test(currency)||!operator||phone.length<7||phone.length>15)throw new BusinessError('Choisis un pays de paiement, un opérateur et un numéro de téléphone valides.');
  const [countries,rates]=await Promise.all([getBusinessAshtechCountries(),getBusinessXafRates()]);
  const country=countries.find(row=>row.code===countryCode&&row.currency===currency&&row.operators.some(name=>name.toLowerCase()===operator.toLowerCase()));
