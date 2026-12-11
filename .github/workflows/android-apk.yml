@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - "native/android/BUILD_ANDROID_NOW.flag"
+      - "native/android/**"
+      - "src/lib/sms/**"
+      - "public/android-version.json"
+      - "package.json"
+      - "tests/androidReleaseVersion.test.mjs"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
     inputs:

@@ -456,12 +456,12 @@ const INACTIVE_FINANCIAL_ADVICE = Object.freeze([
 ]);
 
 export function getPremiumFeatureHighlight(dateKey) {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(dateKey || ''))) return PREMIUM_FEATURE_HIGHLIGHTS[0];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))) return PREMIUM_FEATURE_HIGHLIGHTS[0];
   return PREMIUM_FEATURE_HIGHLIGHTS[dayNumber(dateKey) % PREMIUM_FEATURE_HIGHLIGHTS.length];
 }
 
 export function getInactiveFinancialAdvice(dateKey) {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(dateKey || ''))) return INACTIVE_FINANCIAL_ADVICE[0];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))) return INACTIVE_FINANCIAL_ADVICE[0];
   return INACTIVE_FINANCIAL_ADVICE[dayNumber(dateKey) % INACTIVE_FINANCIAL_ADVICE.length];
 }
 
