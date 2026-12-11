@@ -8,13 +8,13 @@ let catalogPromise = null;
 let catalogOwner = null;
 
 async function loadPaymentCatalog(user) {
-  if (!user) throw new Error('Connecte-toi pour choisir un moyen de paiement.');
-  if (catalogCache && catalogOwner === user.uid && Date.now() - catalogCacheAt < 10 * 60 * 1000) return catalogCache;
-  if (catalogPromise && catalogOwner === user.uid) return catalogPromise;
-  catalogOwner = user.uid;
+  const ownerKey = user?.uid || 'public';
+  if (catalogCache && catalogOwner === ownerKey && Date.now() - catalogCacheAt < 10 * 60 * 1000) return catalogCache;
+  if (catalogPromise && catalogOwner === ownerKey) return catalogPromise;
+  catalogOwner = ownerKey;
   catalogPromise = (async () => {
-    const token = await user.getIdToken();
-    const response = await fetch('/api/payments/catalog', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+    const headers = user ? { Authorization: 'Bearer ' + await user.getIdToken() } : {};
+    const response = await fetch('/api/payments/catalog', { headers, cache: 'no-store' });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.success || !Array.isArray(data.countries)) {
       throw new Error(data.error || 'Impossible de charger les pays disponibles.');
@@ -42,7 +42,7 @@ function localCurrency(value, currency) {
 }
 
 export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disabled = false, title = 'Pays et moyen de paiement' }) {
-  const [catalog, setCatalog] = useState(catalogCache && catalogOwner === user?.uid ? catalogCache : null);
+  const [catalog, setCatalog] = useState(catalogCache && catalogOwner === (user?.uid || 'public') ? catalogCache : null);
   const [loading, setLoading] = useState(!catalog);
   const [error, setError] = useState('');
   const [catalogWarning, setCatalogWarning] = useState('');
@@ -50,7 +50,6 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
 
   useEffect(() => {
     let active = true;
-    if (!user) { setLoading(false); setError('Connecte-toi pour continuer.'); return undefined; }
     loadPaymentCatalog(user).then((data) => {
       if (!active) return;
       setCatalog(data);

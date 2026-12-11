@@ -18,6 +18,15 @@ test('les formulaires entreprise passent en une colonne sur les petits écrans',
   assert.match(styles, /\.business-workspace form \.grid-cols-3/);
 });
 
+test('les formulaires professionnels utilisent le Modal partagé dans les sections Entreprise et Équipe', () => {
+  assert.match(businessPage, /import \\{ Modal \\} from '\@\\/components\\/ui\\/Modal';/);
+  assert.match(teamPage, /import \\{ Modal \\} from '\@\\/components\\/ui\\/Modal';/);
+  assert.equal((businessPage.match(/<Modal open=\\{Boolean\\(/g) || []).length, 8);
+  assert.equal((teamPage.match(/<Modal open=\\{Boolean\\(/g) || []).length, 2);
+  assert.match(styles, /\\.business-modal-body[\\s\\S]*?overflow-y: auto;/);
+  assert.match(styles, /\\.business-modal-form > :last-child[\\s\\S]*?position: sticky;/);
+});
+
 test('les fenêtres de l’équipe restent accessibles au-dessus du clavier et des zones système', () => {
   assert.match(teamPage, /max-h-\[calc\(100dvh-env\(safe-area-inset-top\)-env\(safe-area-inset-bottom\)-1rem\)\]/);
   assert.match(teamPage, /overflow-y-auto overscroll-contain/);

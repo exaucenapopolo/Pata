@@ -10,6 +10,7 @@ import { subscribeIncomes } from '@/lib/firestore/incomes';
 import { isIncomeCountedAsSource } from '@/lib/finance/incomeBalances.mjs';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { CloudinaryImageField } from '@/components/ui/CloudinaryImageField';
+import { Modal } from '@/components/ui/Modal';
 import { BUSINESS_EXPENSE_CATEGORIES, BUSINESS_INCOME_CATEGORIES } from '@/lib/business/categories.mjs';
 import {
   createBusinessAccount, createBusinessTransaction, deleteBusinessResource,
@@ -690,9 +691,9 @@ export default function BusinessWorkspacePage() {
       )}
 
 {profileFormOpen && writable && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/50 p-3 sm:items-center">
-          <form onSubmit={submitBusinessProfile} className="max-h-[92dvh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-5">
-            <div className="flex items-center justify-between"><h3 className="font-bold text-slate-900">{en ? 'Business identity' : 'Identité de l’entreprise'}</h3><button type="button" onClick={() => setProfileFormOpen(false)} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500"><X size={18}/></button></div>
+        <Modal open={Boolean(profileFormOpen)} onClose={() => { setProfileFormOpen(false); }} title={en ? 'Business identity' : 'Identité de l’entreprise'} className="max-w-lg" bodyClassName="business-modal-body" priority>
+          <form onSubmit={submitBusinessProfile} className="business-modal-form w-full max-w-lg space-y-3">
+            
             <CloudinaryImageField value={profileForm.logoUrl || ''} onChange={(logoUrl) => setProfileForm({ ...profileForm, logoUrl })} folder="pata/businesses" language={language} label={en ? 'Business logo' : 'Logo de l’entreprise'} />
             <label className="block text-xs font-semibold text-slate-600">{en ? 'Business name' : 'Nom de l’entreprise'}<input required minLength={2} maxLength={100} value={profileForm.name} onChange={(event) => setProfileForm({ ...profileForm, name: event.target.value })} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-normal"/></label>
             <label className="block text-xs font-semibold text-slate-600">{en ? 'Business activity' : 'Activité'}<input maxLength={120} value={profileForm.activity} onChange={(event) => setProfileForm({ ...profileForm, activity: event.target.value })} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-normal"/></label>
@@ -710,13 +711,13 @@ export default function BusinessWorkspacePage() {
             </div>
             <div className="flex gap-2"><button disabled={saving} className="min-h-11 flex-1 rounded-xl bg-[#075b43] text-xs font-semibold text-white">{saving ? (en ? 'Saving…' : 'Enregistrement…') : (en ? 'Save changes' : 'Enregistrer')}</button><button type="button" onClick={() => setProfileFormOpen(false)} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-semibold text-slate-600">{en ? 'Cancel' : 'Annuler'}</button></div>
           </form>
-        </div>
+        </Modal>
       )}
 
       {showTransactionForm && writable && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-3 sm:items-center">
-          <form onSubmit={submitTransaction} className="max-h-[90dvh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-5">
-            <div className="flex items-center justify-between"><h3 className="font-bold text-slate-900">{en ? 'New business transaction' : 'Nouvelle opération professionnelle'}</h3><button type="button" onClick={() => setShowTransactionForm(false)} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500"><X size={18}/></button></div>
+        <Modal open={Boolean(showTransactionForm)} onClose={() => { setShowTransactionForm(false); }} title={en ? 'New business transaction' : 'Nouvelle opération professionnelle'} className="max-w-lg" bodyClassName="business-modal-body" priority>
+          <form onSubmit={submitTransaction} className="business-modal-form w-full max-w-lg space-y-3">
+            
             <div className="grid grid-cols-2 gap-2"><button type="button" onClick={() => setTransactionForm({ ...transactionForm, type: 'income', categoryId: 'sales' })} className={'min-h-10 rounded-lg text-xs font-semibold ' + (transactionForm.type === 'income' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600')}>{en ? 'Income' : 'Entrée'}</button><button type="button" onClick={() => setTransactionForm({ ...transactionForm, type: 'expense', categoryId: 'other' })} className={'min-h-10 rounded-lg text-xs font-semibold ' + (transactionForm.type === 'expense' ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-600')}>{en ? 'Expense' : 'Sortie'}</button></div>
             <label className="block text-xs font-semibold text-slate-600">{en ? 'Amount (XAF)' : 'Montant (FCFA)'}<input type="number" min="1" step="1" required value={transactionForm.amount} onChange={(e) => setTransactionForm({ ...transactionForm, amount: e.target.value })} className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-base"/></label>
             <label className="block text-xs font-semibold text-slate-600">{transactionForm.type === 'expense' && ['purchases','supplier_payment','stock_replenishment','raw_materials'].includes(transactionForm.categoryId) ? (en ? 'Supplier / beneficiary' : 'Fournisseur / bénéficiaire') : (en ? 'Label / source' : 'Libellé / source')}<input required maxLength={120} value={transactionForm.title} onChange={(e) => setTransactionForm({ ...transactionForm, title: e.target.value })} placeholder={transactionForm.type === 'expense' && ['purchases','supplier_payment','stock_replenishment','raw_materials'].includes(transactionForm.categoryId) ? (en ? 'Supplier name' : 'Nom du fournisseur') : ''} className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm"/></label>
@@ -738,13 +739,13 @@ export default function BusinessWorkspacePage() {
             <label className="block text-xs font-semibold text-slate-600">{en ? 'Note (optional)' : 'Note (facultatif)'}<textarea value={transactionForm.note} onChange={(e) => setTransactionForm({ ...transactionForm, note: e.target.value })} rows={2} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label>
             <button disabled={saving} className="min-h-11 w-full rounded-xl bg-[#075b43] text-sm font-semibold text-white">{saving ? (en ? 'Saving…' : 'Enregistrement…') : (en ? 'Save transaction' : 'Enregistrer l’opération')}</button>
           </form>
-        </div>
+        </Modal>
       )}
 
       {showTransferForm && writable && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-3 sm:items-center">
-          <form onSubmit={submitTransfer} className="max-h-[calc(100dvh-1.5rem)] w-full max-w-lg space-y-3 overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 shadow-2xl">
-            <div className="flex items-center justify-between"><h3 className="font-bold text-slate-900">{en ? 'Personal contribution' : 'Apport depuis tes finances personnelles'}</h3><button type="button" onClick={() => setShowTransferForm(false)}><X size={18}/></button></div>
+        <Modal open={Boolean(showTransferForm)} onClose={() => { setShowTransferForm(false); }} title={en ? 'Personal contribution' : 'Apport depuis tes finances personnelles'} className="max-w-lg" bodyClassName="business-modal-body" priority>
+          <form onSubmit={submitTransfer} className="business-modal-form w-full max-w-lg space-y-3">
+            
             <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">
               <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white text-slate-500">{overview.business.logoUrl ? <img src={overview.business.logoUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer"/> : <Building2 size={20}/>}</span>
               <div className="min-w-0"><p className="text-xs font-semibold text-slate-800">{overview.business.name}</p><p className="text-[10px] text-slate-500">{en ? 'Destination business' : 'Entreprise de destination'}</p></div>
@@ -758,13 +759,13 @@ export default function BusinessWorkspacePage() {
             {personalSourcesLoading && <p className="text-xs text-slate-500">Chargement des soldes personnels…</p>}{!personalSourcesLoading && !personalSources.length && <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">Aucune source personnelle ne dispose actuellement d’un solde vérifié et disponible.</p>}
             <button disabled={saving || personalSourcesLoading || !personalSources.length} className="min-h-11 w-full rounded-xl bg-[#075b43] text-sm font-semibold text-white">{saving ? 'Transfert…' : 'Confirmer le transfert'}</button>
           </form>
-        </div>
+        </Modal>
       )}
 
       {showOwnerWithdrawalForm&&writable&&(
-        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/50 p-3">
-          <form onSubmit={submitOwnerWithdrawal} className="max-h-[calc(100dvh-1.5rem)] w-full max-w-lg space-y-3 overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 shadow-2xl">
-            <div className="flex items-center justify-between gap-3"><div><h3 className="font-bold text-slate-900">{en?'Transfer to personal finances':'Transférer vers mes finances personnelles'}</h3><p className="mt-1 text-[10px] text-slate-500">{en?'This is an owner withdrawal, not a business expense.':'Ce mouvement est un retrait du propriétaire, pas une dépense de l’entreprise.'}</p></div><button type="button" onClick={()=>setShowOwnerWithdrawalForm(false)} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500"><X size={18}/></button></div>
+        <Modal open={Boolean(showOwnerWithdrawalForm)} onClose={() => { setShowOwnerWithdrawalForm(false); }} title={en ? 'Transfer to personal finances' : 'Transférer vers mes finances personnelles'} className="max-w-lg" bodyClassName="business-modal-body" priority>
+          <form onSubmit={submitOwnerWithdrawal} className="business-modal-form w-full max-w-lg space-y-3">
+            
             <div className="rounded-xl bg-emerald-50 p-3"><p className="text-[10px] text-emerald-800">{en?'Available business cash':'Trésorerie professionnelle disponible'}</p><p className="mt-1 text-lg font-bold text-emerald-950">{money(overview.totals.cashBalance)}</p></div>
             <label className="block text-xs font-semibold text-slate-600">{en?'Source business account':'Compte professionnel à débiter'}<select required value={ownerWithdrawalForm.accountId} onChange={e=>setOwnerWithdrawalForm(current=>({...current,accountId:e.target.value}))} className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">{accountsForSelect.map(account=><option key={account.id} value={account.id}>{account.name} · {money(account.balance)}</option>)}</select></label>
             <label className="block text-xs font-semibold text-slate-600">{en?'Amount to transfer (XAF)':'Montant à transférer (FCFA)'}<input type="number" min="1" step="1" required value={ownerWithdrawalForm.amount} onChange={e=>setOwnerWithdrawalForm(current=>({...current,amount:e.target.value}))} className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-base"/></label>
@@ -772,13 +773,13 @@ export default function BusinessWorkspacePage() {
             <label className="block text-xs font-semibold text-slate-600">{en?'Note (optional)':'Note (facultatif)'}<textarea rows={2} maxLength={250} value={ownerWithdrawalForm.note} onChange={e=>setOwnerWithdrawalForm(current=>({...current,note:e.target.value}))} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label>
             <button disabled={saving||!accountsForSelect.length} className="min-h-11 w-full rounded-xl bg-[#075b43] text-sm font-semibold text-white">{saving?(en?'Transferring…':'Transfert…'):(en?'Confirm transfer':'Confirmer le transfert')}</button>
           </form>
-        </div>
+        </Modal>
       )}
 
       {showReserveForm&&writable&&(
-        <div className="fixed inset-0 z-[115] flex items-center justify-center bg-slate-950/50 p-3">
-          <form onSubmit={submitReserve} className="max-h-[calc(100dvh-1.5rem)] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl">
-            <div className="flex items-center justify-between gap-3"><div><h3 className="font-bold text-slate-900">{en?'Company reserve':'Réserve de l’entreprise'}</h3><p className="mt-1 text-[10px] text-slate-500">{en?'Earmarking reserve funds does not create an expense or reduce total cash.':'Affecter de l’argent à la réserve ne crée pas une dépense et ne diminue pas la trésorerie totale.'}</p></div><button type="button" onClick={()=>setShowReserveForm(false)} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500"><X size={18}/></button></div>
+        <Modal open={Boolean(showReserveForm)} onClose={() => { setShowReserveForm(false); }} title={en ? 'Company reserve' : 'Réserve de l’entreprise'} className="max-w-md" bodyClassName="business-modal-body" priority>
+          <form onSubmit={submitReserve} className="business-modal-form w-full max-w-md space-y-3">
+            
             <div className="grid grid-cols-2 gap-2"><label className="block text-xs font-semibold text-slate-600">{en?'Reserve target (XAF)':'Objectif de réserve (FCFA)'}<input type="number" min="0" step="1" value={reserveForm.targetAmount} onChange={e=>setReserveForm(current=>({...current,targetAmount:e.target.value}))} className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm"/></label><label className="block text-xs font-semibold text-slate-600">{en?'Target percentage':'Pourcentage cible'}<input type="number" min="0" max="100" step="0.01" value={reserveForm.reservePercent} onChange={e=>setReserveForm(current=>({...current,reservePercent:e.target.value}))} className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm"/></label></div>
             <label className="block text-xs font-semibold text-slate-600">{en?'Action':'Action'}<select value={reserveForm.action} onChange={e=>setReserveForm(current=>({...current,action:e.target.value}))} className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="configure">{en?'Save target only':'Enregistrer l’objectif uniquement'}</option><option value="allocate">{en?'Add money to reserve':'Affecter à la réserve'}</option><option value="release">{en?'Release from reserve':'Libérer depuis la réserve'}</option></select></label>
             {reserveForm.action!=='configure'&&<><label className="block text-xs font-semibold text-slate-600">{en?'Amount (XAF)':'Montant (FCFA)'}<input type="number" min="1" step="1" required value={reserveForm.amount} onChange={e=>setReserveForm(current=>({...current,amount:e.target.value}))} className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-base"/></label><label className="block text-xs font-semibold text-slate-600">{en?'Date':'Date'}<input type="date" required value={reserveForm.date} onChange={e=>setReserveForm(current=>({...current,date:e.target.value}))} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"/></label></>}
@@ -786,41 +787,41 @@ export default function BusinessWorkspacePage() {
             <div className="rounded-xl bg-slate-50 p-3 text-xs"><div className="flex justify-between"><span className="text-slate-500">{en?'Current reserve':'Réserve actuelle'}</span><b>{money(overview.totals.reserveBalance||0)}</b></div><div className="mt-1 flex justify-between"><span className="text-slate-500">{en?'Available outside reserve':'Disponible hors réserve'}</span><b>{money(overview.totals.availableOutsideReserve||0)}</b></div></div>
             <button disabled={saving} className="min-h-11 w-full rounded-xl bg-[#075b43] text-sm font-semibold text-white">{saving?(en?'Saving…':'Enregistrement…'):(en?'Confirm':'Confirmer')}</button>
           </form>
-        </div>
+        </Modal>
       )}
 
       {deletePaymentLinkTarget && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/60 p-3 sm:items-center">
-          <section role="alertdialog" aria-modal="true" className="max-h-[calc(100dvh-1.5rem)] w-full max-w-md space-y-4 overflow-y-auto overscroll-contain rounded-2xl border border-red-100 bg-white p-5 shadow-2xl">
-            <div className="flex items-start gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700"><Trash2 size={19}/></span><div><h3 className="font-bold text-slate-900">{en?'Delete this payment link?':'Supprimer ce lien de paiement ?'}</h3><p className="mt-1 text-xs leading-5 text-slate-600">{en?'The public link will stop working. Payment records and accounting entries will be preserved. This action cannot be undone.':'Le lien public sera désactivé. Les paiements déjà reçus et les écritures comptables seront conservés. Cette action ne peut pas être annulée.'}</p></div></div>
+        <Modal open={Boolean(deletePaymentLinkTarget)} onClose={() => { () => { setDeletePaymentLinkTarget(null); setDeletePaymentLinkConfirmation(''); }; }} title={en ? 'Delete this payment link?' : 'Supprimer ce lien de paiement ?'} className="max-w-md" bodyClassName="business-modal-body" priority>
+          <section className="business-modal-content w-full space-y-4">
+            <div className="flex items-start gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700"><Trash2 size={19}/></span><div><p className="mt-1 text-xs leading-5 text-slate-600">{en?'The public link will stop working. Payment records and accounting entries will be preserved. This action cannot be undone.':'Le lien public sera désactivé. Les paiements déjà reçus et les écritures comptables seront conservés. Cette action ne peut pas être annulée.'}</p></div></div>
             <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs font-semibold text-slate-800">{deletePaymentLinkTarget.title}</p><p className="mt-1 break-all text-[10px] text-slate-500">{deletePaymentLinkTarget.publicUrl}</p></div>
             <label className="block text-xs font-semibold text-slate-700">{en?'Type SUPPRIMER to confirm':'Saisis SUPPRIMER pour confirmer'}<input autoComplete="off" value={deletePaymentLinkConfirmation} onChange={e=>setDeletePaymentLinkConfirmation(e.target.value)} placeholder="SUPPRIMER" className="mt-1.5 h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"/></label>
             <div className="flex gap-2"><button type="button" disabled={busyPaymentLinkId===deletePaymentLinkTarget.id||deletePaymentLinkConfirmation!=='SUPPRIMER'} onClick={confirmDeletePaymentLink} className="min-h-11 flex-1 rounded-xl bg-red-700 px-3 text-xs font-bold text-white disabled:opacity-40">{busyPaymentLinkId===deletePaymentLinkTarget.id?(en?'Deleting…':'Suppression…'):(en?'Confirm deletion':'Confirmer la suppression')}</button><button type="button" onClick={()=>{setDeletePaymentLinkTarget(null);setDeletePaymentLinkConfirmation('');}} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-semibold text-slate-600">{en?'Cancel':'Annuler'}</button></div>
           </section>
-        </div>
+        </Modal>
       )}
 
       {selectedPaymentLink && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/50 p-3 sm:items-center"><section className="max-h-[90dvh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl">
-          <div className="flex items-center justify-between gap-3"><div><h3 className="font-bold text-slate-900">{selectedPaymentLink.title}</h3><p className="mt-1 text-xs text-slate-500">{en?'Offer performance':'Performances de cette offre'}</p></div><button type="button" onClick={()=>{setSelectedPaymentLink(null);setPaymentLinkDetails(null);}} className="rounded-lg p-2 text-slate-500"><X size={18}/></button></div>
+        <Modal open={Boolean(selectedPaymentLink)} onClose={() => { () => { setSelectedPaymentLink(null); setPaymentLinkDetails(null); }; }} title={selectedPaymentLink?.title || (en ? 'Offer performance' : 'Performances de cette offre')} className="max-w-xl" bodyClassName="business-modal-body" priority><section className="business-modal-content w-full space-y-4">
+          
           {paymentDetailsLoading?<p className="py-8 text-center text-xs text-slate-500">{en?'Loading…':'Chargement…'}</p>:paymentLinkDetails&&<>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[[en?'Views':'Vues',paymentLinkDetails.paymentLink?.uniqueViews||0],[en?'Clicks':'Clics',paymentLinkDetails.paymentLink?.clickCount||0],[en?'Successful payments':'Paiements validés',paymentLinkDetails.paymentLink?.successfulPayments||0],[en?'Net received':'Net encaissé',money(paymentLinkDetails.paymentLink?.netRevenue||0)]].map(([label,value])=><div key={label} className="rounded-xl bg-slate-50 p-3"><p className="text-[10px] text-slate-500">{label}</p><b className="mt-1 block text-sm">{value}</b></div>)}</div>
             <div className="grid grid-cols-2 gap-2"><div className="rounded-xl border p-3"><p className="text-[10px] text-slate-500">{en?'Gross sales':'Ventes brutes'}</p><b>{money(paymentLinkDetails.paymentLink?.grossRevenue||0)}</b></div><div className="rounded-xl border p-3"><p className="text-[10px] text-slate-500">{en?'Processing fees':'Frais de traitement'}</p><b>{money(paymentLinkDetails.paymentLink?.feeRevenue||0)}</b></div></div>
             <div className="rounded-xl border border-slate-200 p-3"><h4 className="text-sm font-bold text-slate-800">{en?'Customer reviews':'Avis des clients'}</h4>{(()=>{const count=Number(paymentLinkDetails.paymentLink?.ratingCount)||0,productAvg=count?(Number(paymentLinkDetails.paymentLink?.productRatingTotal)||0)/count:0,businessAvg=count?(Number(paymentLinkDetails.paymentLink?.businessRatingTotal)||0)/count:0;return <div className="mt-3 grid grid-cols-3 gap-2"><div className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] text-slate-500">{en?'Reviews':'Avis'}</p><b className="text-lg">{count}</b></div><div className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] text-slate-500">{en?'Product rating':'Note produit'}</p><b className="text-lg">{productAvg.toFixed(1)} / 5</b></div><div className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] text-slate-500">{en?'Business rating':'Note entreprise'}</p><b className="text-lg">{businessAvg.toFixed(1)} / 5</b></div></div>;})()}{paymentLinkDetails.reviews?.length?<div className="mt-3 space-y-2">{paymentLinkDetails.reviews.map(review=><article key={review.id} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-xs font-semibold text-slate-800">{review.customerName||(en?'Customer':'Client')}</p><p className="mt-1 text-[10px] text-slate-500">{formatDate(review.createdAt)} · {en?'Product':'Produit'} {review.productRating}/5 · {en?'Business':'Entreprise'} {review.businessRating}/5</p></div><span className={'rounded-full px-2 py-1 text-[9px] font-semibold '+(review.verifiedPurchase?'bg-emerald-50 text-emerald-700':'bg-slate-100 text-slate-600')}>{review.verifiedPurchase?(en?'Purchase confirmed':'Achat confirmé'):(en?'Payment attempt':'Tentative de paiement')}</span></div>{review.comment&&<p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-slate-700">{review.comment}</p>}</article>)}</div>:<p className="mt-3 rounded-lg bg-slate-50 p-4 text-center text-xs text-slate-500">{en?'No customer review yet.':'Aucun avis client pour le moment.'}</p>}</div>
             <div><h4 className="text-sm font-bold text-slate-800">{en?'Payment history':'Historique des paiements'}</h4>{paymentLinkDetails.payments?.length?<div className="mt-2 space-y-2">{paymentLinkDetails.payments.map(item=><div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold text-slate-800">{item.payerName||item.customerName||(en?'Customer':'Client')}</p><p className="mt-1 text-[10px] text-slate-500">{item.confirmedDate||formatDate(item.createdAt)} · {item.status}</p></div><div className="shrink-0 text-right"><b className="text-xs">{money(item.amount)}</b>{item.status==='CONFIRMED'&&<p className="text-[10px] text-emerald-700">Net : {money(item.receivedAmount||0)}</p>}</div></div>)}</div>:<p className="mt-2 rounded-xl bg-slate-50 p-4 text-center text-xs text-slate-500">{en?'No payment attempt yet.':'Aucun paiement effectué pour le moment.'}</p>}</div>
           </>}
-        </section></div>
+        </section></Modal>
       )}
       {paymentTarget && writable && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-3 sm:items-center">
-          <form onSubmit={submitPayment} className="max-h-[calc(100dvh-1.5rem)] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 shadow-2xl">
-            <div className="flex items-center justify-between"><h3 className="font-bold text-slate-900">{en ? 'Record a payment' : 'Enregistrer un paiement'}</h3><button type="button" onClick={() => setPaymentTarget(null)}><X size={18}/></button></div>
+        <Modal open={Boolean(paymentTarget)} onClose={() => { () => setPaymentTarget(null); }} title={en ? 'Record a payment' : 'Enregistrer un paiement'} className="max-w-md" bodyClassName="business-modal-body" priority>
+          <form onSubmit={submitPayment} className="business-modal-form w-full max-w-md space-y-3">
+            
             <p className="text-xs text-slate-500">{paymentTarget.title} · reste {money(paymentTarget.remaining ?? paymentTarget.totalAmount ?? paymentTarget.amount)}</p>
             <label className="block text-xs font-semibold text-slate-600">Montant payé (FCFA)<input type="number" min="1" step="1" required value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-base"/></label>
             <label className="block text-xs font-semibold text-slate-600">Compte financier<select value={paymentForm.accountId} onChange={(e) => setPaymentForm({ ...paymentForm, accountId: e.target.value })} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">{accountsForSelect.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
             <button disabled={saving} className="min-h-11 w-full rounded-xl bg-[#075b43] text-sm font-semibold text-white">{saving ? '…' : 'Confirmer le paiement'}</button>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

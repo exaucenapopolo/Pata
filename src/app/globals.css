@@ -324,3 +324,32 @@ html.dark[data-pata-background] .pata-app-shell {
 html.dark[data-pata-background="lavender"] .pata-app-shell {
   background-image: radial-gradient(circle at 10% 10%, rgba(108, 82, 158, .14), transparent 42%);
 }
+
+
+/* Fenêtres professionnelles : même feuille Android que Dépenses et Revenus. */
+.business-modal-body {
+  box-sizing: border-box;
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+}
+.business-modal-form,
+.business-modal-content {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+}
+.business-modal-form > :last-child,
+.business-modal-content > :last-child {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: #fff;
+  padding-top: .75rem;
+  padding-bottom: calc(.5rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 640px) {
+  .business-modal-body { padding: 1.25rem; }
+}

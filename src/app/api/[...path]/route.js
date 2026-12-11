@@ -33,7 +33,7 @@ import { isValidCloudinaryAvatarUrl } from '@/lib/profile/cloudinaryAvatar.mjs';
 import { SUPPORT_ADMIN_EMAIL, sanitizeSupportAttachments, sanitizeSupportText, buildSupportPreview } from '@/lib/support/policy.mjs';
 import { SUPPORT_AGENTS, getSupportAgent } from '@/lib/support/agents.mjs';
 import { isValidSupportProfilePhotoURL } from '@/lib/support/profilePhoto.mjs';
-import { processFapshiBusinessPayment } from '@/lib/business/server';
+import { processFapshiBusinessPayment, confirmAshtechBusinessPayment, failAshtechBusinessPayment } from '@/lib/business/server';
 import { COTISATION_CHAT_PACK_PRICE, COTISATION_CHAT_PACK_SIZE, summarizeCotisationChatQuota, consumeCotisationChatQuota, sanitizeCotisationChatMessage, cotisationChatExpiry } from '@/lib/cotisations/chatPolicy.mjs';
 import {
   sendPataEmail, welcomeEmail, savingsCreatedEmail, customAdminEmail, pinResetEmail, referralJoinedEmail, referralRewardActivatedEmail, newDeviceLoginEmail,
@@ -1126,7 +1126,6 @@ async function loadCurrentXafRates() {
 
 async function handlePaymentCatalog(request) {
   try {
-    await authenticate(request);
     const [catalogCountries, fx] = await Promise.all([loadAshtechPaymentCountries(), loadCurrentXafRates()]);
     const countries = catalogCountries.filter((country) => Number.isFinite(Number(fx.rates[country.currency])) && Number(fx.rates[country.currency]) > 0);
     return NextResponse.json({ success: true, countries, rates: fx.rates, ratesUpdatedAt: fx.updatedAt, ratesNextUpdate: fx.timeNextUpdateUnix });
@@ -1167,6 +1166,8 @@ async function markAshtechPaymentFailed(reference, reason) {
       await premium.ref.set({ status: 'FAILED', failedAt: FieldValue.serverTimestamp() }, { merge: true });
       if (data.referralReservationKey) await releaseReferralDiscount(data.userId, data.referralReservationKey).catch(() => {});
     }
+  } else if (payment.kind === 'business') {
+    await failAshtechBusinessPayment(reference, payment, reason).catch((error) => console.warn('[PATA BUSINESS PAYMENT RELEASE]', error?.message || error));
   } else if (payment.kind === 'cotisation') {
     await releaseCotisationPayment(reference, 'FAILED').catch((error) => console.warn('[PATA COTISATION PAYMENT RELEASE]', error?.message || error));
   }
@@ -1452,6 +1453,10 @@ async function applyAshtechPayment(reference, providerData) {
     const applied = await confirmAshtechPremiumPayment(reference, premiumSnap.data() || {});
     if (!applied.confirmed) throw new Error('Le paiement Premium n’a pas pu être appliqué.');
     await paymentRef.set({ status: 'CONFIRMED', providerTransactionId: providerId, providerStatus: providerData.status || 'success', confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } else if (payment.kind === 'business') {
+    const confirmation = await confirmAshtechBusinessPayment(reference, payment, providerData);
+    if (!confirmation?.handled || confirmation.status !== 'CONFIRMED') throw new Error('Le paiement professionnel n’a pas pu être rapproché.');
+    await paymentRef.set({ status: 'CONFIRMED', providerTransactionId: providerId, providerStatus: providerData.status || 'success', confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   } else if (payment.kind === 'cotisation') {
     const confirmation = await confirmCotisationPayment(reference);
     if (!confirmation?.confirmed) throw new Error('La cotisation confirmée par le prestataire n’a pas pu être enregistrée.');
@@ -1596,6 +1601,57 @@ async function handleAshtechPaymentWebhook(request) {
   }
 }
 
+
+
+function publicBusinessAshtechTokenMatches(payment,token){
+ const expected=String(payment?.publicPaymentTokenHash||'').trim();
+ if(!expected||!token)return false;
+ const supplied=createHash('sha256').update(String(token)).digest('hex');
+ const a=Buffer.from(expected,'hex'),b=Buffer.from(supplied,'hex');
+ return a.length===b.length&&timingSafeEqual(a,b);
+}
+async function authorizePublicBusinessAshtech(body){
+ const reference=String(body.reference||'').trim();
+ if(!reference||reference.includes('/'))throw new Error('Référence de paiement invalide.');
+ const ref=adminDb.collection('ashtechPayTransactions').doc(reference),snap=await ref.get();
+ if(!snap.exists)throw new Error('Paiement introuvable.');
+ const payment=snap.data()||{};
+ if(payment.kind!=='business'||payment.paymentLinkId!==String(body.paymentLinkId||'')||payment.paymentAttemptId!==String(body.attemptId||'')||!publicBusinessAshtechTokenMatches(payment,body.guestToken))throw new Error('Cette demande de paiement n’est pas autorisée.');
+ return {reference,ref,payment};
+}
+async function handlePublicBusinessAshtechStatus(request){
+ try{
+  const body=await request.json().catch(()=>({})),{reference,payment}=await authorizePublicBusinessAshtech(body);
+  if(['CONFIRMED','FAILED'].includes(payment.status))return NextResponse.json({success:true,reference,status:payment.status});
+  if(!payment.providerTransactionId)return NextResponse.json({success:true,reference,status:payment.status||'PENDING',ussdCode:payment.ussdCode||null,waveUrl:payment.waveUrl||null});
+  const result=await callAshtechPaymentApi('/v1/transaction/'+encodeURIComponent(payment.providerTransactionId));
+  if(!result.ok)return NextResponse.json({success:true,reference,status:'PENDING'});
+  const data=normalizeAshtechPayload(result.data),status=ashtechPaymentStatus(data.status||data.payment_status);
+  if(status==='CONFIRMED'){const applied=await applyAshtechPayment(reference,{...data,transaction_id:payment.providerTransactionId});return NextResponse.json({success:true,reference,status:applied.status||'CONFIRMED'});}
+  if(status==='FAILED'){await markAshtechPaymentFailed(reference,data.message||'Paiement refusé.');return NextResponse.json({success:true,reference,status:'FAILED'});}
+  return NextResponse.json({success:true,reference,status:'PENDING',ussdCode:payment.ussdCode||null,waveUrl:payment.waveUrl||null});
+ }catch(error){return errorResponse(error.message||'Impossible de vérifier le paiement.',403);}
+}
+async function handlePublicBusinessAshtechOtp(request){
+ try{
+  const body=await request.json().catch(()=>({})),{reference,ref,payment}=await authorizePublicBusinessAshtech(body),otp=String(body.otp||'').trim();
+  if(!/^[0-9]{3,10}$/.test(otp))return errorResponse('Code de validation invalide.',400);
+  if(payment.status!=='OTP_REQUIRED')return errorResponse('Cette transaction ne demande plus de code de validation.',409);
+  const config=getAshtechPaymentConfig();
+  const result=await callAshtechPaymentApi('/v1/collect','POST',{user_id:payment.merchantUserId||config.merchantUserId,amount:payment.requestedAmount,currency:payment.requestedCurrency,phone:payment.phone,operator:payment.operator,country_code:payment.countryCode,otp,reference:payment.providerReference||reference,notify_url:getPataAppUrl(request)+'/api/payments/webhook?token='+encodeURIComponent(String(process.env.ASHTECH_WEBHOOK_SECRET||''))});
+  const data=normalizeAshtechPayload(result.data),status=ashtechPaymentStatus(data.status||data.payment_status);
+  if(!result.ok&&result.status>=500){await ref.set({status:'PENDING',providerMessage:String(data.message||'Validation à vérifier.').slice(0,300),updatedAt:FieldValue.serverTimestamp()},{merge:true});return NextResponse.json({success:true,reference,status:'PENDING'});}
+  if(status==='FAILED'){await markAshtechPaymentFailed(reference,data.message||'Paiement refusé.');return NextResponse.json({success:true,reference,status:'FAILED'});}
+  if(!result.ok&&status!=='OTP_REQUIRED'&&status!=='CONFIRMED')return errorResponse(data.message||'Code de validation refusé.',400);
+  const providerId=String(data.transaction_id||data.id||payment.providerTransactionId||'').trim();
+  await ref.set({status:status==='OTP_REQUIRED'?'OTP_REQUIRED':'PENDING',providerTransactionId:providerId||null,providerReference:data.reference||payment.providerReference||reference,ussdCode:data.ussd_code||payment.ussdCode||null,waveUrl:data.wave_url||payment.waveUrl||null,providerResponse:JSON.stringify(data).slice(0,1800),updatedAt:FieldValue.serverTimestamp()},{merge:true});
+  if(status==='CONFIRMED'&&providerId){
+   const verification=await callAshtechPaymentApi('/v1/transaction/'+encodeURIComponent(providerId));
+   if(verification.ok){const verified=normalizeAshtechPayload(verification.data);if(ashtechPaymentStatus(verified.status||verified.payment_status)==='CONFIRMED'){const applied=await applyAshtechPayment(reference,{...verified,transaction_id:providerId});return NextResponse.json({success:true,reference,status:applied.status||'CONFIRMED'});}}
+  }
+  return NextResponse.json({success:true,reference,status:status==='OTP_REQUIRED'?'OTP_REQUIRED':'PENDING',ussdCode:data.ussd_code||payment.ussdCode||null,waveUrl:data.wave_url||payment.waveUrl||null});
+ }catch(error){return errorResponse(error.message||'Impossible de valider ce paiement.',403);}
+}
 
 async function handleGoalDirectCheckout(request) {
   try {
@@ -13758,6 +13814,8 @@ const ROUTES = {
   'payments/otp': { POST: handleAshtechPaymentOtp },
   'payments/status': { POST: handleUnifiedPaymentStatus },
   'payments/webhook': { POST: handleAshtechPaymentWebhook },
+  'payments/public/status': { POST: handlePublicBusinessAshtechStatus },
+  'payments/public/otp': { POST: handlePublicBusinessAshtechOtp },
   'goals/pay-direct': { POST: handleGoalDirectCheckout },
   'fapshi/checkout':       { POST: handleFapshiCheckout },
   'fapshi/webhook':        { POST: handleFapshiWebhook },

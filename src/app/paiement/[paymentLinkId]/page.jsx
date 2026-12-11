@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
+import { PaymentMethodFields } from '@/components/payments/PaymentMethodFields';
 import {
   ArrowRight, Building2, CheckCircle2, ChevronLeft, ChevronRight,
   Image as ImageIcon, LoaderCircle, Maximize2, PlayCircle, ShieldCheck,
@@ -64,6 +65,11 @@ export default function PublicBusinessPaymentPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [paying, setPaying] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
+  const [providerPayment, setProviderPayment] = useState(null);
+  const [providerOtp, setProviderOtp] = useState('');
+  const [providerOtpBusy, setProviderOtpBusy] = useState(false);
+  const [providerStatusBusy, setProviderStatusBusy] = useState(false);
   const [activePhoto, setActivePhoto] = useState(0);
   const [lightbox, setLightbox] = useState(null);
   const [businessRating, setBusinessRating] = useState(5);
@@ -137,28 +143,81 @@ export default function PublicBusinessPaymentPage() {
     index: (current.index + direction + current.items.length) % current.items.length,
   } : current);
 
+
+  const goToBusinessReview = (token) => {
+    if (token) {
+      setReviewToken(token);
+      sessionStorage.setItem('pata-payment-review:' + paymentLinkId, token);
+      window.location.assign('/avis-paiement/' + encodeURIComponent(paymentLinkId) + '?token=' + encodeURIComponent(token));
+    }
+  };
+
   const beginCheckout = async () => {
     setPaying(true);
     setError('');
     try {
       const response = await fetch('/api/public/business-payment/' + encodeURIComponent(paymentLinkId), {
-        method: 'POST',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(paymentMethod),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.success || !result.checkoutUrl) {
-        throw new Error(result.error || 'Impossible de préparer le paiement pour le moment. Réessaie.');
+      if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de préparer le paiement pour le moment. Réessaie.');
+      if (result.reviewToken) {
+        setReviewToken(result.reviewToken);
+        sessionStorage.setItem('pata-payment-review:' + paymentLinkId, result.reviewToken);
       }
-      const checkout = new URL(result.checkoutUrl);
-      if (checkout.protocol !== 'https:') throw new Error('Le lien de paiement reçu n’est pas sécurisé.');
-      if (result.reviewToken) { setReviewToken(result.reviewToken); sessionStorage.setItem('pata-payment-review:' + paymentLinkId, result.reviewToken); }
-      window.location.assign(checkout.toString());
+      if (result.checkoutUrl) {
+        const checkout = new URL(result.checkoutUrl);
+        if (checkout.protocol !== 'https:') throw new Error('Le lien de paiement reçu n’est pas sécurisé.');
+        window.location.assign(checkout.toString());
+        return;
+      }
+      if (!result.reference || !result.guestToken || !result.attemptId) throw new Error('Le prestataire n’a pas fourni une référence de paiement valide.');
+      setPaying(false);
+      if (result.status === 'CONFIRMED') { goToBusinessReview(result.reviewToken || reviewToken); return; }
+      setProviderPayment({ ...result, paymentLinkId, reviewToken: result.reviewToken || reviewToken });
     } catch (checkoutError) {
       setError(checkoutError.message || 'Impossible de préparer le paiement. Réessaie.');
       setPaying(false);
     }
+  };
+
+  const checkProviderPayment = async () => {
+    if (!providerPayment?.reference || !providerPayment?.guestToken) return;
+    setProviderStatusBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/payments/public/status', {
+        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reference: providerPayment.reference, guestToken: providerPayment.guestToken, paymentLinkId, attemptId: providerPayment.attemptId }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de vérifier le paiement.');
+      setProviderPayment(current => ({ ...current, ...result }));
+      if (result.status === 'CONFIRMED') goToBusinessReview(providerPayment.reviewToken || reviewToken);
+      else if (result.status === 'FAILED') setError('Le paiement a été refusé. Aucun montant n’a été crédité.');
+    } catch (statusError) { setError(statusError.message || 'Vérification indisponible.'); }
+    finally { setProviderStatusBusy(false); }
+  };
+
+  const submitProviderOtp = async (event) => {
+    event.preventDefault();
+    if (!providerPayment?.reference || !providerPayment?.guestToken) return;
+    setProviderOtpBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/payments/public/otp', {
+        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reference: providerPayment.reference, guestToken: providerPayment.guestToken, paymentLinkId, attemptId: providerPayment.attemptId, otp: providerOtp }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.error || 'Le code de validation n’a pas été accepté.');
+      setProviderPayment(current => ({ ...current, ...result }));
+      setProviderOtp('');
+      if (result.status === 'CONFIRMED') goToBusinessReview(providerPayment.reviewToken || reviewToken);
+      else if (result.status === 'FAILED') setError('Le paiement a été refusé. Aucun montant n’a été crédité.');
+    } catch (otpError) { setError(otpError.message || 'Impossible de valider le code.'); }
+    finally { setProviderOtpBusy(false); }
   };
 
   const submitReview = async (event) => {
@@ -255,8 +314,21 @@ export default function PublicBusinessPaymentPage() {
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Prix de l’offre</p>
               <p className="mt-1 text-3xl font-extrabold tabular-nums text-[#075b43]">{money(payment.amount)}</p>
               {error && <p role="alert" className="mt-4 rounded-xl border border-red-100 bg-red-50 p-3 text-xs leading-5 text-red-700">{error}</p>}
-              <button type="button" disabled={paying} onClick={beginCheckout} className="mt-5 flex min-h-13 w-full items-center justify-center gap-2 rounded-xl bg-[#075b43] px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#064b38] disabled:opacity-60">{paying?'Préparation du paiement…':'Continuer vers le paiement'}<ArrowRight size={17}/></button>
-              <p className="mt-3 flex items-start gap-2 text-[11px] leading-5 text-slate-500"><ShieldCheck size={15} className="mt-0.5 shrink-0"/>Vous serez redirigé vers la page de paiement pour terminer votre règlement. Aucune adresse e-mail ni aucun nom n’est exigé ici.</p>
+              {!providerPayment && <PaymentMethodFields amountXAF={payment.amount} value={paymentMethod} onChange={setPaymentMethod} disabled={paying} title="Pays et moyen de paiement"/>}
+              {providerPayment && <div className="mt-4 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="text-sm font-bold text-amber-950">{providerPayment.status === 'OTP_REQUIRED' ? 'Validation supplémentaire requise' : providerPayment.status === 'CONFIRMED' ? 'Paiement confirmé' : providerPayment.status === 'FAILED' ? 'Paiement refusé' : 'Paiement en attente de confirmation'}</p>
+                <p className="text-xs leading-5 text-amber-900">{providerPayment.ussdCode ? 'Compose le code suivant sur ton téléphone puis confirme la transaction auprès de ton opérateur :' : providerPayment.status === 'OTP_REQUIRED' ? 'Saisis le code de validation envoyé par ton opérateur.' : 'Valide la demande reçue sur ton téléphone. Tu peux ensuite vérifier son statut ici.'}</p>
+                {providerPayment.ussdCode && <p className="rounded-lg bg-white px-3 py-2 text-center font-mono text-base font-bold text-slate-900">{providerPayment.ussdCode}</p>}
+                {providerPayment.waveUrl && <a href={providerPayment.waveUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center justify-center rounded-lg bg-white px-3 text-xs font-bold text-slate-800">Ouvrir le paiement</a>}
+                {providerPayment.status === 'OTP_REQUIRED' && <form onSubmit={submitProviderOtp} className="space-y-2">
+                  <label className="block text-xs font-semibold text-slate-700">Code de validation<input required inputMode="numeric" autoComplete="one-time-code" value={providerOtp} onChange={event=>setProviderOtp(event.target.value.replace(/\\D/g,'').slice(0,10))} className="mt-1.5 h-11 w-full rounded-lg border border-amber-200 bg-white px-3 text-base"/></label>
+                  <button disabled={providerOtpBusy||providerOtp.length<3} className="min-h-11 w-full rounded-lg bg-[#075b43] px-3 text-xs font-bold text-white disabled:opacity-50">{providerOtpBusy?'Validation…':'Valider le code'}</button>
+                </form>}
+                {providerPayment.status !== 'CONFIRMED' && providerPayment.status !== 'FAILED' && <button type="button" disabled={providerStatusBusy} onClick={checkProviderPayment} className="min-h-11 w-full rounded-lg border border-amber-300 bg-white px-3 text-xs font-bold text-amber-950 disabled:opacity-50">{providerStatusBusy?'Vérification…':'Vérifier mon paiement'}</button>}
+                {providerPayment.status === 'CONFIRMED' && <p className="text-xs font-semibold text-emerald-800">Votre paiement est confirmé.</p>}
+              </div>}
+              {!providerPayment && <button type="button" disabled={paying} onClick={beginCheckout} className="mt-5 flex min-h-13 w-full items-center justify-center gap-2 rounded-xl bg-[#075b43] px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#064b38] disabled:opacity-60">{paying?'Préparation du paiement…':'Continuer vers le paiement'}<ArrowRight size={17}/></button>}
+              <p className="mt-3 flex items-start gap-2 text-[11px] leading-5 text-slate-500"><ShieldCheck size={15} className="mt-0.5 shrink-0"/>Le montant est converti dans la devise du pays sélectionné. Le paiement n’est comptabilisé qu’après confirmation du prestataire.</p>
             </section>
 
             {payment.reviews?.length > 0 && <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">

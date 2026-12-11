@@ -30,6 +30,8 @@ jobs:
         run: npm run test:business-finance
       - name: Tester les formulaires professionnels sur mobile
         run: node --test tests/businessMobileForms.test.mjs
+      - name: Tester les liens de paiement internationaux AstechPay des entreprises
+        run: npm run test:business-ashtech-payment
       - name: Tester la validation des formats et tailles de photos
         run: node --test tests/cloudinaryAvatar.test.mjs tests/imageUpload.test.mjs
       - name: Tester les soldes disponibles et le tableau de bord
