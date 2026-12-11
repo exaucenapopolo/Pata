@@ -1,7 +1,7 @@
 {
   "version": "1.2.8",
   "versionCode": 29,
-  "downloadAvailable": false,
+  "downloadAvailable": true,
   "apkUrl": "https://github.com/exaucenapopolo/Pata/releases/latest/download/Pata-Android.apk",
-  "releaseNotes": "Pata Android 1.2.8 : fiabilisation de l’import Mobile Money MTN et amélioration de la présentation."
+  "releaseNotes": "Pata Android 1.2.8 : détection Mobile Money MTN plus fiable, correction des montants face aux messages publicitaires et améliorations de présentation."
 }
