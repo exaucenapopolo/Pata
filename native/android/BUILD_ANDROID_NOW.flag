@@ -2,3 +2,4 @@ Compilation Android requise : intégrer les correctifs du parseur SMS Mobile Mon
 Version cible : Pata Android 1.2.8 (versionCode 29), APK release signée.
 Publication demandée : [PUBLISH_ANDROID_RELEASE]
 Contrôles obligatoires : import SMS, compilation Android, certificat de distribution attendu, signature cryptographique et activation du lien uniquement après validation.
+Relance finale Android 1.2.8 après alignement des tests de version et d’apparence.

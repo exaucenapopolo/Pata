@@ -75,10 +75,14 @@ test('les nouveaux profils utilisent le thème clair, le fond Points et Nunito p
 test('les onglets de sections utilisent un trait inférieur, sans fond coloré', () => {
   const dashboard = read('src/app/(app)/dashboard/page.js');
   const income = read('src/app/(app)/income/page.js');
-  for (const source of [dashboard, income]) {
+  const dashboardSelected = dashboard.split("dashboardView === value ? '")[1]?.split("'")[0] || '';
+  const incomeSelected = income.split("incomeSection === value ? '")[1]?.split("'")[0] || '';
+
+  for (const [source, selectedClass] of [[dashboard, dashboardSelected], [income, incomeSelected]]) {
     assert.ok(source.includes('role="tablist"'));
     assert.ok(source.includes('border-b-2'));
-    assert.ok(source.includes('border-brand-700 text-brand-800'));
-    assert.ok(!source.includes('bg-brand-700 text-white'));
+    assert.ok(selectedClass.includes('border-brand-700'));
+    assert.ok(!selectedClass.includes('bg-'), 'l’onglet sélectionné ne doit pas avoir de fond rempli');
+    assert.ok(!selectedClass.includes('shadow-'), 'l’onglet sélectionné ne doit pas avoir d’ombre de carte');
   }
 });
