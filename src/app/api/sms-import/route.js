@@ -68,6 +68,7 @@ function validateParsedPayload(body = {}) {
   const direction = String(body.direction || '');
   const amount = Number(body.amount);
   const feeAmount = body.feeAmount == null || body.feeAmount === '' ? null : Number(body.feeAmount);
+  const newBalance = body.newBalance == null || body.newBalance === '' ? null : Number(body.newBalance);
   const date = String(body.date || '');
   const time = String(body.time || '');
   const rawCounterparty = String(body.counterparty || '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -80,10 +81,13 @@ function validateParsedPayload(body = {}) {
   if (feeAmount != null && (!Number.isFinite(feeAmount) || feeAmount < 0 || feeAmount > 1_000_000_000 || Math.round(feeAmount * 100) !== feeAmount * 100)) {
     throw new Error('Frais Mobile Money invalides.');
   }
+  if (newBalance != null && (!Number.isFinite(newBalance) || newBalance < 0 || newBalance > 1_000_000_000 || Math.round(newBalance * 100) !== newBalance * 100)) {
+    throw new Error('Nouveau solde Mobile Money invalide.');
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
     throw new Error('Date ou heure de transaction invalide.');
   }
-  return { provider, eventType, direction, amount, feeAmount, date, time, counterparty };
+  return { provider, eventType, direction, amount, feeAmount, newBalance, date, time, counterparty };
 }
 
 async function getUserAndPremium(uid) {
@@ -720,8 +724,8 @@ export async function GET(request) {
         return right - left;
       })
       .slice(0, 20)
-      .map(({ id, provider, eventType, direction, amount, feeAmount, date, time, counterparty, suggestedCategoryId, source, createdAt, billPayment, billId, billDueDate, billName, billType, billFrequency, billNextDueDate, billExpenseCategoryId, categoryId }) => ({
-        id, provider, eventType, direction, amount, feeAmount: feeAmount == null ? null : feeAmount, date, time,
+      .map(({ id, provider, eventType, direction, amount, feeAmount, newBalance, date, time, counterparty, suggestedCategoryId, source, createdAt, billPayment, billId, billDueDate, billName, billType, billFrequency, billNextDueDate, billExpenseCategoryId, categoryId }) => ({
+        id, provider, eventType, direction, amount, feeAmount: feeAmount == null ? null : feeAmount, newBalance: newBalance == null ? null : newBalance, date, time,
         counterparty: counterparty || null,
         suggestedCategoryId: suggestedCategoryId || null,
         source: source || 'sharesheet',

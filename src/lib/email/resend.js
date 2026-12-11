@@ -383,8 +383,39 @@ export function cotisationContributionPaidEmail({name,groupName,amount,paidAmoun
  return renderPataEmail({preheader:'Ton versement de cotisation a été confirmé.',eyebrow:'VERSEMENT CONFIRMÉ',headline:'Ton paiement a bien été enregistré.',bodyHtml,ctaLabel:'Voir ma cotisation',ctaUrl:'/cotisations'});
 }
 export function financialReminderEmail({name,headline,message,category,amount,budgetAmount,targetUrl='/dashboard'}) {
- const bodyHtml = `<p style="margin:0 0 14px;color:#334155;font-size:14px;line-height:1.75;">Bonjour ${escapeEmailHtml(name || '')}, ${escapeEmailHtml(message || '')}</p>${category ? cotisationDetailsTable([['Catégorie concernée',category],...(amount != null ? [['Dépenses constatées',Number(amount).toLocaleString('fr-FR')+' FCFA']] : []),...(budgetAmount != null ? [['Budget défini',Number(budgetAmount).toLocaleString('fr-FR')+' FCFA']] : [])]) : ''}<p style="margin:0;color:#475569;font-size:13px;line-height:1.75;">Retrouve les détails dans ton espace Pata pour comprendre la situation et décider de la suite.</p>`;
- return renderPataEmail({preheader:headline || 'Un point sur tes finances.',eyebrow:'TON SUIVI FINANCIER',headline:headline || 'Un point mérite ton attention.',bodyHtml,ctaLabel:'Consulter mon espace',ctaUrl:targetUrl});
+ const context = String(category || '').toLocaleLowerCase('fr-FR');
+ const detail = /premium|découverte|decouverte/.test(context)
+   ? 'Cet e-mail présente un avantage ou une fonctionnalité précise de Pata. Tu peux consulter son fonctionnement, vérifier les conditions d’accès et décider librement si elle correspond à ton usage.'
+   : /budget|catégorie|categorie|dépense|depense/.test(context)
+     ? 'Le but est de t’aider à mettre les chiffres en perspective. Vérifie que les opérations enregistrées correspondent à la réalité, compare-les à tes limites et ajuste ton organisation sans supprimer une dépense nécessaire.'
+     : /objectif|épargne|epargne/.test(context)
+       ? 'Prends en compte le montant déjà mis de côté, la prochaine échéance et tes dépenses essentielles. Un objectif doit rester compatible avec ta situation actuelle ; tu peux adapter le rythme plutôt que te mettre en difficulté.'
+       : /facture/.test(context)
+         ? 'Vérifie le montant, la date d’échéance et le dernier paiement confirmé. Si tu as déjà réglé cette facture, contrôle son statut avant d’effectuer un nouveau paiement.'
+         : /dette|remboursement/.test(context)
+           ? 'Regarde le montant restant, les échéances et les remboursements déjà effectués. Garde une trace des paiements confirmés et choisis un rythme qui ne fragilise pas tes besoins essentiels.'
+           : /cotisation/.test(context)
+             ? 'Consulte les versements déjà confirmés, le montant restant et la date prévue. Un rappel ne signifie pas qu’un paiement a été effectué : vérifie toujours le statut dans ton groupe.'
+             : 'Ce message est un point de repère, pas une supposition sur une dépense ou un revenu que tu n’aurais pas saisi. Utilise les informations disponibles pour décider de la prochaine action qui te convient.';
+ const actions = /premium|découverte|decouverte/.test(context)
+   ? ['Consulte les fonctionnalités détaillées et les conditions de Premium.', 'Vérifie si l’application Android ou des autorisations sont nécessaires.', 'Choisis uniquement les outils qui te seront réellement utiles.']
+   : /objectif|épargne|epargne/.test(context)
+     ? ['Ouvre ton objectif et vérifie la progression réelle.', 'Regarde les échéances et les montants déjà confirmés.', 'Adapte le prochain versement à ton budget disponible.']
+     : /facture/.test(context)
+       ? ['Consulte la prochaine échéance.', 'Vérifie les paiements déjà enregistrés.', 'Mets à jour les détails si le montant ou la date a changé.']
+       : ['Ouvre la rubrique concernée dans Pata.', 'Vérifie les montants et les opérations réellement enregistrés.', 'Choisis une action simple et réaliste pour la suite.'];
+ const actionHtml = actions.map((item, index) => `<tr><td valign="top" style="padding:5px 9px 5px 0;color:#0b5c46;font-size:13px;font-weight:700;">${index + 1}.</td><td style="padding:5px 0;color:#334155;font-size:13px;line-height:1.65;">${escapeEmailHtml(item)}</td></tr>`).join('');
+ const bodyHtml = `
+   <p style="margin:0 0 14px;color:#334155;font-size:14px;line-height:1.75;">Bonjour ${escapeEmailHtml(name || '')},</p>
+   <p style="margin:0 0 14px;color:#334155;font-size:14px;line-height:1.75;">${escapeEmailHtml(message || '')}</p>
+   ${category ? cotisationDetailsTable([['Point concerné',category],...(amount != null ? [['Montant constaté',Number(amount).toLocaleString('fr-FR')+' FCFA']] : []),...(budgetAmount != null ? [['Repère budgétaire',Number(budgetAmount).toLocaleString('fr-FR')+' FCFA']] : [])]) : ''}
+   <p style="margin:0 0 14px;color:#475569;font-size:13px;line-height:1.75;">${escapeEmailHtml(detail)}</p>
+   <div style="margin:16px 0;padding:15px 16px;border:1px solid #e5eee8;border-radius:12px;background:#f8faf9;">
+     <p style="margin:0 0 8px;color:#173b2c;font-size:13px;font-weight:700;">Ce que tu peux faire</p>
+     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${actionHtml}</table>
+   </div>
+   <p style="margin:0;color:#475569;font-size:13px;line-height:1.75;">Tu peux retrouver le contexte et les informations détaillées dans ton espace Pata. Prends le temps de vérifier les données avant toute décision.</p>`;
+ return renderPataEmail({preheader:headline || 'Un point sur tes finances.',eyebrow:'TON SUIVI FINANCIER',headline:headline || 'Un point mérite ton attention.',bodyHtml,ctaLabel:'Voir les détails dans Pata',ctaUrl:targetUrl});
 }
 export function customAdminEmail({ name, headline, body, ctaUrl = '/dashboard', ctaLabel = 'Ouvrir Pata' }) {
   const paragraphs = String(body || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)

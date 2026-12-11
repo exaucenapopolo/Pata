@@ -388,8 +388,8 @@ if (fs.existsSync(gradlePath)) {
     if (depth !== 0) throw new Error('Bloc dependencies Gradle mal formé.');
     gradle = gradle.slice(0, close - 1) + '\n' + missingDependencies.join('\n') + '\n' + gradle.slice(close - 1);
   }
-  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 29');
-  gradle = gradle.replace(/versionName\s+["'][^"']+["']/, 'versionName "1.2.8"');
+  gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 30');
+  gradle = gradle.replace(/versionName\s+["'][^"']+["']/, 'versionName "1.2.9"');
   fs.writeFileSync(gradlePath, gradle);
 }
-console.log('Pata Android 1.2.7 : sécurité biométrique native et service client avec réponses directes depuis les notifications.');
+console.log('Pata Android 1.2.9 : détection des SMS MTN avec publicité et extraction séparée du nouveau solde.');

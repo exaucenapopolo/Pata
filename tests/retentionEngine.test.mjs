@@ -17,8 +17,23 @@ import {
   getCategoryAdvice,
   getDoualaDateKey,
   isWithinDoualaEveningWindow,
-  selectRetentionCandidates
+  selectRetentionCandidates,
+  getPremiumFeatureHighlight,
+  getInactiveFinancialAdvice
 } from '../src/lib/notifications/retentionEngine.mjs';
+
+test('fait tourner les avantages Premium et les conseils financiers des comptes inactifs', () => {
+  const firstPremium = getPremiumFeatureHighlight('2026-12-11');
+  const nextPremium = getPremiumFeatureHighlight('2026-12-12');
+  const laterPremium = getPremiumFeatureHighlight('2026-12-25');
+  assert.notEqual(firstPremium.title, nextPremium.title);
+  assert.notEqual(firstPremium.title, laterPremium.title);
+  assert.match(firstPremium.body, /SMS|notifications|budgets|Mč|prévisions/i);
+  const firstAdvice = getInactiveFinancialAdvice('2026-12-11');
+  const nextAdvice = getInactiveFinancialAdvice('2026-12-12');
+  assert.notEqual(firstAdvice, nextAdvice);
+  assert.ok(firstAdvice.length > 50);
+});
 
 test('uses the Cameroon evening window from 17:30 through 22:30 inclusive', () => {
   assert.equal(isWithinDoualaEveningWindow(new Date('2026-11-14T16:29:00.000Z')), false);

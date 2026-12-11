@@ -260,7 +260,7 @@ jobs:
           fi
           echo "Keystore Android validé, certificat de distribution identique et bloc buildTypes.release configuré."
 
-      # Publication Android 1.2.8 : parseur SMS natif actualisé, contrôle de signature et activation du téléchargement.
+      # Publication Android 1.2.9 : parseur SMS tolérant aux annonces et lecture du nouveau solde, contrôle de signature et activation du téléchargement.
       - name: Compiler l'APK release signée
         if: ${{ (inputs.publish_release == 'true' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[PUBLISH_ANDROID_RELEASE]'))) && env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
         run: |
@@ -288,8 +288,8 @@ jobs:
         if: ${{ (inputs.publish_release == 'true' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[PUBLISH_ANDROID_RELEASE]'))) && env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-v1.2.8
-          name: Pata Android 1.2.8
+          tag_name: android-v1.2.9
+          name: Pata Android 1.2.9
           target_commitish: main
           generate_release_notes: true
           overwrite_files: true
@@ -303,10 +303,10 @@ jobs:
           from pathlib import Path
           path = Path("public/android-version.json")
           data = json.loads(path.read_text())
-          data["version"] = "1.2.8"
-          data["versionCode"] = 29
+          data["version"] = "1.2.9"
+          data["versionCode"] = 30
           data["downloadAvailable"] = True
-          data["releaseNotes"] = "Pata Android 1.2.8 : détection Mobile Money MTN plus fiable, correction des montants face aux messages publicitaires et améliorations de présentation."
+          data["releaseNotes"] = "Pata Android 1.2.9 : détection plus tolérante des transactions MTN précédées d’une publicité et lecture du nouveau solde sans le confondre avec le montant de l’opération."
           path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
           PY
           git config user.name "github-actions[bot]"

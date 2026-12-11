@@ -48,6 +48,8 @@ public class PataSmsSyncWorker extends Worker {
             payload.put("counterparty", getInputData().getString("counterparty"));
             double feeAmount = getInputData().getDouble("feeAmount", -1d);
             if (feeAmount >= 0d) payload.put("feeAmount", feeAmount);
+            double newBalance = getInputData().getDouble("newBalance", -1d);
+            if (newBalance >= 0d) payload.put("newBalance", newBalance);
 
             connection = (HttpURLConnection) new URL(ENDPOINT).openConnection();
             connection.setRequestMethod("POST");

@@ -48,14 +48,14 @@ function parseEventType(text) {
   if (/\b(retrait|retirer|withdrawal|withdrawn|withdraw|cash\s*out|cashout)\b/.test(value)) return 'withdrawal';
   if (/(paiement|payment|marchand|merchant|achat\s+(reussi|effectue)|recharge|airtime|top.?up|achat\s+(?:de\s+)?credit|bill\s+paid|facture\s+payee)/.test(value)) return 'payment';
   if (/(vous\s+(avez\s+recu|venez\s+de\s+recevoir)|transfert\s+recu|recu\s+de|reception\s+de|compte.{0,25}credite|credit.{0,20}compte|depot\s+(recu|effectue|confirme)|cash\s*in|cashin|received|credited|incoming\s+transfer)/.test(value)) return 'receive';
-  if (/(vous\s+avez\s+envoye|transfert\s+(?:de.{0,100}vers|de\s+[0-9][0-9\s.,]*\s*(?:fcfa|xaf|cfa|f)\s+effectue|effectue|envoye|confirme)|effectue\s+(un\s+)?transfert|envoye\s+(a|au|vers)|compte.{0,25}debite|debite.{0,20}compte|debit|debited|sent\s+to|paid\s+to|you\s+sent|outgoing\s+transfer|transaction\s+de.{0,80}effectuee?\s+par)/.test(value)) return 'send';
+  if (/(vous\s+avez\s+envoye|transfert\s+(?:de.{0,100}vers|de\s+[0-9][0-9\s.,]*\s*(?:fcfa|xaf|cfa|f)\s+effectue|effectue|envoye|confirme)|effectue\s+(un\s+)?transfert|envoye\s+(a|au|vers)|compte.{0,25}debite|debite.{0,20}compte|debit|debited|sent\s+to|paid\s+to|you\s+sent|outgoing\s+transfer|transaction\s+de.{0,320}effectuee?\s+par)/.test(value)) return 'send';
   return null;
 }
 
 function hasCompletedTransactionEvidence(text, eventType) {
   const evidence = {
     receive: /\b(?:vous\s+(?:avez\s+recu|venez\s+de\s+recevoir)|transfert\s+recu|depot\s+(?:recu|effectue|confirme)|compte.{0,35}credite|credit.{0,20}compte|received|credited|cash\s*in|cashin)\b/i,
-    send: /\bvous\s+avez\s+envoye\b|\btransfert.{0,140}\b(?:reussi|effectue|envoye|confirme)\b|\bcompte.{0,35}debite\b|\b(?:paid\s+to|sent\s+to|you\s+sent|outgoing\s+transfer)\b|\btransaction.{0,140}effectuee?\s+par.{0,140}(?:terminee?\s+avec\s+succes|successfully|completed)\b/i,
+    send: /\bvous\s+avez\s+envoye\b|\btransfert.{0,140}\b(?:reussi|effectue|envoye|confirme)\b|\bcompte.{0,35}debite\b|\b(?:paid\s+to|sent\s+to|you\s+sent|outgoing\s+transfer)\b|\btransaction.{0,320}effectuee?\s+par.{0,320}(?:terminee?\s+avec\s+succes|successfully|completed)\b/i,
     payment: /\bpaiement.{0,120}\b(?:reussi|effectue|confirme|finalise|termine)\b|\b(?:payment|bill\s+payment).{0,120}\b(?:successful|completed|succeeded|paid)\b|\b(?:achat|purchase).{0,80}\b(?:reussi|effectue|successful|completed)\b|\bvotre\s+paiement.{0,120}\ba\s+ete\s+(?:effectue|finalise)\b|\bbill\s+paid\b|\btransaction.{0,160}\b(?:effectuee?\s+par.{0,120})?(?:terminee?\s+avec\s+succes|completed|successfully)\b/i,
     withdrawal: /\bretrait.{0,100}\b(?:reussi|effectue|confirme)\b|\beffectue.{0,50}\bretrait\b|\byou\s+have\s+withdrawn\b|\bwithdrawn.{0,80}\b(?:from|account)\b/i,
   };
@@ -162,6 +162,17 @@ function parseFeeAmount(text) {
 }
 
 
+
+function parseNewBalance(text) {
+  const number = "([0-9]+(?:(?:[\\s\\u00a0][0-9]{3})|(?:[.,][0-9]{3}))*(?:[.,][0-9]{1,2})?)";
+  const pattern = new RegExp(
+    "\\b(?:votre\\s+)?nouveau\\s+solde\\s*(?:est\\s*)?[:#\\-]?\\s*(?:" + CURRENCY + "\\s*)?" + number + "\\s*(?:" + CURRENCY + ")\\b",
+    "i"
+  );
+  const match = String(text || "").match(pattern);
+  return match ? parseFeeValue(match[1]) : null;
+}
+
 function parseDateAndTime(text, receivedAt) {
   const dateMatch = text.match(/\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b|\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
   const transactionStamp = text.match(/\b[A-Z]{2}(\d{2})(\d{2})(\d{2})[.](\d{2})(\d{2})[.][A-Z0-9]+\b/i);
@@ -253,6 +264,7 @@ export function parseMobileMoneySms(rawText, options = {}) {
   const amount = parseAmount(normalized);
   if (amount == null) return null;
   const feeAmount = parseFeeAmount(normalized);
+  const newBalance = parseNewBalance(normalized);
 
   const dateTime = parseDateAndTime(text, receivedAt);
   const timestamp = receivedAt instanceof Date ? receivedAt.getTime() : new Date(receivedAt).getTime();
@@ -262,6 +274,7 @@ export function parseMobileMoneySms(rawText, options = {}) {
     provider, transactionId, amount, eventType, direction,
     date: dateTime.date, time: dateTime.time,
     counterparty: parseCounterparty(text), feeAmount,
+    ...(newBalance == null ? {} : { newBalance }),
     suggestedCategoryId: inferSuggestedCategory(text, eventType),
   };
 }

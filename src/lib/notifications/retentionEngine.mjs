@@ -422,6 +422,49 @@ export function claimDailyRetentionPassSlot(state = {}, dateKey, notificationKey
   };
 }
 
+
+const PREMIUM_FEATURE_HIGHLIGHTS = Object.freeze([
+  { title: 'Premium : détecte tes SMS Mobile Money automatiquement', body: 'Sur Android, Pata peut repérer les transactions MTN MoMo et Orange Money, puis préparer leur saisie. Tu vérifies les informations avant de les enregistrer.', target: '/premium' },
+  { title: 'Premium : limite la saisie manuelle des transactions', body: 'L’import SMS détecte le montant de l’opération, les frais et les informations utiles du message pour t’éviter de tout retaper.', target: '/premium' },
+  { title: 'Premium : confirme tes imports avant enregistrement', body: 'Après détection d’un SMS Mobile Money, tu peux revoir le montant, le type d’opération et sa catégorie avant de l’ajouter à ton suivi.', target: '/premium' },
+  { title: 'Premium : saisis plus vite tes opérations', body: 'La saisie rapide depuis les notifications Pata te permet de noter une opération sans repartir de zéro dans les formulaires.', target: '/premium' },
+  { title: 'Premium : retrouve tes raccourcis et widgets', body: 'Les widgets et raccourcis Android facilitent l’accès aux actions de suivi quand tu en as besoin, avec les autorisations correspondantes.', target: '/premium' },
+  { title: 'Premium : suis tes dépenses sans limite', body: 'Tu peux enregistrer tes dépenses et suivre leur évolution sans être bloqué par les limites de l’offre gratuite.', target: '/premium' },
+  { title: 'Premium : suis tes revenus sans limite', body: 'Garde une trace complète de tes revenus, de leurs sources et de leur évolution au fil des mois.', target: '/premium' },
+  { title: 'Premium : développe tes budgets', body: 'Crée et suis tes enveloppes budgétaires pour mieux répartir tes dépenses et voir plus clairement ce qu’il te reste.', target: '/premium' },
+  { title: 'Premium : demande conseil à Mč', body: 'L’assistante Mč peut t’aider à examiner tes données financières et à mieux comprendre les choix possibles.', target: '/premium' },
+  { title: 'Premium : anticipe avec les prévisions', body: 'Les prévisions avancées t’aident à regarder au-delà du solde du jour et à préparer tes prochaines échéances.', target: '/premium' },
+  { title: 'Premium : comprends mieux tes habitudes', body: 'Les analyses avancées t’aident à repérer les catégories qui pèsent le plus et à suivre leur évolution.', target: '/premium' },
+  { title: 'Premium : garde un suivi financier plus complet', body: 'Réunis davantage d’opérations, de revenus et de budgets dans un même suivi pour prendre tes décisions avec une vue plus claire.', target: '/premium' },
+  { title: 'Premium : gagne du temps au quotidien', body: 'Entre l’import Mobile Money, la saisie rapide et les outils d’analyse, Premium réduit les tâches répétitives de ton suivi financier.', target: '/premium' },
+]);
+
+const INACTIVE_FINANCIAL_ADVICE = Object.freeze([
+  'Même sans historique récent, commence par distinguer tes dépenses indispensables, celles qui varient et les achats que tu peux reporter. Cette séparation donne un premier repère.',
+  'Avant une dépense non urgente, demande-toi si elle était prévue, si elle est nécessaire maintenant et quel effet elle aura sur les autres priorités du mois.',
+  'Quand tes revenus varient, établis tes dépenses essentielles à partir d’un mois prudent plutôt que de compter systématiquement sur le meilleur revenu possible.',
+  'Regroupe les petites dépenses pendant une semaine. Leur total aide souvent à repérer les habitudes qui passent inaperçues au quotidien.',
+  'Vérifie les abonnements et services récurrents que tu paies encore. Garde ceux qui te sont utiles et note la prochaine date de prélèvement.',
+  'Prépare une petite réserve pour les dépenses imprévues, même si le montant de départ est modeste et adapté à tes moyens.',
+  'Avant de contracter une dette, calcule le montant total à rembourser, les échéances et la marge qui restera pour tes besoins essentiels.',
+  'Fixe un objectif d’épargne réaliste et divise-le en petits versements. Un rythme soutenable vaut mieux qu’un montant difficile à tenir.',
+  'Compare le coût complet d’un achat : prix, transport, entretien et éventuels frais supplémentaires. Le prix affiché ne raconte pas toujours toute l’histoire.',
+  'Note les dates de tes factures et engagements à venir. Les connaître à l’avance évite de découvrir plusieurs paiements au même moment.',
+  'Fais la différence entre l’argent disponible aujourd’hui et celui déjà destiné au loyer, aux factures, aux dettes ou aux cotisations.',
+  'Lorsque tu prépares un budget, prévois une marge pour les imprévus au lieu d’affecter chaque franc à une dépense planifiée.',
+  'Prends quelques minutes pour faire le point sur tes priorités du mois : logement, alimentation, transport, santé, engagements et épargne possible.',
+]);
+
+export function getPremiumFeatureHighlight(dateKey) {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(dateKey || ''))) return PREMIUM_FEATURE_HIGHLIGHTS[0];
+  return PREMIUM_FEATURE_HIGHLIGHTS[dayNumber(dateKey) % PREMIUM_FEATURE_HIGHLIGHTS.length];
+}
+
+export function getInactiveFinancialAdvice(dateKey) {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(dateKey || ''))) return INACTIVE_FINANCIAL_ADVICE[0];
+  return INACTIVE_FINANCIAL_ADVICE[dayNumber(dateKey) % INACTIVE_FINANCIAL_ADVICE.length];
+}
+
 export function claimDailyNonEssentialSlot(
   state = {},
   dateKey,

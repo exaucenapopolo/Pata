@@ -184,6 +184,7 @@ export function SmsImportCoordinator() {
         amount: parsed.amount, eventType: parsed.eventType, direction: parsed.direction,
         date: parsed.date, time: parsed.time, counterparty: parsed.counterparty || null,
         feeAmount: parsed.feeAmount == null ? null : Number(parsed.feeAmount),
+        newBalance: parsed.newBalance == null ? null : Number(parsed.newBalance),
       }),
     });
     const result = await response.json().catch(() => ({}));
@@ -724,6 +725,7 @@ export function SmsImportCoordinator() {
                     <p className="mt-1 text-[10px] text-slate-500">{item.date} à {item.time}</p>
                     {item.counterparty && <p className="mt-1 text-xs font-medium text-slate-700">Contrepartie : {item.counterparty}</p>}
                     {item.feeAmount != null && <p className="mt-1 text-[10px] font-semibold text-slate-600">Frais opérateur : {Number(item.feeAmount).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} FCFA</p>}
+                    {item.newBalance != null && <p className="mt-1 text-[10px] font-semibold text-slate-600">Nouveau solde après opération : {Number(item.newBalance).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} FCFA</p>}
                   </div>
                 </div>
                 {businessScopeAllowed && <section className="mt-3 space-y-2 rounded-xl border border-slate-200 p-3">

@@ -119,6 +119,7 @@ public class PataSmsReceiver extends BroadcastReceiver {
             .putString("time", parsed.optString("time"))
             .putString("counterparty", parsed.optString("counterparty", ""))
             .putDouble("feeAmount", parsed.optDouble("feeAmount", -1d))
+            .putDouble("newBalance", parsed.optDouble("newBalance", -1d))
             .build();
         Constraints constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
         OneTimeWorkRequest work = new OneTimeWorkRequest.Builder(PataSmsSyncWorker.class)

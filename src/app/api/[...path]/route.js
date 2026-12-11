@@ -10,7 +10,7 @@ import { calculateLocalPaymentAmount, calculateServiceFee } from '@/lib/payments
 import { completeWithGroq } from '@/lib/ai/groqClient';
 import { normalizeWebPushSubscription, webPushSubscriptionId, sendPataWebPush, isExpiredWebPushError } from '@/lib/notifications/webPush.mjs';
 import { dispatchPushNotification } from '@/lib/notifications/dispatcher.mjs';
-import { claimDailyRetentionSlot, claimDailyRetentionPassSlot, claimDailyNonEssentialSlot, buildCategoryAdviceNotification, buildCategoryBudgetForecastNotification, buildExpenseRecoveryNotification, buildSmallPurchaseNotification, buildUnusualSpendingNotification, claimDailySmartSlot, selectRetentionCandidates, getDoualaDateKey as getRetentionDoualaDateKey, isWithinDoualaEveningWindow } from '@/lib/notifications/retentionEngine.mjs';
+import { claimDailyRetentionSlot, claimDailyRetentionPassSlot, claimDailyNonEssentialSlot, buildCategoryAdviceNotification, buildCategoryBudgetForecastNotification, buildExpenseRecoveryNotification, buildSmallPurchaseNotification, buildUnusualSpendingNotification, claimDailySmartSlot, selectRetentionCandidates, getDoualaDateKey as getRetentionDoualaDateKey, isWithinDoualaEveningWindow, getPremiumFeatureHighlight, getInactiveFinancialAdvice } from '@/lib/notifications/retentionEngine.mjs';
 import { AI_TOOLS, createExpenseForUser, updateExpenseForUser, updateExpenseOperationsDateForUser, reassignExpenseOperationsToSourceForUser, deleteExpenseOperationsForUser, deleteExpenseForUser, deleteIncomeForUser, deleteDebtForUser, executeAITool, runAutomationForUser, generateWeeklyReportForUser } from '@/lib/ai/financialTools';
 import { generateAudioWithGemini } from '@/lib/ai/geminiTTS';
 import { buildIncomePriorityReminder } from '@/lib/finance/incomePriorities.mjs';
@@ -96,6 +96,56 @@ function getSafeNotificationImageUrl(value) {
  if(!value)return '';
  try{const u=new URL(String(value).trim());if(u.protocol!=='https:'||u.username||u.password||String(value).length>2048)return '';return u.toString();}catch{return '';}
 }
+
+const SCHEDULED_PUSH_MIN_GAP_MS = 30 * 60 * 1000;
+const SCHEDULED_PUSH_RESERVATION_TTL_MS = 2 * 60 * 1000;
+
+function isScheduledNonUrgentPush(notification = {}) {
+  const source = String(notification.source || '').trim().toLowerCase();
+  return /(?:_reminder|_retention|^daily_|^smart_|^weekend|^feature_discovery|reengagement|budget_forecast|expense_recovery|small_purchase|unusual_spending|unusual_daily_spending|category_advice|bill_setup_invitation|recurring_expense|automation_issue|cotisation.*(?:due|reminder|upcoming))/.test(source);
+}
+
+async function reserveScheduledPushSlot(userRef) {
+  const now = Date.now();
+  const reservationId = randomBytes(12).toString('hex');
+  return adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(userRef);
+    const profile = snapshot.exists ? snapshot.data() || {} : {};
+    const lastSentAt = getStoredTimestampMs(profile.lastScheduledRetentionPushAt);
+    const reservedAt = getStoredTimestampMs(profile.scheduledRetentionPushReservedAt);
+    if (lastSentAt && now - lastSentAt < SCHEDULED_PUSH_MIN_GAP_MS) return { allowed: false, reason: 'minimum_gap' };
+    if (reservedAt && now - reservedAt < SCHEDULED_PUSH_RESERVATION_TTL_MS) return { allowed: false, reason: 'reserved' };
+    transaction.set(userRef, {
+      scheduledRetentionPushReservationId: reservationId,
+      scheduledRetentionPushReservedAt: new Date(now),
+    }, { merge: true });
+    return { allowed: true, reservationId };
+  });
+}
+
+async function completeScheduledPushSlot(userRef, reservationId, delivered) {
+  if (!reservationId) return;
+  await adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(userRef);
+    if (!snapshot.exists) return;
+    const profile = snapshot.data() || {};
+    if (profile.scheduledRetentionPushReservationId !== reservationId) return;
+    transaction.set(userRef, {
+      ...(delivered ? { lastScheduledRetentionPushAt: FieldValue.serverTimestamp() } : {}),
+      scheduledRetentionPushReservationId: FieldValue.delete(),
+      scheduledRetentionPushReservedAt: FieldValue.delete(),
+    }, { merge: true });
+  }).catch((error) => console.warn('[PATA SCHEDULED PUSH SLOT]', userRef.id, error.message || error));
+}
+
+function skippedScheduledPushResult(reason = 'scheduled_push_spacing') {
+  return {
+    fcmSent: 0, webPushSent: 0, fcmFailed: 0, webPushFailed: 0,
+    attempted: 0, failed: 0, invalidTokens: [], expiredSubscriptions: [],
+    errors: [], skipped: reason,
+  };
+}
+
 async function sendPataPushToUser(userRef, notification, appUrl, knownUserData = null) {
   const snap = knownUserData ? null : await userRef.get();
   const profile = knownUserData || (snap?.exists ? snap.data() : {}) || {};
@@ -106,6 +156,21 @@ async function sendPataPushToUser(userRef, notification, appUrl, knownUserData =
         body: String(notification.body || 'Ouvre Pata pour consulter cette information.').trim().slice(0, 220),
       }
     : personalizeNotification(notification, profile);
+
+  const scheduledPush = isScheduledNonUrgentPush(copy);
+  if (scheduledPush && profile.__scheduledNotificationEmailSent === true) {
+    profile.__scheduledNotificationPushBlocked = true;
+    return skippedScheduledPushResult('scheduled_email_already_sent');
+  }
+  let scheduledReservationId = null;
+  if (scheduledPush) {
+    const reservation = await reserveScheduledPushSlot(userRef);
+    if (!reservation.allowed) {
+      profile.__scheduledNotificationPushBlocked = true;
+      return skippedScheduledPushResult('scheduled_push_spacing');
+    }
+    scheduledReservationId = reservation.reservationId;
+  }
 
   const tokens = Array.isArray(profile.pushTokens)
     ? [...new Set(profile.pushTokens.filter((token) => typeof token === 'string' && token.length > 20))]
@@ -144,7 +209,9 @@ async function sendPataPushToUser(userRef, notification, appUrl, knownUserData =
     ? [{ action: 'reply', title: 'Répondre' }]
     : [];
 
-  const result = await dispatchPushNotification({
+  let result;
+  try {
+    result = await dispatchPushNotification({
     tokens,
     subscriptions: webPushTargets,
     sendFcm: (token) => {
@@ -209,7 +276,14 @@ async function sendPataPushToUser(userRef, notification, appUrl, knownUserData =
       actions: supportActions,
       source: copy.source,
     }),
-  });
+    });
+  } catch (error) {
+    await completeScheduledPushSlot(userRef, scheduledReservationId, false);
+    throw error;
+  }
+  if (scheduledReservationId) {
+    await completeScheduledPushSlot(userRef, scheduledReservationId, result.fcmSent + result.webPushSent > 0);
+  }
 
   if (result.invalidTokens.length) {
     await userRef.set({
@@ -429,6 +503,7 @@ async function sendScheduledNotificationEmail({ to, subject, html, idempotencyKe
 
 async function sendRetentionEmailFallback({ userData, title, body, target, category = '', amount = null, budgetAmount = null, idempotencyKey }) {
   const email = String(userData?.email || '').trim();
+  if (userData?.__scheduledNotificationPushBlocked === true || userData?.__scheduledNotificationEmailSent === true) return false;
   if (userData?.emailRemindersEnabled === false || !email.includes('@')) return false;
   try {
     const sent = await sendScheduledNotificationEmail({
@@ -445,6 +520,7 @@ async function sendRetentionEmailFallback({ userData, title, body, target, categ
       }),
       idempotencyKey,
     });
+    if (sent) userData.__scheduledNotificationEmailSent = true;
     return sent;
   } catch (error) {
     console.warn('[PATA RETENTION EMAIL]', error.message || error);
@@ -4236,11 +4312,12 @@ async function handleNotificationScheduler(request, passNumber = 1) {
         }
         if (!isPremiumAccount(userData)
           && daysBetweenDateKeys(String(userData.lastPremiumReminderDate || '').slice(0, 10), today) >= 14) {
+          const premiumHighlight = getPremiumFeatureHighlight(today);
           candidates.push({
             key: 'premium-discovery:' + today, topic: 'premium_discovery', priority: 20,
-            title: 'Découvre ce que Pata Premium peut t’apporter',
-            body: 'Tu peux explorer les outils avancés de Pata pour aller plus loin dans le suivi de tes budgets, objectifs et analyses. Consulte les avantages avant de décider.',
-            target: '/premium', source: 'premium_retention',
+            title: premiumHighlight.title,
+            body: premiumHighlight.body,
+            target: premiumHighlight.target || '/premium', source: 'premium_retention',
             profileUpdate: { lastPremiumReminderDate: today },
           });
         }
@@ -4251,8 +4328,8 @@ async function handleNotificationScheduler(request, passNumber = 1) {
           && daysBetweenDateKeys(String(userData.lastReengagementDate || '').slice(0, 10), today) >= 7) {
           candidates.push({
             key: 'reengagement:' + today, topic: 'reengagement', priority: 14,
-            title: 'Ton suivi financier est prêt à reprendre',
-            body: 'Cela fait quelques jours que tu n’as pas consulté Pata. Reprends là où tu t’étais arrêté et vérifie tes dernières opérations.',
+            title: 'Un conseil financier pour organiser tes priorités',
+            body: getInactiveFinancialAdvice(today) + ' Tu peux conserver ce repère et reprendre ton suivi lorsque tu le souhaites.',
             target: '/dashboard', source: 'reengagement',
             profileUpdate: { lastReengagementDate: today },
           });
@@ -4261,8 +4338,8 @@ async function handleNotificationScheduler(request, passNumber = 1) {
           && daysBetweenDateKeys(String(userData.lastOnboardingReminderDate || '').slice(0, 10), today) >= 7) {
           candidates.push({
             key: 'first-entries:' + today, topic: 'first_entries', priority: 12,
-            title: 'Commence ton suivi dans Pata',
-            body: 'Enregistre un premier revenu ou une première dépense pour que tes tableaux, budgets et conseils commencent à refléter ta situation.',
+            title: 'Un premier repère pour organiser ton argent',
+            body: getInactiveFinancialAdvice(today) + ' Lorsque tu seras prêt, ajoute uniquement tes opérations réelles pour construire progressivement ton suivi.',
             target: '/dashboard', source: 'onboarding_retention',
             profileUpdate: { lastOnboardingReminderDate: today },
           });
@@ -4413,7 +4490,11 @@ async function handleNotificationScheduler(request, passNumber = 1) {
         const emailSent = delivered === 0 && selectedCandidate.allowEmail !== false
           ? await sendRetentionEmailFallback({
             userData, title, body, target,
-            category: selectedCandidate.emailCategory || '',
+            category: selectedCandidate.topic === 'premium_discovery'
+              ? 'Premium et fonctionnalités'
+              : selectedCandidate.topic === 'reengagement' || selectedCandidate.topic === 'first_entries'
+                ? 'Conseil financier'
+                : selectedCandidate.emailCategory || '',
             amount: overBudget ? overBudget.spent : null,
             budgetAmount: overBudget ? overBudget.allocated : null,
             idempotencyKey: 'pata-retention-' + userDoc.id + '-' + today + '-pass-' + eveningPass,

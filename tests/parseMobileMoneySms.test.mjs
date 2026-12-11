@@ -159,6 +159,24 @@ test('reconnaît les achats de forfaits MTN comme paiements sortants', () => {
   assert.equal(result?.counterparty, 'MTNC BUNDLES FORFAITS');
 });
 
+test('reconnaît la publicité MTN avant la transaction réelle et distingue le nouveau solde', () => {
+  const result = parseMobileMoneySms(
+    "Fais une transaction MoMo d'au moins 5 237 F et tente de gagner GROS: Laptop, Internet à vie, Bons d'achat de 25 000F ! Et ce n'est pas tout : profite d'ENCORE PLUS de Bonus Data & Appels avec TOP DEALS+, EXCLUSIVEMENT sur la New MoMo App. Télécharge ici: link.mtn.cm/NewMoMoAppRef. Une transaction de 500 XAF effectuee par MTNC BUNDLES_FORFAITS   (MTN_Bundles) sur votre compte d'argent mobile s'est terminee avec succes a 2026-12-11 13:32:17. Le montant faisait l'objet d'une remise de 0 et de bons de reduction d'une valeur de 0. Message du destinataire du debit : . Votre nouveau solde : 756 XAF. Les frais s'elevaient a 0 XAF, les frais de fidelite a 0 et la recompense de fidelite a 0. Identifiant de transaction financiere : 20190256853. ID de transaction externe : 1655245928323312647.",
+    { sender: 'MTN MoMo', receivedAt: new Date('2026-12-11T13:32:17+01:00') }
+  );
+  assert.equal(result?.provider, 'mtn_momo');
+  assert.equal(result?.eventType, 'send');
+  assert.equal(result?.direction, 'expense');
+  assert.equal(result?.amount, 500);
+  assert.equal(result?.newBalance, 756);
+  assert.equal(result?.feeAmount, 0);
+  assert.equal(result?.counterparty, 'MTNC BUNDLES FORFAITS');
+  assert.equal(result?.transactionId, '20190256853');
+  assert.equal(result?.date, '2026-12-11');
+  assert.equal(result?.time, '13:32');
+  assert.notEqual(result?.amount, 5237);
+});
+
 test('extrait le bénéficiaire d’un transfert Orange avec deux numéros', () => {
   const result = parseMobileMoneySms(
     'Transfert de 691691622 NOABIOH DAZER vers 687059132 ASSIO reussi. ID transaction: PP261107.2047.B29063, Montant Transaction: 5050 FCFA, Frais: 14.1 FCFA, Commission: 0 FCFA, Montant Net: 5064.1 FCFA, Nouveau Solde: 1046.62 FCFA.',
