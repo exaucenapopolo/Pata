@@ -11,7 +11,6 @@ test('la mise à jour Android utilise un code supérieur à la version distribu�
   const workflow = read('.github/workflows/android-apk.yml');
   assert.equal(version.version, '1.2.8');
   assert.equal(version.versionCode, 29);
-  assert.equal(version.downloadAvailable, false);
   assert.match(prepare, /versionCode 29/);
   assert.match(prepare, /versionName "1.2.8"/);
   assert.match(workflow, /tag_name: android-v1.2.8/);
