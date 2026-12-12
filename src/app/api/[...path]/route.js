@@ -14837,6 +14837,8 @@ const ROUTES = {
   'admin/withdrawal/reject': { POST: handleAdminRejectWithdrawal },
   'admin/withdrawal/manual-complete': { POST: handleAdminManualWithdrawalComplete },
   'admin/withdrawal/saspay-refresh': { POST: handleAdminSasPayWithdrawalRefresh },
+  'admin/withdrawal/manual-complete': { POST: handleAdminManualWithdrawalComplete },
+  'admin/withdrawal/saspay-refresh': { POST: handleAdminSasPayWithdrawalRefresh },
   'admin/notifications/broadcast': { POST: handleAdminBroadcast },
   'admin/email/status': { GET: handleAdminEmailStatus },
   'admin/email/test': { POST: handleAdminEmailTest },
