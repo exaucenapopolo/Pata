@@ -1792,13 +1792,13 @@ async function handlePaymentCatalog(request) {
         return { countries: [], rates: [] };
       }),
     ]);
-    const cameroon = { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'], provider: 'FAPSHI' };
+    const cameroon = { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'] };
     const ashtech = ashtechCountries
       .filter((country) => ['BF', 'NE'].includes(country.code))
-      .map((country) => ({ ...country, provider: 'ASHTECH' }));
+      .map((country) => ({ ...country }));
     const sasPay = (saspayCatalog.countries || [])
       .filter((country) => !['CM', 'BF', 'NE'].includes(country.code))
-      .map((country) => ({ ...country, provider: 'SASPAY' }));
+      .map((country) => ({ ...country }));
     const countries = [cameroon, ...ashtech, ...sasPay].filter((country) =>
       Number.isFinite(Number(fx.rates[country.currency])) && Number(fx.rates[country.currency]) > 0);
     return NextResponse.json({
@@ -2427,11 +2427,11 @@ async function handleGoalDirectCheckout(request) {
           payoutProvider: payoutQuote.destination.provider,
           grossAmountXAF: baseNetXAF, grossAmount: Number(record.chargedAmountLocal),
           paymentProviderFee: Number(record.providerPayinFeeXAF), pataRevenue: pataFee,
-          provider: 'SASPAY', status: 'PENDING', method: 'saspay',
+           status: 'PENDING', method: 'saspay',
           createdAt: FieldValue.serverTimestamp(),
         }),
       });
-      return NextResponse.json({ ...result, amount, fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta, paymentProvider: 'SASPAY' });
+      return NextResponse.json({ ...result, amount, fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta });
     }
 
     const payinRate = provider === 'FAPSHI' ? 3 : Number(getAshtechPaymentFeeRates(countryCode)?.payin);
@@ -2455,7 +2455,7 @@ async function handleGoalDirectCheckout(request) {
           createdAt: FieldValue.serverTimestamp(),
         }),
       });
-      return NextResponse.json({ ...selected, amount, fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta, paymentProviderFee, grossAmount, paymentProvider: 'ASHTECH' });
+      return NextResponse.json({ ...selected, amount, fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta, paymentProviderFee, grossAmount });
     }
 
     const API_USER = process.env.FAPSHI_API_USER;
@@ -2489,7 +2489,7 @@ async function handleGoalDirectCheckout(request) {
     return NextResponse.json({
       success: true, checkoutUrl, transId, amount,
       fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta,
-      paymentProviderFee, grossAmount, paymentProvider: 'FAPSHI',
+      paymentProviderFee, grossAmount,
     });
   } catch (error) { return errorResponse(error.message || 'Impossible de préparer ce versement.', 502); }
 }
