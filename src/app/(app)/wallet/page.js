@@ -79,7 +79,7 @@ export default function WalletPage() {
   useEffect(() => {
     let active = true;
     if (!user || !validAmount || !paymentSelection.countryCode || !paymentSelection.currency
-      || !paymentSelection.operator || !paymentSelection.operatorCode || !String(paymentSelection.phone || '').replace(/\D/g, '').length) {
+      || !paymentSelection.operator || (!['CM', 'BF', 'NE'].includes(paymentSelection.countryCode) && !paymentSelection.operatorCode) || !String(paymentSelection.phone || '').replace(/\D/g, '').length) {
       setPaymentQuote(null);
       setQuoteError('');
       setQuoteLoading(false);
