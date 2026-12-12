@@ -54,7 +54,8 @@
     "test:security-settings": "node --test tests/securitySettings.test.mjs",
     "test:android-security": "node --test tests/securitySettings.test.mjs",
     "test:goals-page": "node --test tests/goalsPageRuntime.test.mjs",
-    "test:business-ashtech-payment": "node --test tests/businessAshtechPayment.test.mjs"
+    "test:business-ashtech-payment": "node --test tests/businessAshtechPayment.test.mjs",
+    "test:saspay": "node --test tests/saspayPayments.test.mjs"
   },
   "dependencies": {
     "@capacitor-firebase/authentication": "6.3.1",
