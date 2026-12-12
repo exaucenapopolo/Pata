@@ -13086,14 +13086,9 @@ async function handleCotisationPay(request) {
 async function handleCotisationWithdrawalRequest(request) {
   try {
     const { uid } = await authenticate(request);
-    const body = await request.json();
+    const body = await request.json().catch(() => ({}));
     const groupId = String(body.groupId || '').trim().slice(0, 150);
-    const phoneRaw = String(body.phone || '').replace(/[^0-9+]/g, '');
-    let phone = phoneRaw.replace(/^\+/, '');
-    if (phone.startsWith('237') && phone.length === 12) phone = phone.slice(3);
-    const medium = body.network === 'orange' ? 'orange money' : body.network === 'mtn' ? 'mobile money' : '';
     if (!groupId || groupId.includes('/')) return errorResponse('Groupe invalide.', 400);
-    if (!/^6[0-9]{8}$/.test(phone) || !medium) return errorResponse('Vérifie ton numéro MTN ou Orange Money.', 400);
     const groupRef = adminDb.collection('cotisationGroups').doc(groupId);
     const membersQuery = groupRef.collection('members').where('active', '==', true);
     const requestRef = adminDb.collection('withdrawalRequests').doc();
@@ -13119,30 +13114,86 @@ async function handleCotisationWithdrawalRequest(request) {
       const collected = cotisationMoney(cycle.totalCollected);
       if (collected < target) throw new Error('Tous les membres doivent avoir terminé leur cotisation avant le retrait.');
       if (!['READY', 'OPEN'].includes(cycle.status || 'OPEN')) throw new Error('Une demande de retrait est déjà en cours ou ce cycle est terminé.');
+      const payoutDestination = cycle.payoutDestination || beneficiary.payoutDestination || body.destination || null;
+      if (!payoutDestination) throw new Error('Enregistre d’abord le pays, le réseau et le numéro sur lesquels tu souhaites recevoir ton tour.');
       const user = userSnap.data();
       if (collected < 100 || collected > 500000) throw new Error('Le montant du retrait doit être compris entre 100 et 500 000 FCFA.');
       transaction.create(requestRef, {
         withdrawalType: 'cotisation', userId: uid, email: user.email || '',
-        displayName: user.displayName || beneficiary.displayName || 'Membre', phone, medium,
+        displayName: user.displayName || beneficiary.displayName || 'Membre',
+        phone: payoutDestination.phone || '', medium: payoutDestination.medium || payoutDestination.operator,
+        countryCode: payoutDestination.countryCode, currency: payoutDestination.currency,
+        operator: payoutDestination.operator, operatorCode: payoutDestination.operatorCode,
+        payoutDestination, payoutProvider: payoutDestination.provider || getPaymentProviderForCountry(payoutDestination.countryCode),
         groupId, cycleKey: meta.cycleKey, goalName: 'Cotisation · ' + (group.name || 'Groupe'),
         grossAmount: collected, debtDeduction: 0, cancellationPenalty: 0, platformFee: 0,
-        amount: collected, currency: 'XAF', status: 'PENDING_REVIEW', createdAt: FieldValue.serverTimestamp(),
+        amount: collected, currency: payoutDestination.currency || 'XAF',
+        status: 'PENDING_REVIEW', createdAt: FieldValue.serverTimestamp(),
       });
       transaction.set(cycleRef, {
         cycleKey: meta.cycleKey, cycleIndex: meta.cycleIndex, startDate: meta.startDate, dueAt: meta.dueAt,
         targetAmount: target, totalCollected: collected, status: 'PENDING_REVIEW',
         withdrawalRequestId: requestRef.id, updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
-      return { amount: collected, requestId: requestRef.id, user: { email: user.email || '', displayName: user.displayName || beneficiary.displayName || 'Membre' }, groupName: group.name || 'Groupe' };
+      return {
+        amount: collected, requestId: requestRef.id,
+        user: { email: user.email || '', displayName: user.displayName || beneficiary.displayName || 'Membre' },
+        groupName: group.name || 'Groupe', payoutDestination,
+        payoutReserveTargetXAF: Math.max(0, Number(cycle.payoutReserveTargetXAF) || 0),
+        payoutReserveCollectedXAF: Math.max(0, Number(cycle.payoutReserveCollectedXAF) || 0),
+        cycleRef,
+      };
     });
-    const mailData = { ...result.user, amount: result.amount, goalName: 'Cotisation · ' + result.groupName, requestId: result.requestId, withdrawalType: 'cotisation' };
+
+    let payoutQuote;
+    try {
+      payoutQuote = await calculateWithdrawalReserve(result.amount, result.payoutDestination);
+      const reserveShortfall = Math.max(0, payoutQuote.providerFeeXAF - result.payoutReserveCollectedXAF);
+      if (result.payoutReserveTargetXAF > 0 && reserveShortfall > 1) {
+        throw new Error('La réserve destinée aux frais de retrait est incomplète. Contacte le chef du groupe ou l’assistance avant de demander le transfert.');
+      }
+      await requestRef.set({
+        payoutProvider: payoutQuote.destination.provider,
+        payoutDestination: payoutQuote.destination,
+        payoutRequestAmountLocal: payoutQuote.payoutRequestAmountLocal,
+        payoutCurrency: payoutQuote.payoutCurrency,
+        payoutFeeXAF: payoutQuote.providerFeeXAF,
+        payoutFeeReserveXAF: result.payoutReserveCollectedXAF,
+        payoutFeeShortfallXAF: reserveShortfall,
+        payoutReserveUnderfunded: result.payoutReserveTargetXAF === 0 && payoutQuote.providerFeeXAF > 0,
+        payoutFeeMode: payoutQuote.payoutFeeMode || null,
+        payoutRateXafToLocal: payoutQuote.rateXafToLocal || 1,
+      }, { merge: true });
+    } catch (quoteError) {
+      await adminDb.runTransaction(async (transaction) => {
+        const [cycleSnap, reqSnap] = await Promise.all([transaction.get(result.cycleRef), transaction.get(requestRef)]);
+        if (reqSnap.exists && cycleSnap.exists && cycleSnap.data()?.withdrawalRequestId === result.requestId) {
+          transaction.delete(requestRef);
+          const cycle = cycleSnap.data() || {};
+          const stillFunded = cotisationMoney(cycle.totalCollected) >= cotisationMoney(cycle.targetAmount);
+          transaction.set(result.cycleRef, {
+            status: stillFunded ? 'READY' : 'OPEN', withdrawalRequestId: null,
+            updatedAt: FieldValue.serverTimestamp(),
+          }, { merge: true });
+        }
+      }).catch(() => {});
+      throw quoteError;
+    }
+
+    const mailData = {
+      ...result.user, amount: result.amount, goalName: 'Cotisation · ' + result.groupName,
+      requestId: result.requestId, withdrawalType: 'cotisation',
+    };
     await cotisationSendWithdrawalEmail(mailData, 'received');
     await adminDb.collection('users').doc(uid).collection('notifications').doc('withdrawal-' + result.requestId).set({
       title: 'Demande de retrait reçue',
       body: 'Ta demande de retrait de ' + result.amount.toLocaleString('fr-FR') + ' FCFA a été reçue et attend la validation de l’administration.',
-      target: '/cotisations', createdAt: FieldValue.serverTimestamp(),
+      target: '/cotisations', read: false, readAt: null, createdAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return NextResponse.json({
+      success: true, amount: result.amount, requestId: result.requestId,
+      message: 'Ta demande de retrait a été reçue et sera vérifiée avant le transfert.',
     });
-    return NextResponse.json({ success: true, amount: result.amount, requestId: result.requestId, message: 'Ta demande de retrait a été reçue et sera vérifiée avant l’envoi.' });
   } catch (error) { return errorResponse(error.message || 'Impossible de demander ce retrait.', 400); }
 }
 
