@@ -206,7 +206,7 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
     const value = Number(directAmount);
     if (!user || !Number.isSafeInteger(value) || value < 100
       || !directPaymentSelection.countryCode || !directPaymentSelection.currency
-      || !directPaymentSelection.operator || !directPaymentSelection.operatorCode
+      || !directPaymentSelection.operator || (!['CM', 'BF', 'NE'].includes(directPaymentSelection.countryCode) && !directPaymentSelection.operatorCode)
       || !String(directPaymentSelection.phone || '').replace(/\D/g, '').length) {
       setDirectPaymentQuote(null);
       setDirectQuoteError('');
