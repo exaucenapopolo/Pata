@@ -8,13 +8,20 @@ export function getSasPayConfig(env = process.env) {
   const apiKey = String(env.SAAS_PAY_API || env.SASPAY_API_KEY || '').trim();
   if (!apiKey) throw new Error('La configuration du paiement international est incomplète.');
   const requestedBase = String(env.SAAS_PAY_API_BASE_URL || env.SASPAY_API_BASE_URL || '').trim();
-  const baseUrl = (requestedBase || SASPAY_LIVE_BASE_URL).replace(/\/+$/, '');
+  const inferredBase = apiKey.startsWith('sk_test_') ? SASPAY_SANDBOX_BASE_URL : SASPAY_LIVE_BASE_URL;
+  const baseUrl = (requestedBase || inferredBase).replace(/\/+$/, '');
   let parsed;
   try { parsed = new URL(baseUrl); } catch { throw new Error('Adresse du service de paiement invalide.'); }
   if (parsed.protocol !== 'https:' || ![SASPAY_LIVE_BASE_URL, SASPAY_SANDBOX_BASE_URL].includes(baseUrl)) {
     throw new Error('Adresse du service de paiement invalide.');
   }
-  return { apiKey, baseUrl };
+  if (apiKey.startsWith('sk_test_') && baseUrl !== SASPAY_SANDBOX_BASE_URL) {
+    throw new Error('Une clé de test SasPay doit utiliser le service sandbox.');
+  }
+  if (apiKey.startsWith('sk_live_') && baseUrl !== SASPAY_LIVE_BASE_URL) {
+    throw new Error('Une clé de production SasPay doit utiliser le service live.');
+  }
+  return { apiKey, baseUrl, environment: baseUrl === SASPAY_SANDBOX_BASE_URL ? 'sandbox' : 'live' };
 }
 
 export async function callSasPayApi(path, { method = 'GET', body, idempotencyKey, env = process.env, fetchImpl = fetch } = {}) {
@@ -40,6 +47,24 @@ export async function callSasPayApi(path, { method = 'GET', body, idempotencyKey
   return { ok: response.ok, status: response.status, data };
 }
 
+export function unwrapSasPayPayload(payload) {
+  if (payload && typeof payload === 'object' && !Array.isArray(payload) && payload.data && typeof payload.data === 'object') {
+    return payload.data;
+  }
+  return payload;
+}
+
+export function sasPayRows(payload) {
+  const value = unwrapSasPayPayload(payload);
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.results)) return value.results;
+  if (Array.isArray(value?.items)) return value.items;
+  if (Array.isArray(value?.countries)) return value.countries;
+  if (Array.isArray(value?.networks)) return value.networks;
+  if (Array.isArray(value?.rates)) return value.rates;
+  return [];
+}
+
 export function roundSasPayMoney(value) {
   const amount = Number(value);
   if (!Number.isFinite(amount) || amount < 0) throw new RangeError('Montant invalide.');
@@ -53,13 +78,13 @@ export function formatSasPayMoney(value) {
 export function findSasPayTier(pricing, amount) {
   const numericAmount = Number(amount);
   if (!Number.isFinite(numericAmount) || numericAmount <= 0) throw new RangeError('Montant invalide.');
-  if (!pricing || pricing.available !== true || !Array.isArray(pricing.tiers)) {
+  if (!pricing || pricing.available !== true || !Array.isArray(pricing.tiers) || !pricing.tiers.length) {
     throw new Error('Ce réseau n’est pas disponible pour cette opération.');
   }
   const tier = pricing.tiers.find((item) => {
     const min = Number(item.min_amount ?? 0);
     const max = item.max_amount === null || item.max_amount === undefined ? Infinity : Number(item.max_amount);
-    return numericAmount >= min && numericAmount <= max;
+    return Number.isFinite(min) && numericAmount >= min && numericAmount <= max;
   });
   if (!tier) throw new Error('Aucun tarif n’est défini pour ce montant et ce réseau.');
   return tier;
@@ -85,87 +110,62 @@ export function calculateSasPayTierFee(amount, tier) {
   return roundSasPayMoney(fee);
 }
 
-function normalizedFeeMode(tier) {
-  const mode = String(tier?.fee_charge_mode || '').trim().toUpperCase();
+function modeForAmount(pricing, amount) {
+  const tier = findSasPayTier(pricing, amount);
+  const mode = String(tier.fee_charge_mode || '').trim().toUpperCase();
   if (mode !== 'ADD_ON' && mode !== 'DEDUCTED') throw new Error('Le mode de facturation de ce réseau n’est pas disponible.');
-  return mode;
+  return { tier, mode };
 }
 
-/**
- * Finds the smallest provider transaction amount whose post-fee net is at least targetNet.
- * Used only when the provider's live pricing mode is DEDUCTED.
- */
 export function grossUpSasPayAmount(targetNet, pricing) {
   const target = roundSasPayMoney(targetNet);
   if (target <= 0) throw new RangeError('Montant cible invalide.');
   if (!pricing || pricing.available !== true || !Array.isArray(pricing.tiers) || !pricing.tiers.length) {
     throw new Error('Ce réseau n’est pas disponible pour cette opération.');
   }
-  let low = target;
-  let high = target;
-  for (let i = 0; i < 32; i += 1) {
-    const tier = findSasPayTier(pricing, high);
-    const fee = calculateSasPayTierFee(high, tier);
-    if (roundSasPayMoney(high - fee) >= target) break;
-    high = roundSasPayMoney(high * 1.2 + fee + 1);
+  const minTierAmount = Math.min(...pricing.tiers.map((tier) => Math.max(0, Number(tier.min_amount) || 0)));
+  let low = Math.max(0, minTierAmount - 0.01);
+  let high = Math.max(target, minTierAmount, 0.01);
+  const netAt = (gross) => {
+    const { tier, mode } = modeForAmount(pricing, gross);
+    return mode === 'DEDUCTED' ? roundSasPayMoney(gross - calculateSasPayTierFee(gross, tier)) : gross;
+  };
+  for (let i = 0; i < 40 && netAt(high) < target; i += 1) high = roundSasPayMoney(high * 1.5 + 1);
+  if (netAt(high) < target) throw new Error('Impossible de calculer le montant net pour ce réseau.');
+  for (let i = 0; i < 80 && high - low > 0.01; i += 1) {
+    const middle = roundSasPayMoney((low + high) / 2);
+    try {
+      if (netAt(middle) >= target) high = middle;
+      else low = middle;
+    } catch {
+      low = middle;
+    }
   }
-  if (roundSasPayMoney(high - calculateSasPayTierFee(high, findSasPayTier(pricing, high))) < target) {
-    throw new Error('Impossible de calculer le montant net pour ce réseau.');
-  }
-  for (let i = 0; i < 60 && high - low > 0.01; i += 1) {
-    const mid = roundSasPayMoney((low + high) / 2);
-    const tier = findSasPayTier(pricing, mid);
-    const fee = calculateSasPayTierFee(mid, tier);
-    if (roundSasPayMoney(mid - fee) >= target) high = mid;
-    else low = roundSasPayMoney(mid + 0.01);
-  }
-  return roundSasPayMoney(high);
+  return high;
 }
 
 export function quoteSasPayPayin(targetMerchantNet, payinPricing) {
   const target = roundSasPayMoney(targetMerchantNet);
-  const mode = normalizedFeeMode(findSasPayTier(payinPricing, target));
+  const { mode } = modeForAmount(payinPricing, target);
   const requestAmount = mode === 'ADD_ON' ? target : grossUpSasPayAmount(target, payinPricing);
-  const tier = findSasPayTier(payinPricing, requestAmount);
+  const { tier } = modeForAmount(payinPricing, requestAmount);
   const providerFee = calculateSasPayTierFee(requestAmount, tier);
-  const chargedAmount = mode === 'ADD_ON'
-    ? roundSasPayMoney(requestAmount + providerFee)
-    : requestAmount;
-  const receivedAmount = mode === 'ADD_ON'
-    ? requestAmount
-    : roundSasPayMoney(requestAmount - providerFee);
+  const chargedAmount = mode === 'ADD_ON' ? roundSasPayMoney(requestAmount + providerFee) : requestAmount;
+  const receivedAmount = mode === 'ADD_ON' ? requestAmount : roundSasPayMoney(requestAmount - providerFee);
   if (receivedAmount < target) throw new Error('Le montant encaissé ne couvre pas le montant à créditer.');
-  return {
-    mode,
-    requestAmount,
-    providerFee,
-    chargedAmount,
-    receivedAmount,
-    reserveAmount: roundSasPayMoney(chargedAmount - target),
-  };
+  return { mode, requestAmount, providerFee, chargedAmount, receivedAmount, reserveAmount: roundSasPayMoney(chargedAmount - target) };
 }
 
 export function quoteSasPayPayout(recipientNetAmount, payoutPricing) {
   const target = roundSasPayMoney(recipientNetAmount);
-  const mode = normalizedFeeMode(findSasPayTier(payoutPricing, target));
+  const { mode } = modeForAmount(payoutPricing, target);
   const requestAmount = mode === 'ADD_ON' ? target : grossUpSasPayAmount(target, payoutPricing);
-  const tier = findSasPayTier(payoutPricing, requestAmount);
+  const { tier } = modeForAmount(payoutPricing, requestAmount);
   const providerFee = calculateSasPayTierFee(requestAmount, tier);
-  const recipientAmount = mode === 'ADD_ON'
-    ? requestAmount
-    : roundSasPayMoney(requestAmount - providerFee);
-  const merchantDebit = mode === 'ADD_ON'
-    ? roundSasPayMoney(requestAmount + providerFee)
-    : requestAmount;
+  const recipientAmount = mode === 'ADD_ON' ? requestAmount : roundSasPayMoney(requestAmount - providerFee);
+  const merchantDebit = mode === 'ADD_ON' ? roundSasPayMoney(requestAmount + providerFee) : requestAmount;
   if (recipientAmount < target) throw new Error('Le montant net du bénéficiaire est insuffisant.');
-  return {
-    mode,
-    requestAmount,
-    providerFee,
-    merchantDebit,
-    recipientAmount,
-    reserveAmount: roundSasPayMoney(merchantDebit - target),
-  };
+  return { mode, requestAmount, providerFee, merchantDebit, recipientAmount, reserveAmount: roundSasPayMoney(merchantDebit - target) };
 }
 
 export function verifySasPayWebhookSignature({ rawBody, timestamp, signature, secret, now = Date.now() }) {
