@@ -77,7 +77,7 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
       setError('');
       setCatalogWarning('Le catalogue international est momentanément indisponible. Le paiement au Cameroun reste disponible.');
       const fallbackOperator = ['MTN Mobile Money', 'Orange Money'].includes(selection.operator) ? selection.operator : 'MTN Mobile Money';
-      const next = { ...selection, countryCode: 'CM', currency: 'XAF', operator: fallbackOperator, operatorCode: fallbackOperator === 'Orange Money' ? 'orange' : 'mtn', provider: 'FAPSHI' };
+      const next = { ...selection, countryCode: 'CM', currency: 'XAF', operator: fallbackOperator, operatorCode: fallbackOperator === 'Orange Money' ? 'orange' : 'mtn' };
       setSelection(next);
       onChange?.(next);
     })
