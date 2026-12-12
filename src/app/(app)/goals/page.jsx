@@ -31,7 +31,7 @@ import { translateText } from '@/lib/i18n/translations';
 import { playSuccess } from '@/lib/sound';
 import { usePersistentPageState } from '@/hooks/usePersistentPageState';
 import { useAppDialog } from '@/hooks/useAppDialog';
-import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus } from '@/components/payments/PaymentMethodFields';
+import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus, getPaymentQuote } from '@/components/payments/PaymentMethodFields';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -105,8 +105,7 @@ function ConfirmWithdrawModal({ goal, actionType, onClose, onConfirm, busy }) {
   const deposits = useDeposits(goal.id);
   const { language } = useLanguage();
   const isEnglish = language === 'en';
-  const [phone, setPhone] = useState('');
-  const [network, setNetwork] = useState('mtn');
+  const payoutDestination = goal.payoutDestination || null;
   const plan = computeGoalPlan(goal, deposits);
   const isPiggybank = goal.type === 'piggybank';
   const isCancel = actionType === 'cancel';
@@ -149,16 +148,16 @@ function ConfirmWithdrawModal({ goal, actionType, onClose, onConfirm, busy }) {
             <span className="text-slate-800">Net à recevoir</span><span className="text-brand-600">{formatCurrency(netRefund)}</span>
           </div>
         </div>
-        <div className="space-y-3">
-          <label className="block text-sm font-medium text-slate-700">Numéro Mobile Money de réception
-            <input value={phone} onChange={(event) => setPhone(event.target.value)} inputMode="tel" placeholder="6XXXXXXXX" className="mt-1 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm" />
-          </label>
-          <label className="block text-sm font-medium text-slate-700">Réseau de réception
-            <select value={network} onChange={(event) => setNetwork(event.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="mtn">MTN Mobile Money</option><option value="orange">Orange Money</option></select>
-          </label>
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <p className="text-xs font-semibold text-slate-500">Destination de réception enregistrée</p>
+          {payoutDestination ? (
+            <p className="mt-1 text-sm font-semibold text-slate-900">{payoutDestination.countryCode} · {payoutDestination.operator} · {payoutDestination.phone}</p>
+          ) : (
+            <p className="mt-1 text-sm text-amber-800">Aucune destination enregistrée. Modifie ton épargne pour ajouter le numéro de réception avant de demander le retrait.</p>
+          )}
         </div>
         <div className="flex flex-col gap-2">
-          <Button onClick={() => onConfirm(actionType, { phone, network })} disabled={busy || netRefund < 100 || phone.replace(/\D/g, '').length < 9} className="w-full">{busy ? 'Traitement…' : 'Confirmer'}</Button>
+          <Button onClick={() => onConfirm(actionType, {})} disabled={busy || netRefund < 100 || !payoutDestination} className="w-full">{busy ? 'Traitement…' : 'Confirmer'}</Button>
           <Button variant="outline" onClick={() => window.open(`https://wa.me/${waNumber}?text=${waMessage}`, '_blank')} className="w-full text-green-600 border-green-200 hover:bg-green-50"><MessageCircle size={16} /> Envoyer sur WhatsApp</Button>
           <Button variant="ghost" onClick={onClose} className="w-full">Fermer</Button>
         </div>
@@ -188,6 +187,9 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
   };
 
   const [amount, setAmount] = useState('');
+  const [walletGoalQuote, setWalletGoalQuote] = useState(null);
+  const [walletQuoteLoading, setWalletQuoteLoading] = useState(false);
+  const [walletQuoteError, setWalletQuoteError] = useState('');
   const [repayAmount, setRepayAmount] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -197,7 +199,49 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
   const [directError, setDirectError] = useState('');
   const [directNotice, setDirectNotice] = useState('');
   const [directReference, setDirectReference] = useState('');
-  const [directPaymentSelection, setDirectPaymentSelection] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
+  const [directPaymentSelection, setDirectPaymentSelection] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', operatorCode: '', phone: '' });
+  const [directPaymentQuote, setDirectPaymentQuote] = useState(null);
+  const [directQuoteLoading, setDirectQuoteLoading] = useState(false);
+  const [directQuoteError, setDirectQuoteError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const value = Number(amount);
+    if (!user || !Number.isSafeInteger(value) || value < 100) {
+      setWalletGoalQuote(null);
+      setWalletQuoteError('');
+      setWalletQuoteLoading(false);
+      return () => { active = false; };
+    }
+    setWalletQuoteLoading(true);
+    setWalletQuoteError('');
+    getPaymentQuote(user, { operation: 'goal-wallet', goalId: goal.id, amount: value })
+      .then((quote) => { if (active) setWalletGoalQuote(quote); })
+      .catch((error) => { if (active) { setWalletGoalQuote(null); setWalletQuoteError(error.message || 'Impossible de calculer la réserve de retrait.'); } })
+      .finally(() => { if (active) setWalletQuoteLoading(false); });
+    return () => { active = false; };
+  }, [user, goal.id, amount]);
+
+  useEffect(() => {
+    let active = true;
+    const value = Number(directAmount);
+    if (!user || !Number.isSafeInteger(value) || value < 100
+      || !directPaymentSelection.countryCode || !directPaymentSelection.currency
+      || !directPaymentSelection.operator || (!['CM', 'BF', 'NE'].includes(directPaymentSelection.countryCode) && !directPaymentSelection.operatorCode)
+      || !String(directPaymentSelection.phone || '').replace(/\D/g, '').length) {
+      setDirectPaymentQuote(null);
+      setDirectQuoteError('');
+      setDirectQuoteLoading(false);
+      return () => { active = false; };
+    }
+    setDirectQuoteLoading(true);
+    setDirectQuoteError('');
+    getPaymentQuote(user, { operation: 'goal', goalId: goal.id, amount: value, ...directPaymentSelection })
+      .then((quote) => { if (active) setDirectPaymentQuote(quote); })
+      .catch((error) => { if (active) { setDirectPaymentQuote(null); setDirectQuoteError(error.message || 'Impossible de calculer les frais.'); } })
+      .finally(() => { if (active) setDirectQuoteLoading(false); });
+    return () => { active = false; };
+  }, [user, goal.id, directAmount, directPaymentSelection.countryCode, directPaymentSelection.currency, directPaymentSelection.operator, directPaymentSelection.operatorCode, directPaymentSelection.phone]);
 
   useEffect(() => {
     if (!user || !directReference) return undefined;
@@ -245,6 +289,7 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
       const res = await fetch('/api/wallet/fund-goal', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ goalId: goal.id, amount: Number(amount) }) });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || 'Impossible de verser cette somme.');
+      if (data.totalDebited > Number(profile?.balance || 0)) throw new Error('Solde Pata insuffisant pour le versement et sa réserve de retrait.');
       
       // 🎵 Son de succès
       playSuccess();
@@ -355,18 +400,22 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
           <form onSubmit={onDirectPayment} className="rounded-xl border border-brand-200 bg-white p-3.5">
             <div className="mb-3">
               <h3 className="text-sm font-bold text-slate-900">Payer directement par téléphone</h3>
-              <p className="mt-1 text-xs leading-5 text-slate-500">Verse vers cette épargne sans passer par ton portefeuille Pata. Les frais de service de 5 % sont ajoutés au paiement.</p>
+              <p className="mt-1 text-xs leading-5 text-slate-500">Verse directement sur cette épargne. La commission Pata, les frais du réseau et la réserve de retrait sont calculés avant le paiement.</p>
             </div>
             <Input label="Montant à ajouter à ton épargne (FCFA)" type="number" min="100" step="1" required value={directAmount} onChange={(event) => setDirectAmount(event.target.value)} />
             <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
               <div className="flex items-center justify-between gap-3 text-xs text-slate-600"><span>Montant crédité</span><strong>{directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? formatCurrency(Number(directAmount)) : '—'}</strong></div>
-              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Frais de service (5 %)</span><strong>{directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? formatCurrency(Math.round(Number(directAmount) * 0.05)) : '—'}</strong></div>
-              <div className="mt-2 flex items-center justify-between gap-3 border-t border-slate-200 pt-2 text-sm font-bold text-slate-900"><span>Total à payer</span><span>{directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? formatCurrency(Number(directAmount) + Math.round(Number(directAmount) * 0.05)) : '—'}</span></div>
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Commission Pata (2 %)</span><strong>{directPaymentQuote ? formatCurrency(directPaymentQuote.pataFee) : '—'}</strong></div>
+              {directPaymentQuote?.payoutReserveXAF > 0 && <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Réserve des frais de retrait</span><strong>{formatCurrency(directPaymentQuote.payoutReserveXAF)}</strong></div>}
+              {directPaymentQuote && <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Frais d’encaissement</span><strong>{new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(directPaymentQuote.providerFee)} {directPaymentQuote.providerFeeCurrency}</strong></div>}
+              {directQuoteLoading && <p className="mt-2 text-xs text-slate-500">Calcul des frais du réseau et du retrait…</p>}
+              {directQuoteError && <p role="alert" className="mt-2 text-xs text-red-600">{directQuoteError}</p>}
+              <div className="mt-2 flex items-center justify-between gap-3 border-t border-slate-200 pt-2 text-sm font-bold text-slate-900"><span>Total à payer</span><span>{directPaymentQuote ? (directPaymentQuote.totalToPayCurrency === 'XAF' ? formatCurrency(directPaymentQuote.totalToPay) : new Intl.NumberFormat(undefined, { style: 'currency', currency: directPaymentQuote.totalToPayCurrency, maximumFractionDigits: 0 }).format(directPaymentQuote.totalToPay)) : directQuoteLoading ? 'Calcul…' : '—'}</span></div>
             </div>
-            <PaymentMethodFields user={user} value={directPaymentSelection} onChange={setDirectPaymentSelection} amountXAF={directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? Number(directAmount) + Math.round(Number(directAmount) * 0.05) : 0} disabled={directPaying} />
+            <PaymentMethodFields user={user} value={directPaymentSelection} onChange={setDirectPaymentSelection} amountXAF={directPaymentQuote?.totalToPayXAF || 0} disabled={directPaying} />
             {directError && <p role="alert" className="mt-2 text-xs leading-5 text-red-600">{directError}</p>}
             {directNotice && <p role="status" className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-800">{directNotice}</p>}
-            <div className="mt-3 flex justify-end"><Button type="submit" disabled={directPaying || !directAmount || !Number.isSafeInteger(Number(directAmount)) || Number(directAmount) < 100}><Banknote size={14}/>{directPaying ? 'Préparation…' : 'Payer et verser à cette épargne'}</Button></div>
+            <div className="mt-3 flex justify-end"><Button type="submit" disabled={directPaying || directQuoteLoading || !directPaymentQuote || !directAmount || !Number.isSafeInteger(Number(directAmount)) || Number(directAmount) < 100}><Banknote size={14}/>{directPaying ? 'Préparation…' : 'Payer et verser à cette épargne'}</Button></div>
           </form>
         )}
 
@@ -394,10 +443,18 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
           <form onSubmit={onFundFromWallet} className="rounded-xl border border-slate-200 p-3.5">
             <div className="mb-3 flex items-center justify-between rounded-lg bg-brand-50 px-3 py-2"><span className="text-xs text-slate-600">Solde disponible</span><span className="text-sm font-semibold text-brand-700">{formatCurrency(balance)}</span></div>
             <div className="mb-3 space-y-2">
-              <Input label="Montant à verser depuis ton portefeuille Pata" type="number" min="1" max={balance} required value={amount} onChange={(e) => setAmount(e.target.value)} />
-              <p className="text-xs text-slate-500">Le versement est prélevé sur ton solde Pata disponible. Il n’est pas lié à une source de revenu.</p>
+              <Input label="Montant à ajouter à l’épargne" type="number" min="100" max={balance} required value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <p className="text-xs text-slate-500">La commission Pata et les frais d’encaissement ont déjà été payés lors de la recharge du portefeuille. Ce transfert réserve uniquement les frais de retrait nécessaires pour cette épargne.</p>
+              {walletGoalQuote && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                <div className="flex justify-between gap-3"><span>Montant ajouté à l’épargne</span><strong>{formatCurrency(walletGoalQuote.amount)}</strong></div>
+                <div className="mt-1 flex justify-between gap-3"><span>Réserve des frais de retrait</span><strong>{formatCurrency(walletGoalQuote.payoutReserveXAF)}</strong></div>
+                <div className="mt-2 flex justify-between gap-3 border-t border-slate-200 pt-2 font-bold text-slate-900"><span>Total débité du portefeuille</span><strong>{formatCurrency(walletGoalQuote.totalToPayXAF)}</strong></div>
+              </div>}
+              {walletQuoteLoading && <p className="text-xs text-slate-500">Calcul de la réserve de retrait…</p>}
+              {walletQuoteError && <p role="alert" className="text-xs text-red-600">{walletQuoteError}</p>}
+              {walletGoalQuote && walletGoalQuote.totalToPayXAF > balance && <p className="text-xs text-red-600">Ton solde ne couvre pas le versement et la réserve de retrait.</p>}
             </div>
-            <div className="flex justify-end"><Button type="submit" disabled={saving || balance <= 0 || !amount || Number(amount) > Number(balance)}><Banknote size={14} /> {saving ? 'Versement…' : 'Verser'}</Button></div>
+            <div className="flex justify-end"><Button type="submit" disabled={saving || walletQuoteLoading || !walletGoalQuote || walletGoalQuote.totalToPayXAF > balance || balance <= 0}><Banknote size={14} /> {saving ? 'Versement…' : 'Verser'}</Button></div>
             {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
           </form>
         )}
@@ -435,6 +492,7 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
   const initial = editing ? {
     name: goal.name || '',
     imageUrl: goal.imageUrl || '',
+    payoutSelection: goal.payoutDestination || { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' },
     type: goal.type || 'goal',
     targetAmount: String(goal.targetAmount || ''),
     categoryId: goal.categoryId || 'savings',
@@ -453,6 +511,7 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
   } : {
     name: '',
     imageUrl: '',
+    payoutSelection: { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' },
     type: 'goal',
     targetAmount: '',
     categoryId: 'savings',
@@ -473,6 +532,7 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
   const [type, setType] = useState(initial.type);
   const [name, setName] = useState(initial.name);
   const [imageUrl, setImageUrl] = useState(initial.imageUrl);
+  const [payoutSelection, setPayoutSelection] = useState(initial.payoutSelection);
   const [targetAmount, setTargetAmount] = useState(initial.targetAmount);
   const [categoryId, setCategoryId] = useState(initial.categoryId);
   const [startDate, setStartDate] = useState(initial.startDate);
@@ -512,6 +572,7 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
     let payload = {
       name: name.trim(),
       imageUrl,
+      payoutDestination: payoutSelection,
       type,
       categoryId,
       purposeType,
@@ -574,6 +635,13 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
 
         <CloudinaryImageField value={imageUrl} onChange={setImageUrl} folder="pata/goals" language={language} label="Photo de ton objectif ou de ton achat" clickablePreview previewClassName="relative block aspect-[16/7] w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 text-slate-400" />
         <Input label="Nom de l’épargne" required value={name} onChange={(event) => setName(event.target.value)} placeholder={type === 'goal' ? 'Ex. Acheter un ordinateur' : 'Ex. Caisse familiale'} />
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <h3 className="text-sm font-bold text-slate-900">Où souhaites-tu recevoir ton épargne ?</h3>
+          <p className="mt-1 text-xs leading-5 text-slate-500">Ces coordonnées serviront à calculer les frais de retrait avant tes versements. Tu pourras les modifier tant qu’aucun retrait n’est en cours.</p>
+          <div className="mt-3">
+            <PaymentMethodFields user={user} title="Destination de retrait" mode="payout" value={payoutSelection} onChange={setPayoutSelection} amountXAF={Number(targetAmount) || 0} disabled={saving}/>
+          </div>
+        </div>
         <div><p className="mb-2 text-sm font-medium text-slate-700">Catégorie</p><CategoryManager type="goal" value={categoryId} onChange={setCategoryId}/></div>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50/70">

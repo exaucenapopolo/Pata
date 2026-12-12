@@ -12,7 +12,7 @@ import { useDeposits } from '@/hooks/useDeposits';
 import { formatCurrency, formatDate, getPreferredLocale } from '@/lib/utils';
 import { AssistantShortcut } from '@/components/ai/AssistantShortcut';
 import { usePersistentPageState } from '@/hooks/usePersistentPageState';
-import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus } from '@/components/payments/PaymentMethodFields';
+import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus, getPaymentQuote } from '@/components/payments/PaymentMethodFields';
 
 const QUICK_AMOUNTS = [500, 1000, 2000, 5000, 10000, 25000];
 
@@ -36,7 +36,10 @@ export default function WalletPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [paymentNotice, setPaymentNotice] = useState('');
-  const [paymentSelection, setPaymentSelection] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
+  const [paymentSelection, setPaymentSelection] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', operatorCode: '', phone: '' });
+  const [paymentQuote, setPaymentQuote] = useState(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState('');
   const [walletTransactions, setWalletTransactions] = useState([]);
   const [transactionsLoading, setTransactionsLoading] = useState(true);
 
@@ -67,8 +70,29 @@ export default function WalletPage() {
   const balance = profile?.balance || 0;
   const parsedAmount = Number(amount);
   const validAmount = /^\d+$/.test(String(amount)) && Number.isSafeInteger(parsedAmount) && parsedAmount >= 100;
-  const serviceFee = validAmount ? Math.round(parsedAmount * 0.05) : 0;
-  const totalToPay = validAmount ? parsedAmount + serviceFee : 0;
+  const serviceFee = validAmount ? Math.round(parsedAmount * 0.02) : 0;
+  const totalToPay = paymentQuote?.totalToPayXAF || (validAmount ? parsedAmount + serviceFee : 0);
+  const localQuoteTotal = paymentQuote && paymentQuote.totalToPayCurrency !== 'XAF'
+    ? new Intl.NumberFormat(undefined, { style: 'currency', currency: paymentQuote.totalToPayCurrency, maximumFractionDigits: 0 }).format(Math.round(paymentQuote.totalToPay))
+    : formatCurrency(totalToPay);
+
+  useEffect(() => {
+    let active = true;
+    if (!user || !validAmount || !paymentSelection.countryCode || !paymentSelection.currency
+      || !paymentSelection.operator || (!['CM', 'BF', 'NE'].includes(paymentSelection.countryCode) && !paymentSelection.operatorCode) || !String(paymentSelection.phone || '').replace(/\D/g, '').length) {
+      setPaymentQuote(null);
+      setQuoteError('');
+      setQuoteLoading(false);
+      return () => { active = false; };
+    }
+    setQuoteLoading(true);
+    setQuoteError('');
+    getPaymentQuote(user, { operation: 'wallet', amount: parsedAmount, ...paymentSelection })
+      .then((quote) => { if (active) setPaymentQuote(quote); })
+      .catch((err) => { if (active) { setPaymentQuote(null); setQuoteError(err.message || 'Impossible de calculer les frais.'); } })
+      .finally(() => { if (active) setQuoteLoading(false); });
+    return () => { active = false; };
+  }, [user, validAmount, parsedAmount, paymentSelection.countryCode, paymentSelection.currency, paymentSelection.operator, paymentSelection.operatorCode, paymentSelection.phone]);
 
   const pendingDeposits = useMemo(
     () => deposits.filter((d) => (d.status || '').toUpperCase() === 'PENDING'),
@@ -182,18 +206,22 @@ export default function WalletPage() {
               ))}
             </div>
           </div>
-          <PaymentMethodFields user={user} value={paymentSelection} onChange={setPaymentSelection} amountXAF={totalToPay} disabled={submitting} />
+          <PaymentMethodFields user={user} value={paymentSelection} onChange={setPaymentSelection} amountXAF={paymentQuote?.totalToPayXAF || totalToPay} disabled={submitting} />
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <div className="flex items-center justify-between gap-3 text-xs text-slate-600"><span>Montant crédité au portefeuille</span><strong className="tabular-nums text-slate-900">{validAmount ? formatCurrency(parsedAmount) : '—'}</strong></div>
-            <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Frais de service (5 %)</span><strong className="tabular-nums text-slate-900">{validAmount ? formatCurrency(serviceFee) : '—'}</strong></div>
-            <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm font-bold text-slate-950"><span>Total à payer</span><span className="tabular-nums">{validAmount ? formatCurrency(totalToPay) : '—'}</span></div>
+            <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Commission Pata (2 %)</span><strong className="tabular-nums text-slate-900">{validAmount ? formatCurrency(serviceFee) : '—'}</strong></div>
+            {paymentQuote && <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Frais d’encaissement</span><strong className="tabular-nums text-slate-900">{new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(paymentQuote.providerFee)} {paymentQuote.providerFeeCurrency}</strong></div>}
+            {quoteLoading && <p className="mt-2 text-xs text-slate-500">Calcul des frais du réseau sélectionné…</p>}
+            {quoteError && <p role="alert" className="mt-2 text-xs leading-5 text-red-600">{quoteError}</p>}
+            <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-200 pt-3 text-sm font-bold text-slate-950"><span>Total à payer</span><span className="tabular-nums">{validAmount ? (paymentQuote ? localQuoteTotal : (quoteLoading ? 'Calcul…' : formatCurrency(totalToPay))) : '—'}</span></div>
+            {paymentQuote?.feeChargeMode === 'DEDUCTED' && <p className="mt-2 text-[11px] leading-4 text-slate-500">Les frais sont retenus par l’opérateur selon le tarif de ce réseau. Le montant crédité reste celui indiqué ci-dessus.</p>}
           </div>
           {error && <p className="text-sm text-red-600">{error}</p>}
           {paymentNotice && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-800">{paymentNotice}</p>}
-          <Button type="submit" className="w-full" disabled={submitting}>
-            <Plus size={16} /> {submitting ? 'Ouverture…' : validAmount ? 'Payer ' + formatCurrency(totalToPay) : 'Recharger'}
+          <Button type="submit" className="w-full" disabled={submitting || quoteLoading || Boolean(quoteError) || !paymentQuote}>
+            <Plus size={16} /> {submitting ? 'Ouverture…' : validAmount ? 'Payer ' + localQuoteTotal : 'Recharger'}
           </Button>
-          <p className="text-xs leading-5 text-slate-500">Le montant saisi sera crédité sur ton portefeuille après confirmation. Les frais de service de 5 % s’ajoutent au paiement et sont affichés avant validation.</p>
+          <p className="text-xs leading-5 text-slate-500">Le montant saisi sera crédité sur ton portefeuille après confirmation. La commission Pata de 2 % et les frais exacts du réseau sélectionné sont calculés avant la validation.</p>
         </form>
       </Card>
 
