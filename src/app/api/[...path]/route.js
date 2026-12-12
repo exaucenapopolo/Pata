@@ -1682,15 +1682,15 @@ async function handlePaymentQuote(request) {
       operatorCode: String(body.operatorCode || ''),
       phone: String(body.phone || ''),
     };
-    if (!['wallet', 'goal', 'cotisation'].includes(operation) || !Number.isSafeInteger(amount) || amount < 100) {
+    if (!['wallet', 'goal', 'goal-wallet', 'cotisation'].includes(operation) || !Number.isSafeInteger(amount) || amount < 100) {
       return errorResponse('Montant ou type d’opération invalide.', 400);
     }
-    const pataFee = calculateServiceFee(amount, 0.02);
+    const pataFee = operation === 'goal-wallet' ? 0 : calculateServiceFee(amount, 0.02);
     let payoutReserveXAF = 0;
     let payoutDestination = null;
     let context = {};
 
-    if (operation === 'goal') {
+    if (operation === 'goal' || operation === 'goal-wallet') {
       const goalId = String(body.goalId || '').trim();
       if (!goalId || goalId.includes('/')) return errorResponse('Épargne introuvable.', 400);
       const goalRef = adminDb.collection('users').doc(decoded.uid).collection('goals').doc(goalId);
@@ -1745,6 +1745,18 @@ async function handlePaymentQuote(request) {
         payoutReserveXAF,
         beneficiaryName: beneficiary?.displayName || 'Bénéficiaire',
       };
+    }
+    if (operation === 'goal-wallet') {
+      return NextResponse.json({
+        success: true, operation, amount, pataFee: 0,
+        payoutReserveXAF,
+        totalToPay: amount + payoutReserveXAF,
+        totalToPayCurrency: 'XAF',
+        totalToPayXAF: amount + payoutReserveXAF,
+        providerFee: 0, providerFeeCurrency: 'XAF',
+        payoutFeeTotalXAF: context.payoutFeeTotalXAF || 0,
+        note: 'La commission et les frais d’encaissement ont déjà été facturés lors de la recharge du portefeuille.',
+      });
     }
     const baseNetXAF = amount + (operation === 'cotisation' ? Number(context.penaltyAmount || 0) : 0) + pataFee + payoutReserveXAF;
     const collection = await quoteProviderCollection(baseNetXAF, selection);
@@ -7482,31 +7494,61 @@ async function handleDeleteGoal(request) {
 async function handleFundGoal(request) {
   try {
     const decoded = await authenticate(request);
-    const body = await request.json();
+    const body = await request.json().catch(() => ({}));
     const goalId = String(body.goalId || '').trim();
     const amount = Math.round(Number(body.amount));
-    if (!goalId || !Number.isSafeInteger(amount) || amount <= 0 || amount > 1_000_000_000) return errorResponse('Montant invalide.', 400);
+    if (!goalId || !Number.isSafeInteger(amount) || amount < 100 || amount > 1_000_000_000) return errorResponse('Montant invalide.', 400);
 
     const userRef = adminDb.collection('users').doc(decoded.uid);
-    const goalRef = adminDb.collection('users').doc(decoded.uid).collection('goals').doc(goalId);
+    const goalRef = userRef.collection('goals').doc(goalId);
+    const [initialGoal, initialDeposits] = await Promise.all([goalRef.get(), goalRef.collection('deposits').get()]);
+    if (!initialGoal.exists) return errorResponse('Cette épargne n’existe plus.', 404);
+    const goalData = initialGoal.data() || {};
+    const payoutDestination = goalData.payoutDestination;
+    if (!payoutDestination) return errorResponse('Configure d’abord le moyen de réception de cette épargne.', 409);
+    const initialTotalDeposited = initialDeposits.docs.reduce((sum, doc) => sum + (Number(doc.data()?.amount) || 0), 0);
+    const initialReserve = Math.max(0, Number(goalData.payoutReserveXAF) || 0);
+    const payoutQuote = await calculateWithdrawalReserve(initialTotalDeposited + amount, payoutDestination);
+    const payoutReserveDelta = Math.max(0, payoutQuote.providerFeeXAF - initialReserve);
+    const totalDebit = amount + payoutReserveDelta;
 
-    await adminDb.runTransaction(async (t) => {
-      const userDoc = await t.get(userRef);
-      const goalDoc = await t.get(goalRef);
+    await adminDb.runTransaction(async (transaction) => {
+      const [userDoc, goalDoc, depositsSnap] = await Promise.all([
+        transaction.get(userRef), transaction.get(goalRef), transaction.get(goalRef.collection('deposits')),
+      ]);
       if (!userDoc.exists) throw new Error('Profil utilisateur introuvable.');
       if (!goalDoc.exists) throw new Error('Cette épargne n’existe plus.');
-      const currentBalance = Math.max(0, Number(userDoc.data().balance) || 0);
-      if (currentBalance < amount) throw new Error('Solde Pata insuffisant.');
-
-      t.update(userRef, { balance: currentBalance - amount });
-      t.set(goalRef.collection('deposits').doc(), {
-        amount, date: getDoualaDateKey(), source: 'wallet', createdAt: FieldValue.serverTimestamp(),
+      const currentGoal = goalDoc.data() || {};
+      if (currentGoal.withdrawalPending || currentGoal.withdrawnAt) throw new Error('Un retrait est déjà en cours pour cette épargne.');
+      if (!currentGoal.payoutDestination) throw new Error('Configure d’abord le moyen de réception de cette épargne.');
+      const freshTotalDeposited = depositsSnap.docs.reduce((sum, doc) => sum + (Number(doc.data()?.amount) || 0), 0);
+      const freshReserve = Math.max(0, Number(currentGoal.payoutReserveXAF) || 0);
+      if (freshTotalDeposited !== initialTotalDeposited || freshReserve !== initialReserve) {
+        throw new Error('Cette épargne vient d’être modifiée. Actualise-la puis réessaie pour recalculer les frais.');
+      }
+      const freshReserveDelta = Math.max(0, payoutQuote.providerFeeXAF - freshReserve);
+      const freshTotalDebit = amount + freshReserveDelta;
+      const currentBalance = Math.max(0, Number(userDoc.data()?.balance) || 0);
+      if (currentBalance < freshTotalDebit) {
+        throw new Error('Solde Pata insuffisant. Il faut ' + freshTotalDebit.toLocaleString('fr-FR') + ' FCFA pour le versement et la réserve de retrait.');
+      }
+      transaction.update(userRef, { balance: currentBalance - freshTotalDebit });
+      transaction.create(goalRef.collection('deposits').doc(), {
+        amount, date: getDoualaDateKey(), source: 'wallet',
+        payoutReserveXAF: freshReserveDelta,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      transaction.update(goalRef, {
+        payoutReserveXAF: payoutQuote.providerFeeXAF,
+        payoutReserveUpdatedAt: FieldValue.serverTimestamp(),
       });
     });
-    return NextResponse.json({ success: true });
-  } catch (error) { return errorResponse(error.message, 400); }
+    return NextResponse.json({
+      success: true, amount, payoutReserveXAF: payoutReserveDelta,
+      totalDebited: totalDebit,
+    });
+  } catch (error) { return errorResponse(error.message || 'Impossible de verser cette somme.', 400); }
 }
-
 
 async function handleRepayLoan(request) {
   try {
