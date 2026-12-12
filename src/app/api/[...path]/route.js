@@ -1764,7 +1764,7 @@ async function handlePaymentQuote(request) {
     const collection = await quoteProviderCollection(baseNetXAF, selection);
     return NextResponse.json({
       success: true, operation, amount, pataFee,
-      payoutReserveXAF, collectionProvider: collection.provider,
+      payoutReserveXAF,
       providerFee: collection.providerFee, providerFeeCurrency: collection.providerFeeCurrency,
       payinFeeRate: collection.payinFeeRate,
       totalToPay: collection.totalToPay, totalToPayCurrency: collection.totalToPayCurrency,
@@ -2528,7 +2528,7 @@ async function handleFapshiCheckout(request) {
           createdAt: FieldValue.serverTimestamp(), confirmedAt: null, failedAt: null,
         }),
       });
-      return NextResponse.json({ ...result, amount, fee: pataFee, pataFee, paymentProvider: 'SASPAY' });
+      return NextResponse.json({ ...result, amount, fee: pataFee, pataFee });
     }
 
     const ashtechRates = provider === 'ASHTECH' ? getAshtechPaymentFeeRates(countryCode) : null;
@@ -2552,7 +2552,7 @@ async function handleFapshiCheckout(request) {
           confirmedAt: null, failedAt: null,
         }),
       });
-      return NextResponse.json({ ...selected, amount, fee: pataFee, pataFee, paymentProviderFee, grossAmount, paymentProvider: 'ASHTECH' });
+      return NextResponse.json({ ...selected, amount, fee: pataFee, pataFee, paymentProviderFee, grossAmount });
     }
 
     const API_USER = process.env.FAPSHI_API_USER;
@@ -2582,7 +2582,7 @@ async function handleFapshiCheckout(request) {
       currency: 'XAF', description: payload.description, method: 'fapshi', provider: 'FAPSHI',
       status: 'PENDING', checkoutUrl, createdAt: FieldValue.serverTimestamp(), confirmedAt: null, failedAt: null,
     });
-    return NextResponse.json({ success: true, checkoutUrl, transId, amount, fee: pataFee, pataFee, paymentProviderFee, grossAmount, paymentProvider: 'FAPSHI' });
+    return NextResponse.json({ success: true, checkoutUrl, transId, amount, fee: pataFee, pataFee, paymentProviderFee, grossAmount });
   } catch (error) { return errorResponse(error.message || 'Impossible de préparer la recharge.', 500); }
 }
 
