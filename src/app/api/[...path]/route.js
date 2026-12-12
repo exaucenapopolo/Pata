@@ -12865,28 +12865,40 @@ async function handleCotisationPay(request) {
     const amount = Math.round(Number(body.amount));
     if (!groupId || groupId.includes('/')) return errorResponse('Groupe invalide.', 400);
     if (!Number.isSafeInteger(amount) || amount < 100 || amount % 100 !== 0) return errorResponse('Chaque versement doit être d’au moins 100 FCFA et par multiples de 100.', 400);
+
     const groupRef = adminDb.collection('cotisationGroups').doc(groupId);
     const memberRef = groupRef.collection('members').doc(uid);
-    const [groupSnap, memberSnap, userSnap] = await Promise.all([
-      groupRef.get(), memberRef.get(), adminDb.collection('users').doc(uid).get(),
-    ]);
+    const userRef = adminDb.collection('users').doc(uid);
+    const [groupSnap, memberSnap, userSnap] = await Promise.all([groupRef.get(), memberRef.get(), userRef.get()]);
     if (!groupSnap.exists || !memberSnap.exists || !userSnap.exists) return errorResponse('Tu ne fais pas partie de ce groupe.', 403);
-    const group = groupSnap.data();
+    const group = groupSnap.data() || {};
     if (group.status !== 'active') return errorResponse('Ce groupe n’accepte plus de versements.', 409);
     if (!group.startedAt) return errorResponse('Le chef du groupe doit d’abord lancer la cotisation après l’adhésion de tous les participants prévus.', 409);
     const meta = await resolveCurrentCotisationCycleMeta(groupRef, group);
     if (meta.notStarted) return errorResponse('Les cotisations commencent le ' + meta.startDate + '.', 409);
     const cycleRef = groupRef.collection('cycles').doc(meta.cycleKey);
     const contributionRef = cycleRef.collection('contributions').doc(uid);
-    const membersSnap = await groupRef.collection('members').where('active', '==', true).get();
+    const [membersSnap, cycleInitialSnap, contributionInitialSnap] = await Promise.all([
+      groupRef.collection('members').where('active', '==', true).get(), cycleRef.get(), contributionRef.get(),
+    ]);
     const expectedMembers = cotisationExpectedMembers(group, group.memberCount);
     if (membersSnap.size < 2 || membersSnap.size !== expectedMembers) return errorResponse('Le groupe doit être complet et lancé avant les versements.', 409);
-    // Réservation atomique : un seul lien Fapshi non terminé par membre et par cycle.
+    const members = membersSnap.docs.map((doc) => ({ uid: doc.id, ...doc.data() })).sort((a, b) => Number(a.turnOrder) - Number(b.turnOrder));
+    const beneficiary = members[meta.cycleIndex % members.length];
+    const cycleInitial = cycleInitialSnap.exists ? cycleInitialSnap.data() || {} : {};
+    const payoutDestination = cycleInitial.payoutDestination || beneficiary?.payoutDestination;
+    if (!payoutDestination) return errorResponse('Le bénéficiaire de ce tour doit enregistrer sa destination de réception avant les versements.', 409);
+    const basePotTarget = cotisationMoney(cycleInitial.baseTargetAmount || cycleInitial.targetAmount)
+      || cotisationMoney(group.contributionAmount) * members.length;
+    const payoutQuote = await calculateWithdrawalReserve(basePotTarget, payoutDestination);
+    const payoutReserveTargetXAF = Math.max(0, Number(cycleInitial.payoutReserveTargetXAF) || payoutQuote.providerFeeXAF);
+
     const reservationId = randomBytes(18).toString('hex');
     const reservation = await adminDb.runTransaction(async (transaction) => {
-      const [freshGroup, freshMember, cycleSnap, contributionSnap, freshUser] = await Promise.all([
+      const [freshGroup, freshMember, cycleSnap, contributionSnap, freshUser, freshMembers] = await Promise.all([
         transaction.get(groupRef), transaction.get(memberRef), transaction.get(cycleRef),
-        transaction.get(contributionRef), transaction.get(adminDb.collection('users').doc(uid)),
+        transaction.get(contributionRef), transaction.get(userRef),
+        transaction.get(groupRef.collection('members').where('active', '==', true)),
       ]);
       if (!freshGroup.exists || !freshMember.exists || !freshUser.exists) throw new Error('Groupe ou profil utilisateur introuvable.');
       const fresh = freshGroup.data();
@@ -12895,8 +12907,12 @@ async function handleCotisationPay(request) {
       const freshMeta = await resolveCurrentCotisationCycleMeta(groupRef, fresh, cotisationToday(), transaction);
       if (freshMeta.notStarted) throw new Error('Les cotisations commencent le ' + freshMeta.startDate + '.');
       if (freshMeta.cycleKey !== meta.cycleKey) throw new Error('Le tour de cotisation a changé. Actualise la page puis réessaie.');
-      const cycleStatus = cycleSnap.data()?.status || 'OPEN';
-      if (cycleStatus !== 'OPEN') throw new Error('Cette période est déjà entièrement financée ou en cours de retrait.');
+      const cycleData = cycleSnap.data() || {};
+      if ((cycleData.status || 'OPEN') !== 'OPEN') throw new Error('Cette période est déjà entièrement financée ou en cours de retrait.');
+      const activeMembers = freshMembers.docs.map((doc) => ({ uid: doc.id, ...doc.data() })).sort((a, b) => Number(a.turnOrder) - Number(b.turnOrder));
+      if (activeMembers.length !== expectedMembers) throw new Error('Le nombre de participants a changé. Actualise la page.');
+      const currentBeneficiary = activeMembers[freshMeta.cycleIndex % activeMembers.length];
+      if (!currentBeneficiary?.payoutDestination || currentBeneficiary.uid !== beneficiary.uid) throw new Error('La destination de réception du bénéficiaire a changé. Actualise la page.');
       const member = freshMember.data();
       if (member.pendingPaymentId) throw new Error('Un paiement est déjà en attente pour cette période. Termine-le ou vérifie son statut avant d’en ouvrir un autre.');
       const contributionAmount = cotisationMoney(fresh.contributionAmount);
@@ -12907,120 +12923,157 @@ async function handleCotisationPay(request) {
       const penaltyAmount = due > 0 && !cotisationMoney(contribution.penaltyPaid) && cotisationIsLate(fresh, freshMeta)
         ? cotisationLateFee(fresh) : 0;
       const feeBaseAmount = amount + penaltyAmount;
-      const fee = calculateServiceFee(feeBaseAmount);
-      const paymentProviderFee = Math.round(feeBaseAmount * 0.03);
-      const pataRevenue = fee - paymentProviderFee;
-      const grossAmount = feeBaseAmount + fee;
-      if (cotisationMoney(cycleSnap.data()?.targetAmount || cycleSnap.data()?.baseTargetAmount) + penaltyAmount > 500000) {
+      const pataFee = calculateServiceFee(feeBaseAmount, 0.02);
+      const currentTotalCollected = cotisationMoney(cycleData.totalCollected);
+      const cycleTarget = cotisationMoney(cycleData.targetAmount) || basePotTarget;
+      const reserveTarget = Math.max(0, Number(cycleData.payoutReserveTargetXAF) || payoutReserveTargetXAF);
+      const reserveCollected = Math.max(0, Number(cycleData.payoutReserveCollectedXAF) || 0);
+      const reserveRemaining = Math.max(0, reserveTarget - reserveCollected);
+      const baseRemaining = Math.max(0, cycleTarget - currentTotalCollected);
+      const payoutReserveShareXAF = feeBaseAmount >= baseRemaining
+        ? reserveRemaining
+        : Math.min(reserveRemaining, Math.floor(reserveTarget * feeBaseAmount / Math.max(1, cycleTarget)));
+      const baseNetXAF = feeBaseAmount + pataFee + payoutReserveShareXAF;
+      const countryCode = String(body.countryCode || 'CM').trim().toUpperCase();
+      const provider = getPaymentProviderForCountry(countryCode);
+      const payinRate = provider === 'FAPSHI' ? 3 : provider === 'ASHTECH' ? Number(getAshtechPaymentFeeRates(countryCode)?.payin) : null;
+      const paymentProviderFeeXAF = provider === 'SASPAY' ? 0 : Math.round(baseNetXAF * Number(payinRate) / 100);
+      if (provider !== 'SASPAY' && !Number.isFinite(payinRate)) throw new Error('Les frais d’encaissement de ce pays ne sont pas configurés.');
+      const grossAmountXAF = baseNetXAF + paymentProviderFeeXAF;
+      if (cotisationMoney(cycleData.targetAmount || cycleData.baseTargetAmount) + penaltyAmount > 500000) {
         throw new Error('Cette majoration ferait dépasser la limite autorisée de retrait de 500 000 FCFA.');
       }
       transaction.update(memberRef, {
         pendingPaymentId: reservationId, pendingPaymentAmount: amount + penaltyAmount,
         pendingPaymentAt: FieldValue.serverTimestamp(), pendingPaymentTransId: null,
       });
-      return { group: fresh, user: freshUser.data(), due, penaltyAmount, fee, paymentProviderFee, pataRevenue, grossAmount, meta: freshMeta };
+      transaction.set(cycleRef, {
+        payoutDestination,
+        payoutProvider: payoutQuote.destination.provider,
+        payoutReserveTargetXAF: reserveTarget,
+        payoutReserveBaseAmountXAF: basePotTarget,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return {
+        group: fresh, user: freshUser.data(), due, penaltyAmount, pataFee,
+        payoutReserveShareXAF, payoutReserveTargetXAF: reserveTarget,
+        payoutDestination, payoutQuote, baseNetXAF, grossAmountXAF, paymentProviderFeeXAF,
+        provider, countryCode, meta: freshMeta,
+      };
     });
 
     const userData = reservation.user;
-    const countryCode = String(body.countryCode || 'CM').trim().toUpperCase();
-    if (countryCode !== 'CM') {
-      try {
-      const selected = await createAshtechPayment(request, {
-        uid, kind: 'cotisation', amountXAF: reservation.grossAmount,
-        countryCode, currency: body.currency, operator: body.operator, phone: body.phone,
-        details: { groupId, reservationId, amount, penaltyAmount: reservation.penaltyAmount,
-          fee: reservation.fee, paymentProviderFee: reservation.paymentProviderFee,
-          pataRevenue: reservation.pataRevenue, grossAmount: reservation.grossAmount,
-          cycleKey: reservation.meta.cycleKey, cycleIndex: reservation.meta.cycleIndex,
-          cycleStartDate: reservation.meta.startDate, dueAt: reservation.meta.dueAt,
-          groupName: reservation.group.name || 'Cotisation',
-          displayName: userData.displayName || 'Membre' },
-        onPrepared: async (reference) => {
-          await adminDb.collection('cotisationPayments').doc(reference).create({
-            transId: reference, reservationId, userId: uid, groupId,
-            groupName: reservation.group.name || 'Cotisation',
-            cycleKey: reservation.meta.cycleKey, cycleIndex: reservation.meta.cycleIndex,
-            cycleStartDate: reservation.meta.startDate, dueAt: reservation.meta.dueAt,
-            displayName: userData.displayName || 'Membre', amount,
-            penaltyAmount: reservation.penaltyAmount, fee: reservation.fee,
-            grossAmount: reservation.grossAmount, paymentProviderFee: reservation.paymentProviderFee,
-            pataRevenue: reservation.pataRevenue, method: 'mobile_money', status: 'PENDING',
-            checkoutUrl: null, createdAt: FieldValue.serverTimestamp(),
-          });
-          await adminDb.runTransaction(async (transaction) => {
-            const freshMember = await transaction.get(memberRef);
-            if (freshMember.exists && freshMember.data()?.pendingPaymentId === reservationId) {
-              transaction.update(memberRef, { pendingPaymentTransId: reference });
-            }
-          });
-        },
-      });
-      await adminDb.collection('cotisationPayments').doc(selected.reference).set({
-        checkoutUrl: selected.waveUrl || null, ussdCode: selected.ussdCode || null,
-        paymentCountryCode: countryCode, paymentCurrency: selected.currency,
-      }, { merge: true });
-      return NextResponse.json({ ...selected, amount, penaltyAmount: reservation.penaltyAmount,
-        fee: reservation.fee, grossAmount: reservation.grossAmount });
-      } catch (error) {
-        await releaseCotisationReservation(groupId, uid, reservationId, error.message || 'Paiement non initialisé.').catch(() => {});
-        throw error;
-      }
-    }
-
-    const apiUser = process.env.FAPSHI_API_USER;
-    const apiKey = process.env.FAPSHI_SECRET_KEY;
-    if (!apiUser || !apiKey) {
-      await releaseCotisationReservation(groupId, uid, reservationId, 'Configuration de paiement indisponible.');
-      return errorResponse('Le service de paiement est momentanément indisponible. Réessaie plus tard.', 503);
-    }
-
-    const baseUrl = getBaseUrl(request);
-    const payload = {
-      amount: reservation.grossAmount, currency: 'XAF',
-      description: 'Cotisation Pata — ' + String(reservation.group.name || 'Groupe').slice(0, 60),
-      userId: uid,
-      externalId: reservationId,
-      redirect_url: (request.headers.get('origin') || baseUrl) + '/cotisations',
-      webhook_url: baseUrl + '/api/fapshi/webhook',
-      email: userData.email || '', name: userData.displayName || 'Membre',
+    const commonPayment = {
+      groupId, reservationId, amount, penaltyAmount: reservation.penaltyAmount,
+      fee: reservation.pataFee, pataFee: reservation.pataFee,
+      payoutReserveXAF: reservation.payoutReserveShareXAF,
+      payoutReserveTargetXAF: reservation.payoutReserveTargetXAF,
+      payoutDestination: reservation.payoutDestination,
+      payoutProvider: reservation.payoutQuote.destination.provider,
+      paymentProviderFee: reservation.paymentProviderFeeXAF,
+      grossAmountXAF: reservation.grossAmountXAF,
+      payoutRequestAmountLocal: reservation.payoutQuote.payoutRequestAmountLocal,
+      payoutCurrency: reservation.payoutQuote.payoutCurrency,
+      pataRevenue: reservation.pataFee,
+      cycleKey: reservation.meta.cycleKey, cycleIndex: reservation.meta.cycleIndex,
+      cycleStartDate: reservation.meta.startDate, dueAt: reservation.meta.dueAt,
+      groupName: reservation.group.name || 'Cotisation', displayName: userData.displayName || 'Membre',
     };
+    const createCotisationRecord = async (reference, extra = {}) => {
+      await adminDb.collection('cotisationPayments').doc(reference).create({
+        transId: reference, ...commonPayment, method: reservation.provider.toLowerCase(),
+        provider: reservation.provider, status: 'PENDING', checkoutUrl: null,
+        createdAt: FieldValue.serverTimestamp(), ...extra,
+      });
+      await adminDb.runTransaction(async (transaction) => {
+        const freshMember = await transaction.get(memberRef);
+        if (freshMember.exists && freshMember.data()?.pendingPaymentId === reservationId) {
+          transaction.update(memberRef, { pendingPaymentTransId: reference });
+        }
+      });
+    };
+
     try {
+      if (reservation.provider === 'SASPAY') {
+        const selected = await createSasPayPayment(request, {
+          uid, kind: 'cotisation', amountXAF: reservation.baseNetXAF,
+          countryCode: reservation.countryCode, currency: body.currency,
+          operator: body.operator, operatorCode: body.operatorCode, phone: body.phone,
+          details: {
+            ...commonPayment,
+            pataFeeXAF: reservation.pataFee,
+            description: 'Cotisation Pata · ' + String(reservation.group.name || 'Groupe').slice(0, 60),
+          },
+          onPrepared: async (reference, record) => createCotisationRecord(reference, {
+            saspayRequestedAmountLocal: record.requestedAmountLocal,
+            providerPayinFeeLocal: record.providerPayinFeeLocal,
+            chargedAmountLocal: record.chargedAmountLocal,
+          }),
+        });
+        await adminDb.collection('cotisationPayments').doc(selected.reference).set({
+          checkoutUrl: selected.checkoutUrl || null,
+          paymentCountryCode: reservation.countryCode,
+          paymentCurrency: selected.currency || body.currency,
+        }, { merge: true });
+        return NextResponse.json({
+          ...selected, amount, penaltyAmount: reservation.penaltyAmount,
+          fee: reservation.pataFee, pataFee: reservation.pataFee,
+          payoutReserveXAF: reservation.payoutReserveShareXAF,
+          grossAmount: selected.grossAmount, paymentProvider: 'SASPAY',
+        });
+      }
+
+      if (reservation.provider === 'ASHTECH') {
+        const selected = await createAshtechPayment(request, {
+          uid, kind: 'cotisation', amountXAF: reservation.grossAmountXAF,
+          countryCode: reservation.countryCode, currency: body.currency,
+          operator: body.operator, phone: body.phone,
+          details: { ...commonPayment, paymentProviderFee: reservation.paymentProviderFeeXAF },
+          onPrepared: async (reference) => createCotisationRecord(reference),
+        });
+        await adminDb.collection('cotisationPayments').doc(selected.reference).set({
+          checkoutUrl: selected.waveUrl || null, ussdCode: selected.ussdCode || null,
+          paymentCountryCode: reservation.countryCode, paymentCurrency: selected.currency,
+        }, { merge: true });
+        return NextResponse.json({
+          ...selected, amount, penaltyAmount: reservation.penaltyAmount,
+          fee: reservation.pataFee, pataFee: reservation.pataFee,
+          payoutReserveXAF: reservation.payoutReserveShareXAF,
+          grossAmount: reservation.grossAmountXAF, paymentProvider: 'ASHTECH',
+        });
+      }
+
+      const apiUser = process.env.FAPSHI_API_USER;
+      const apiKey = process.env.FAPSHI_SECRET_KEY;
+      if (!apiUser || !apiKey) throw new Error('Le service de paiement est momentanément indisponible.');
+      const baseUrl = getBaseUrl(request);
+      const payload = {
+        amount: reservation.grossAmountXAF, currency: 'XAF',
+        description: 'Cotisation Pata — ' + String(reservation.group.name || 'Groupe').slice(0, 60),
+        userId: uid, externalId: reservationId,
+        redirect_url: (request.headers.get('origin') || baseUrl) + '/cotisations',
+        webhook_url: baseUrl + '/api/fapshi/webhook',
+        email: userData.email || '', name: userData.displayName || 'Membre',
+      };
       const response = await fetch('https://live.fapshi.com/initiate-pay', {
         method: 'POST', headers: { 'Content-Type': 'application/json', apiuser: apiUser, apikey: apiKey },
         body: JSON.stringify(payload), signal: AbortSignal.timeout(20000),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        await releaseCotisationReservation(groupId, uid, reservationId, data.message || 'Paiement refusé');
-        return errorResponse(data.message || 'Le paiement n’a pas été accepté. Réessaie ou contacte le support.', 502);
-      }
+      if (!response.ok) throw new Error(data.message || 'Le paiement n’a pas été accepté. Réessaie ou contacte le support.');
       const checkoutUrl = data.data?.url || data.link || data.url;
       const transId = data.transId || data.data?.transId;
-      if (!checkoutUrl || !transId) {
-        await releaseCotisationReservation(groupId, uid, reservationId, 'Lien de paiement absent');
-        return errorResponse('Le lien de paiement n’a pas pu être créé. Réessaie plus tard.', 502);
-      }
-      await adminDb.collection('cotisationPayments').doc(transId).create({
-        transId, reservationId, userId: uid, groupId, groupName: reservation.group.name || 'Cotisation',
-        cycleKey: reservation.meta.cycleKey, cycleIndex: reservation.meta.cycleIndex, cycleStartDate: reservation.meta.startDate, dueAt: reservation.meta.dueAt,
-        displayName: userData.displayName || 'Membre', amount, penaltyAmount: reservation.penaltyAmount,
-        fee: reservation.fee, grossAmount: reservation.grossAmount,
-        paymentProviderFee: reservation.paymentProviderFee, pataRevenue: reservation.pataRevenue,
-        status: 'PENDING', checkoutUrl, createdAt: FieldValue.serverTimestamp(),
-      });
-      // Ne rattache le lien que si la réservation existe toujours : le webhook peut avoir confirmé très vite.
-      await adminDb.runTransaction(async (transaction) => {
-        const freshMember = await transaction.get(memberRef);
-        if (freshMember.exists && freshMember.data()?.pendingPaymentId === reservationId) {
-          transaction.update(memberRef, { pendingPaymentTransId: transId });
-        }
-      });
+      if (!checkoutUrl || !transId) throw new Error('Le lien de paiement n’a pas pu être créé. Réessaie plus tard.');
+      await createCotisationRecord(transId, { checkoutUrl, method: 'fapshi', provider: 'FAPSHI' });
       return NextResponse.json({
         success: true, checkoutUrl, transId, amount, penaltyAmount: reservation.penaltyAmount,
-        fee: reservation.fee, grossAmount: reservation.grossAmount,
+        fee: reservation.pataFee, pataFee: reservation.pataFee,
+        payoutReserveXAF: reservation.payoutReserveShareXAF,
+        paymentProviderFee: reservation.paymentProviderFeeXAF,
+        grossAmount: reservation.grossAmountXAF, paymentProvider: 'FAPSHI',
       });
     } catch (error) {
-      await releaseCotisationReservation(groupId, uid, reservationId, error.message || 'Erreur au démarrage du paiement').catch(() => {});
+      await releaseCotisationReservation(groupId, uid, reservationId, error.message || 'Paiement non initialisé.').catch(() => {});
       throw error;
     }
   } catch (error) { return errorResponse(error.message || 'Impossible de démarrer le paiement.', 502); }
