@@ -1576,18 +1576,42 @@ async function handleSasPayPaymentWebhook(request) {
     const body = JSON.parse(rawBody);
     const event = String(body.event || '').toLowerCase();
     const data = body.data || {};
-    const providerId = String(data.id || '').trim();
+    const providerId = String(data.id || data.payout_id || '').trim();
     if (!providerId) return NextResponse.json({ received: true, ignored: true });
-    const query = await adminDb.collection('saspayTransactions').where('providerTransactionId', '==', providerId).limit(1).get();
-    if (query.empty) return NextResponse.json({ received: true, ignored: true });
-    const paymentDoc = query.docs[0];
-    if (event === 'transaction.success') {
-      const checked = await callSasPayApi('/payments/' + encodeURIComponent(providerId) + '/verify/');
+
+    const paymentQuery = await adminDb.collection('saspayTransactions').where('providerTransactionId', '==', providerId).limit(1).get();
+    if (!paymentQuery.empty) {
+      const paymentDoc = paymentQuery.docs[0];
+      if (event === 'transaction.success' || event === 'payment.completed') {
+        const checked = await callSasPayApi('/payments/' + encodeURIComponent(providerId) + '/verify/');
+        if (!checked.ok) return NextResponse.json({ received: true, deferred: true });
+        const verified = unwrapSasPayPayload(checked.data) || {};
+        await applySasPayPayment(paymentDoc.id, verified);
+      } else if (['transaction.failed', 'transaction.cancelled', 'payment.failed'].includes(event)) {
+        await markSasPayPaymentFailed(paymentDoc.id, data.message || 'Le paiement a échoué.');
+      }
+      return NextResponse.json({ received: true });
+    }
+
+    const payoutQuery = await adminDb.collection('withdrawalRequests').where('saspayPayoutId', '==', providerId).limit(1).get();
+    if (payoutQuery.empty) return NextResponse.json({ received: true, ignored: true });
+    const payoutDoc = payoutQuery.docs[0];
+    const payout = { ...payoutDoc.data(), requestId: payoutDoc.id };
+    if (['PAID', 'FAILED', 'REJECTED'].includes(payout.status)) return NextResponse.json({ received: true, status: payout.status });
+    if (['transaction.success', 'payout.completed', 'payout.success'].includes(event)) {
+      const checked = await callSasPayApi('/payouts/' + encodeURIComponent(providerId) + '/verify/');
       if (!checked.ok) return NextResponse.json({ received: true, deferred: true });
       const verified = unwrapSasPayPayload(checked.data) || {};
-      await applySasPayPayment(paymentDoc.id, verified);
-    } else if (['transaction.failed', 'transaction.cancelled'].includes(event)) {
-      await markSasPayPaymentFailed(paymentDoc.id, data.message || 'Le paiement a échoué.');
+      if (normalizeSasPayStatus(verified.status) === 'CONFIRMED') {
+        await finalizeWithdrawalPaid(payoutDoc.ref, payout, {
+          payoutProviderStatus: verified.status,
+          payoutProviderResponse: JSON.stringify(verified).slice(0, 1500),
+        });
+      } else if (normalizeSasPayStatus(verified.status) === 'FAILED') {
+        await markWithdrawalPayoutFailed(payoutDoc.ref, payout, verified.message || 'SasPay a refusé le décaissement.');
+      }
+    } else if (['transaction.failed', 'payout.failed', 'payout.cancelled'].includes(event)) {
+      await markWithdrawalPayoutFailed(payoutDoc.ref, payout, data.message || 'Le décaissement SasPay a échoué.');
     }
     return NextResponse.json({ received: true });
   } catch (error) {
@@ -14802,6 +14826,8 @@ const ROUTES = {
   'admin/withdrawals': { GET: handleAdminWithdrawals },
   'admin/withdrawal/approve': { POST: handleAdminApproveWithdrawal },
   'admin/withdrawal/reject': { POST: handleAdminRejectWithdrawal },
+  'admin/withdrawal/manual-complete': { POST: handleAdminManualWithdrawalComplete },
+  'admin/withdrawal/saspay-refresh': { POST: handleAdminSasPayWithdrawalRefresh },
   'admin/notifications/broadcast': { POST: handleAdminBroadcast },
   'admin/email/status': { GET: handleAdminEmailStatus },
   'admin/email/test': { POST: handleAdminEmailTest },
