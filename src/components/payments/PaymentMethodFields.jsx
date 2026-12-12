@@ -65,7 +65,7 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
           currency: preferred.currency,
           operator: preferred.operators.includes(selection.operator) ? selection.operator : (preferred.operators[0] || ''),
           operatorCode: (preferred.operatorCodes || {})[preferred.operators.includes(selection.operator) ? selection.operator : (preferred.operators[0] || '')] || '',
-          provider: preferred.provider || (preferred.code === 'CM' ? 'FAPSHI' : ''),
+          
         };
         setSelection(next);
         onChange?.(next);
