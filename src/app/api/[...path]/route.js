@@ -9201,12 +9201,18 @@ async function getAdminMonthlyMetrics(monthValue) {
       base: AggregateField.sum('amount'),
       penalties: AggregateField.sum('penaltyAmount'),
       fees: AggregateField.sum('fee'),
+      providerFees: AggregateField.sum('paymentProviderFee'),
+      pataRevenue: AggregateField.sum('pataRevenue'),
+      payoutReserve: AggregateField.sum('payoutReserveXAF'),
     }).get().then((snap) => ({
       count: Number(snap.data().count) || 0,
       base: Number(snap.data().base) || 0,
       penalties: Number(snap.data().penalties) || 0,
       fees: Number(snap.data().fees) || 0,
-    })).catch(() => ({ count: null, base: null, penalties: null, fees: null, unavailable: true })),
+      providerFees: Number(snap.data().providerFees) || 0,
+      pataRevenue: Number(snap.data().pataRevenue) || 0,
+      payoutReserve: Number(snap.data().payoutReserve) || 0,
+    })).catch(() => ({ count: null, base: null, penalties: null, fees: null, providerFees: null, pataRevenue: null, payoutReserve: null, unavailable: true })),
     range(walletDeposits).aggregate({
       count: AggregateField.count(),
       credited: AggregateField.sum('amount'),
@@ -9223,8 +9229,9 @@ async function getAdminMonthlyMetrics(monthValue) {
   ]);
 
   const cotBase = Number(cotisationSummary.base || 0) + Number(cotisationSummary.penalties || 0);
-  const cotProviderCost = cotisationSummary.unavailable ? null : Math.round(cotBase * 0.03);
-  const cotPataRevenue = cotisationSummary.unavailable ? null : Number(cotisationSummary.fees || 0) - cotProviderCost;
+  const cotProviderCost = cotisationSummary.unavailable ? null : Number(cotisationSummary.providerFees || 0);
+  const cotPataRevenue = cotisationSummary.unavailable ? null
+    : Number(cotisationSummary.pataRevenue || cotisationSummary.fees || 0);
   const walletFees = Number(walletSummary.fees || 0);
   const walletProviderCost = walletSummary.unavailable ? null
     : (Number(walletSummary.providerFees || 0) || Math.round(Number(walletSummary.credited || 0) * 0.03));
@@ -9268,6 +9275,7 @@ async function getAdminMonthlyMetrics(monthValue) {
     cotisationFees: cotisationSummary.fees,
     cotisationProviderCost: cotProviderCost,
     cotisationPataRevenue: cotPataRevenue,
+    cotisationPayoutReserve: cotisationSummary.payoutReserve || 0,
     walletDeposits: walletSummary.count,
     walletCredited: walletSummary.credited,
     walletFees,
