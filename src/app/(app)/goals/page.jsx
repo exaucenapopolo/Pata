@@ -609,7 +609,7 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
           <h3 className="text-sm font-bold text-slate-900">Où souhaites-tu recevoir ton épargne ?</h3>
           <p className="mt-1 text-xs leading-5 text-slate-500">Ces coordonnées serviront à calculer les frais de retrait avant tes versements. Tu pourras les modifier tant qu’aucun retrait n’est en cours.</p>
           <div className="mt-3">
-            <PaymentMethodFields user={user} title="Destination de retrait" value={payoutSelection} onChange={setPayoutSelection} amountXAF={Number(targetAmount) || 0} disabled={saving}/>
+            <PaymentMethodFields user={user} title="Destination de retrait" mode="payout" value={payoutSelection} onChange={setPayoutSelection} amountXAF={Number(targetAmount) || 0} disabled={saving}/>
           </div>
         </div>
         <div><p className="mb-2 text-sm font-medium text-slate-700">Catégorie</p><CategoryManager type="goal" value={categoryId} onChange={setCategoryId}/></div>
