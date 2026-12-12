@@ -1620,6 +1620,139 @@ async function handleSasPayPaymentWebhook(request) {
   }
 }
 
+async function quoteProviderCollection(amountNetXAF, selection) {
+  const countryCode = String(selection.countryCode || '').toUpperCase();
+  const currency = String(selection.currency || '').toUpperCase();
+  const operatorCode = String(selection.operatorCode || '').toLowerCase();
+  const provider = getPaymentProviderForCountry(countryCode);
+  const fx = await loadCurrentXafRates();
+  if (provider === 'SASPAY') {
+    const rate = selectSasPayRate((await loadSasPayMerchantCatalog()).rates, countryCode, operatorCode);
+    if (!rate?.payin?.available) throw new Error('Ce réseau ne permet pas les encaissements.');
+    const rateXafToLocal = Number(fx.rates?.[currency] || 0);
+    if (!Number.isFinite(rateXafToLocal) || rateXafToLocal <= 0) throw new Error('Le taux de conversion de ce pays est indisponible.');
+    const targetLocal = calculateLocalPaymentAmount(Math.round(amountNetXAF), rateXafToLocal);
+    const quote = quoteSasPayPayin(targetLocal, rate.payin);
+    return {
+      provider, currency, payinFeeRate: null,
+      providerFee: quote.providerFee, providerFeeCurrency: currency,
+      totalToPay: quote.chargedAmount, totalToPayCurrency: currency,
+      totalToPayXAF: Math.ceil(quote.chargedAmount / rateXafToLocal),
+      merchantNet: quote.receivedAmount, feeChargeMode: quote.mode,
+      rateXafToLocal,
+    };
+  }
+  const rate = provider === 'FAPSHI' ? 3 : Number(getAshtechPaymentFeeRates(countryCode)?.payin);
+  if (!Number.isFinite(rate)) throw new Error('Les frais d’encaissement de ce pays ne sont pas configurés.');
+  const providerFee = Math.round(Number(amountNetXAF) * rate / 100);
+  const totalToPayXAF = Math.round(Number(amountNetXAF) + providerFee);
+  return {
+    provider, currency: 'XAF', payinFeeRate: rate,
+    providerFee, providerFeeCurrency: 'XAF',
+    totalToPay: totalToPayXAF, totalToPayCurrency: 'XAF', totalToPayXAF,
+    merchantNet: Number(amountNetXAF), feeChargeMode: 'ADD_ON', rateXafToLocal: 1,
+  };
+}
+
+async function handlePaymentQuote(request) {
+  try {
+    const decoded = await authenticate(request);
+    const body = await request.json().catch(() => ({}));
+    const operation = String(body.operation || 'wallet').toLowerCase();
+    const amount = Math.round(Number(body.amount));
+    const selection = {
+      countryCode: String(body.countryCode || 'CM').toUpperCase(),
+      currency: String(body.currency || 'XAF').toUpperCase(),
+      operator: String(body.operator || ''),
+      operatorCode: String(body.operatorCode || ''),
+      phone: String(body.phone || ''),
+    };
+    if (!['wallet', 'goal', 'cotisation'].includes(operation) || !Number.isSafeInteger(amount) || amount < 100) {
+      return errorResponse('Montant ou type d’opération invalide.', 400);
+    }
+    const pataFee = calculateServiceFee(amount, 0.02);
+    let payoutReserveXAF = 0;
+    let payoutDestination = null;
+    let context = {};
+
+    if (operation === 'goal') {
+      const goalId = String(body.goalId || '').trim();
+      if (!goalId || goalId.includes('/')) return errorResponse('Épargne introuvable.', 400);
+      const goalRef = adminDb.collection('users').doc(decoded.uid).collection('goals').doc(goalId);
+      const [goalSnap, depositsSnap] = await Promise.all([goalRef.get(), goalRef.collection('deposits').get()]);
+      if (!goalSnap.exists) return errorResponse('Cette épargne n’existe plus.', 404);
+      payoutDestination = goalSnap.data()?.payoutDestination || null;
+      if (!payoutDestination) return errorResponse('Configure la destination de retrait de cette épargne.', 409);
+      const alreadyDeposited = depositsSnap.docs.reduce((sum, doc) => sum + (Number(doc.data()?.amount) || 0), 0);
+      const previousReserve = Math.max(0, Number(goalSnap.data()?.payoutReserveXAF) || 0);
+      const payoutQuote = await calculateWithdrawalReserve(alreadyDeposited + amount, payoutDestination);
+      payoutReserveXAF = Math.max(0, payoutQuote.providerFeeXAF - previousReserve);
+      context = { payoutFeeTotalXAF: payoutQuote.providerFeeXAF, payoutReserveXAF };
+    } else if (operation === 'cotisation') {
+      const groupId = String(body.groupId || '').trim();
+      if (!groupId || groupId.includes('/')) return errorResponse('Groupe de cotisation invalide.', 400);
+      const groupRef = adminDb.collection('cotisationGroups').doc(groupId);
+      const memberRef = groupRef.collection('members').doc(decoded.uid);
+      const [groupSnap, memberSnap] = await Promise.all([groupRef.get(), memberRef.get()]);
+      if (!groupSnap.exists || !memberSnap.exists) return errorResponse('Tu ne fais pas partie de ce groupe.', 403);
+      const group = groupSnap.data() || {};
+      if (!group.startedAt || group.status !== 'active') return errorResponse('Cette cotisation n’accepte pas encore les versements.', 409);
+      const meta = await resolveCurrentCotisationCycleMeta(groupRef, group);
+      if (meta.notStarted) return errorResponse('La période de cotisation n’a pas encore commencé.', 409);
+      const cycleRef = groupRef.collection('cycles').doc(meta.cycleKey);
+      const [cycleSnap, membersSnap, contributionSnap] = await Promise.all([
+        cycleRef.get(), groupRef.collection('members').where('active', '==', true).get(),
+        cycleRef.collection('contributions').doc(decoded.uid).get(),
+      ]);
+      const members = membersSnap.docs.map((doc) => ({ uid: doc.id, ...doc.data() })).sort((a,b)=>Number(a.turnOrder)-Number(b.turnOrder));
+      const beneficiary = members[meta.cycleIndex % Math.max(1, members.length)];
+      payoutDestination = cycleSnap.data()?.payoutDestination || beneficiary?.payoutDestination || null;
+      if (!payoutDestination) return errorResponse('Le bénéficiaire de ce tour doit enregistrer son numéro de réception.', 409);
+      const target = cotisationMoney(cycleSnap.data()?.baseTargetAmount || cycleSnap.data()?.targetAmount)
+        || cotisationMoney(group.contributionAmount) * members.length;
+      const collected = cotisationMoney(cycleSnap.data()?.totalCollected);
+      const reserveTarget = Number(cycleSnap.data()?.payoutReserveTargetXAF) || (await calculateWithdrawalReserve(target, payoutDestination)).providerFeeXAF;
+      const reserveCollected = Number(cycleSnap.data()?.payoutReserveCollectedXAF) || 0;
+      const remainingReserve = Math.max(0, reserveTarget - reserveCollected);
+      const remainingPot = Math.max(0, target - collected);
+      const memberContribution = contributionSnap.exists ? cotisationMoney(contributionSnap.data()?.amount) : 0;
+      const due = Math.max(0, cotisationMoney(group.contributionAmount) - memberContribution);
+      if (amount > due) return errorResponse('Le versement dépasse le montant restant pour ta part.', 400);
+      const penaltyAmount = due > 0 && !cotisationMoney(contributionSnap.data()?.penaltyPaid) && cotisationIsLate(group, meta)
+        ? cotisationLateFee(group) : 0;
+      const feeBaseAmount = amount + penaltyAmount;
+      payoutReserveXAF = feeBaseAmount >= remainingPot
+        ? remainingReserve
+        : Math.min(remainingReserve, Math.floor(reserveTarget * feeBaseAmount / Math.max(1,target)));
+      context = {
+        penaltyAmount,
+        payoutFeeTotalXAF: reserveTarget,
+        payoutReserveXAF,
+        beneficiaryName: beneficiary?.displayName || 'Bénéficiaire',
+      };
+    }
+    const baseNetXAF = amount + (operation === 'cotisation' ? Number(context.penaltyAmount || 0) : 0) + pataFee + payoutReserveXAF;
+    const collection = await quoteProviderCollection(baseNetXAF, selection);
+    return NextResponse.json({
+      success: true, operation, amount, pataFee,
+      payoutReserveXAF, collectionProvider: collection.provider,
+      providerFee: collection.providerFee, providerFeeCurrency: collection.providerFeeCurrency,
+      payinFeeRate: collection.payinFeeRate,
+      totalToPay: collection.totalToPay, totalToPayCurrency: collection.totalToPayCurrency,
+      totalToPayXAF: collection.totalToPayXAF, feeChargeMode: collection.feeChargeMode,
+      payoutFeeTotalXAF: context.payoutFeeTotalXAF || 0,
+      payoutDestination: payoutDestination ? {
+        countryCode: payoutDestination.countryCode, currency: payoutDestination.currency,
+        operator: payoutDestination.operator,
+      } : null,
+      beneficiaryName: context.beneficiaryName || null,
+      ratesUpdatedAt: collection.rateXafToLocal ? (await loadCurrentXafRates()).updatedAt : null,
+    });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de calculer les frais de cette opération.', 400);
+  }
+}
+
 async function handlePaymentCatalog(request) {
   try {
     const [ashtechCountries, fx, saspayCatalog] = await Promise.all([
@@ -14781,6 +14914,7 @@ async function handleSupportReopen(request) {
 
 const ROUTES = {
   'payments/catalog': { GET: handlePaymentCatalog },
+  'payments/quote': { POST: handlePaymentQuote },
   'payments/otp': { POST: handleAshtechPaymentOtp },
   'payments/status': { POST: handleUnifiedPaymentStatus },
   'payments/webhook': { POST: handleAshtechPaymentWebhook },
