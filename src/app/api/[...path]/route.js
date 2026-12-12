@@ -1530,9 +1530,27 @@ async function handleSasPayPaymentWebhook(request) {
 
 async function handlePaymentCatalog(request) {
   try {
-    const [catalogCountries, fx] = await Promise.all([loadAshtechPaymentCountries(), loadCurrentXafRates()]);
-    const countries = catalogCountries.filter((country) => Number.isFinite(Number(fx.rates[country.currency])) && Number(fx.rates[country.currency]) > 0);
-    return NextResponse.json({ success: true, countries, rates: fx.rates, ratesUpdatedAt: fx.updatedAt, ratesNextUpdate: fx.timeNextUpdateUnix });
+    const [ashtechCountries, fx, saspayCatalog] = await Promise.all([
+      loadAshtechPaymentCountries(),
+      loadCurrentXafRates(),
+      loadSasPayMerchantCatalog().catch((error) => {
+        console.warn('[PATA SASPAY CATALOG]', error?.message || error);
+        return { countries: [], rates: [] };
+      }),
+    ]);
+    const cameroon = { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'], provider: 'FAPSHI' };
+    const ashtech = ashtechCountries
+      .filter((country) => ['BF', 'NE'].includes(country.code))
+      .map((country) => ({ ...country, provider: 'ASHTECH' }));
+    const sasPay = (saspayCatalog.countries || [])
+      .filter((country) => !['CM', 'BF', 'NE'].includes(country.code))
+      .map((country) => ({ ...country, provider: 'SASPAY' }));
+    const countries = [cameroon, ...ashtech, ...sasPay].filter((country) =>
+      Number.isFinite(Number(fx.rates[country.currency])) && Number(fx.rates[country.currency]) > 0);
+    return NextResponse.json({
+      success: true, countries, rates: fx.rates,
+      ratesUpdatedAt: fx.updatedAt, ratesNextUpdate: fx.timeNextUpdateUnix,
+    });
   } catch (error) { return errorResponse(error.message || 'Catalogue de paiement indisponible.', 503); }
 }
 
@@ -2130,32 +2148,56 @@ async function handleFapshiCheckout(request) {
       || amount < 100
     ) return errorResponse('Le montant doit être un nombre entier d’au moins 100 FCFA, sans virgule ni point.', 400);
 
-    // Le montant saisi est celui qui sera crédité. Les frais s'ajoutent au paiement.
-    const fee = calculateServiceFee(amount);
-    const paymentProviderFee = Math.round(amount * 0.03);
-    const pataRevenue = fee - paymentProviderFee;
-    const grossAmount = amount + fee;
+    const pataFee = calculateServiceFee(amount, 0.02);
     const countryCode = String(body.countryCode || 'CM').trim().toUpperCase();
-    if (countryCode !== 'CM') {
+    const provider = getPaymentProviderForCountry(countryCode);
+    const userSnap = await adminDb.collection('users').doc(uid).get();
+    const userData = userSnap.exists ? userSnap.data() || {} : {};
+    if (provider === 'SASPAY') {
+      const targetMerchantNetXAF = amount + pataFee;
+      const result = await createSasPayPayment(request, {
+        uid, kind: 'wallet', amountXAF: targetMerchantNetXAF,
+        countryCode, currency: body.currency, operator: body.operator,
+        operatorCode: body.operatorCode, phone: body.phone,
+        details: { creditedAmountXAF: amount, pataFeeXAF: pataFee, description: 'Recharge portefeuille Pata' },
+        onPrepared: async (reference, record) => adminDb.collection('deposits').doc(reference).create({
+          transId: reference, userId: uid, amount, fee: pataFee, grossAmount: Number(record.requestedAmountLocal),
+          paymentProviderFee: Number(record.providerPayinFeeLocal), pataRevenue: pataFee,
+          currency: body.currency, description: 'Recharge portefeuille Pata',
+          method: 'saspay', provider: 'SASPAY', status: 'PENDING',
+          createdAt: FieldValue.serverTimestamp(), confirmedAt: null, failedAt: null,
+        }),
+      });
+      return NextResponse.json({ ...result, amount, fee: pataFee, pataFee, paymentProvider: 'SASPAY' });
+    }
+
+    const ashtechRates = provider === 'ASHTECH' ? getAshtechPaymentFeeRates(countryCode) : null;
+    const payinRate = provider === 'FAPSHI' ? 3 : Number(ashtechRates?.payin);
+    if (!Number.isFinite(payinRate) || payinRate < 0) return errorResponse('Les frais de paiement de ce pays ne sont pas configurés.', 503);
+    const feeBase = amount + pataFee;
+    const paymentProviderFee = Math.round(feeBase * payinRate / 100);
+    const grossAmount = feeBase + paymentProviderFee;
+    const pataRevenue = pataFee;
+
+    if (provider === 'ASHTECH') {
       const selected = await createAshtechPayment(request, {
         uid, kind: 'wallet', amountXAF: grossAmount,
         countryCode, currency: body.currency, operator: body.operator, phone: body.phone,
-        details: { creditedAmountXAF: amount, feeXAF: fee },
+        details: { creditedAmountXAF: amount, feeXAF: pataFee, paymentProviderFee, pataRevenue },
         onPrepared: async (reference) => adminDb.collection('deposits').doc(reference).create({
-          transId: reference, userId: uid, amount, fee, grossAmount, paymentProviderFee, pataRevenue,
-          currency: 'XAF', description: 'Recharge portefeuille Pata', method: 'mobile_money',
-          status: 'PENDING', createdAt: FieldValue.serverTimestamp(), confirmedAt: null, failedAt: null,
+          transId: reference, userId: uid, amount, fee: pataFee, grossAmount,
+          paymentProviderFee, pataRevenue, currency: 'XAF',
+          description: 'Recharge portefeuille Pata', method: 'mobile_money',
+          provider: 'ASHTECH', status: 'PENDING', createdAt: FieldValue.serverTimestamp(),
+          confirmedAt: null, failedAt: null,
         }),
       });
-      return NextResponse.json(selected);
+      return NextResponse.json({ ...selected, amount, fee: pataFee, pataFee, paymentProviderFee, grossAmount, paymentProvider: 'ASHTECH' });
     }
 
     const API_USER = process.env.FAPSHI_API_USER;
     const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
     if (!API_USER || !SECRET_KEY) return errorResponse('Configuration incomplète.', 500);
-
-    const userDoc = await adminDb.collection('users').doc(uid).get();
-    const userData = userDoc.exists ? userDoc.data() : {};
     const baseUrl = getBaseUrl(request);
     const payload = {
       amount: grossAmount, currency: 'XAF', description: 'Recharge portefeuille Pata',
@@ -2163,7 +2205,6 @@ async function handleFapshiCheckout(request) {
       webhook_url: `${baseUrl}/api/fapshi/webhook`,
       email: userData.email || decoded.email || '', name: userData.displayName || 'Client',
     };
-
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     const fapshiRes = await fetch('https://live.fapshi.com/initiate-pay', {
@@ -2171,24 +2212,19 @@ async function handleFapshiCheckout(request) {
       body: JSON.stringify(payload), signal: controller.signal,
     }).catch(() => { clearTimeout(timer); throw new Error('Service indisponible.'); });
     clearTimeout(timer);
-
     const data = await fapshiRes.json();
     if (!fapshiRes.ok) return errorResponse(data.message || 'Paiement refusé.', 400);
-
     const checkoutUrl = data.data?.url || data.link || data.url;
     const transId = data.transId || data.data?.transId;
     if (!checkoutUrl || !transId) return errorResponse('Lien indisponible.', 502);
-
     await adminDb.collection('deposits').doc(transId).set({
-      transId, userId: uid, amount, fee, grossAmount, paymentProviderFee, pataRevenue,
-      currency: 'XAF', description: payload.description,
+      transId, userId: uid, amount, fee: pataFee, grossAmount, paymentProviderFee, pataRevenue,
+      currency: 'XAF', description: payload.description, method: 'fapshi', provider: 'FAPSHI',
       status: 'PENDING', checkoutUrl, createdAt: FieldValue.serverTimestamp(), confirmedAt: null, failedAt: null,
     });
-
-    return NextResponse.json({ success: true, checkoutUrl, transId, amount, fee, grossAmount });
-  } catch (error) { return errorResponse(error.message, 500); }
+    return NextResponse.json({ success: true, checkoutUrl, transId, amount, fee: pataFee, pataFee, paymentProviderFee, grossAmount, paymentProvider: 'FAPSHI' });
+  } catch (error) { return errorResponse(error.message || 'Impossible de préparer la recharge.', 500); }
 }
-
 
 function validateWalletProviderPayment(providerResponse, deposit, transId) {
   const data = providerResponse?.data && typeof providerResponse.data === 'object'
