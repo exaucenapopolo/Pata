@@ -464,7 +464,7 @@ export default function CotisationsPage() {
     const amount = Number(form.amount || group.currentCycle?.myRemaining);
     const selection = form.paymentSelection || {};
     if (!Number.isSafeInteger(amount) || amount < 100 || !selection.countryCode || !selection.currency
-      || !selection.operator || !selection.operatorCode || !String(selection.phone || '').replace(/\D/g, '').length) {
+      || !selection.operator || (!['CM', 'BF', 'NE'].includes(selection.countryCode) && !selection.operatorCode) || !String(selection.phone || '').replace(/\D/g, '').length) {
       setPayQuotes((current) => ({ ...current, [group.id]: null }));
       return;
     }
