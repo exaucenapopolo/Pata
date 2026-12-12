@@ -9915,10 +9915,7 @@ async function handleAdminRejectWithdrawal(request) {
       const snapshot = await transaction.get(requestRef);
       if (!snapshot.exists) throw new Error('Demande introuvable.');
       const data = snapshot.data();
-      const canRetrySasPay = data.status === 'PAYOUT_CONFIGURATION_REQUIRED'
-        && String(data.payoutProvider || '').toUpperCase() === 'SASPAY'
-        && !data.saspayPayoutId;
-      if (data.status !== 'PENDING_REVIEW' && !canRetrySasPay) throw new Error('Cette demande a déjà été traitée ou nécessite un rapprochement manuel.');
+      if (data.status !== 'PENDING_REVIEW') throw new Error('Cette demande a déjà été traitée.');
       transaction.update(requestRef, {
         status: 'REJECTED',
         adminNote: String(body.reason || 'Demande refusée après vérification.').slice(0, 300),
@@ -10012,7 +10009,10 @@ async function handleAdminApproveWithdrawal(request) {
       const snapshot = await transaction.get(requestRef);
       if (!snapshot.exists) throw new Error('Demande introuvable.');
       const data = snapshot.data() || {};
-      if (data.status !== 'PENDING_REVIEW') throw new Error('Cette demande a déjà été traitée.');
+      const canRetrySasPay = data.status === 'PAYOUT_CONFIGURATION_REQUIRED'
+        && String(data.payoutProvider || '').toUpperCase() === 'SASPAY'
+        && !data.saspayPayoutId;
+      if (data.status !== 'PENDING_REVIEW' && !canRetrySasPay) throw new Error('Cette demande a déjà été traitée ou nécessite un rapprochement manuel.');
       transaction.update(requestRef, {
         status: 'SENDING', reviewedAt: FieldValue.serverTimestamp(),
         approvedBy: admin.uid || admin.email || 'admin',
