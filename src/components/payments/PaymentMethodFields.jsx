@@ -215,9 +215,10 @@ export async function continueUnifiedPayment(user, data) {
 
   let current = data;
   if (current.status === 'OTP_REQUIRED') {
-    const instruction = current.ussdCode
-      ? 'Compose ce code sur ton téléphone : ' + current.ussdCode + '\nPuis saisis le code de validation reçu.'
-      : 'Saisis le code de validation reçu sur ton téléphone.';
+    const instruction = current.instructions
+      || (current.ussdCode
+        ? 'Compose ce code sur ton téléphone : ' + current.ussdCode + '\nPuis saisis le code de validation reçu.'
+        : 'Saisis le code de validation reçu sur ton téléphone.');
     const otp = window.prompt(instruction);
     if (otp) {
       const token = await user.getIdToken();
@@ -233,9 +234,10 @@ export async function continueUnifiedPayment(user, data) {
     }
   }
   if (current.status === 'PENDING' || current.status === 'OTP_REQUIRED') {
-    const instructions = current.ussdCode
-      ? 'Compose ce code sur ton téléphone : ' + current.ussdCode + '\nPuis confirme le paiement auprès de ton opérateur.'
-      : 'Confirme la demande de paiement sur ton téléphone.';
+    const instructions = current.instructions
+      || (current.ussdCode
+        ? 'Compose ce code sur ton téléphone : ' + current.ussdCode + '\nPuis confirme le paiement auprès de ton opérateur.'
+        : 'Confirme la demande de paiement sur ton téléphone.');
     window.alert(instructions + '\n\nPata mettra ton opération à jour après confirmation du prestataire.');
   } else if (current.status === 'CONFIRMED') {
     window.alert('Paiement confirmé.');
