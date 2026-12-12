@@ -10013,12 +10013,6 @@ async function handleGoalWithdrawalRequest(request, actionType = 'withdraw') {
     const { uid } = await authenticate(request);
     const body = await request.json();
     const goalId = String(body.goalId || '').slice(0, 150);
-    const phoneRaw = String(body.phone || '').replace(/[^0-9+]/g, '');
-    let phone = phoneRaw.replace(/^\+/, '');
-    if (phone.startsWith('237') && phone.length === 12) phone = phone.slice(3);
-    if (!/^6[0-9]{8}$/.test(phone)) return errorResponse('Entre un numéro Mobile Money camerounais valide à 9 chiffres.', 400);
-    const medium = body.network === 'orange' ? 'orange money' : body.network === 'mtn' ? 'mobile money' : '';
-    if (!medium) return errorResponse('Choisis MTN Mobile Money ou Orange Money.', 400);
     if (!goalId || goalId.includes('/')) return errorResponse('Épargne introuvable.', 400);
 
     const userRef = adminDb.collection('users').doc(uid);
@@ -10029,8 +10023,9 @@ async function handleGoalWithdrawalRequest(request, actionType = 'withdraw') {
         transaction.get(userRef), transaction.get(goalRef), transaction.get(goalRef.collection('deposits')),
       ]);
       if (!userSnap.exists || !goalSnap.exists) throw new Error('Épargne introuvable.');
-      const goal = goalSnap.data();
+      const goal = goalSnap.data() || {};
       if (goal.withdrawalPending || goal.withdrawnAt) throw new Error('Une demande de retrait est déjà en cours pour cette épargne.');
+      if (!goal.payoutDestination) throw new Error('Configure d’abord le pays, le réseau et le numéro de réception dans les paramètres de cette épargne.');
       const deposits = depositsSnap.docs.map((doc) => doc.data());
       const totalDeposited = deposits.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
       const debt = Number(goal.debtBalance) || 0;
@@ -10039,46 +10034,78 @@ async function handleGoalWithdrawalRequest(request, actionType = 'withdraw') {
       const latePenalty = goal.type === 'piggybank' ? 0 : Math.max(0, Math.round(Number(plan.penalty) || 0));
       const cancellationPenalty = actionType === 'cancel' && goal.type !== 'piggybank'
         ? Math.round(totalDeposited * 0.10) : 0;
-      const platformFee = 0; // Aucun frais de retrait ajouté par Pata.
+      const platformFee = 0;
       const amount = Math.floor(Math.max(0, totalDeposited - debt - latePenalty - cancellationPenalty - platformFee));
       if (amount < 100) throw new Error('Le montant disponible est inférieur au minimum de retrait de 100 FCFA.');
       if (amount > 500000) throw new Error('Le retrait dépasse le plafond autorisé de 500 000 FCFA pour une seule opération. Contacte le support Pata pour organiser la suite sans risquer de bloquer ton épargne.');
       const userData = userSnap.data();
       transaction.create(requestRef, {
-        withdrawalType: 'savings',
-        userId: uid,
-        email: userData.email || '',
-        displayName: userData.displayName || 'Utilisateur',
-        phone, medium,
-        goalId,
-        goalName: goal.name || (goal.type === 'piggybank' ? 'Tirelire' : 'Objectif'),
-        goalType: goal.type || 'goal',
-        actionType,
-        grossAmount: totalDeposited,
-        debtDeduction: debt,
-        latePenalty,
-        cancellationPenalty,
-        platformFee,
-        amount,
-        currency: 'XAF',
-        status: 'PENDING_REVIEW',
-        requestId: requestRef.id,
+        withdrawalType: 'savings', userId: uid,
+        email: userData.email || '', displayName: userData.displayName || 'Utilisateur',
+        phone: goal.payoutDestination.phone,
+        medium: goal.payoutDestination.medium || goal.payoutDestination.operator,
+        countryCode: goal.payoutDestination.countryCode,
+        currency: goal.payoutDestination.currency,
+        operator: goal.payoutDestination.operator,
+        operatorCode: goal.payoutDestination.operatorCode,
+        payoutDestination: goal.payoutDestination,
+        goalId, goalName: goal.name || (goal.type === 'piggybank' ? 'Tirelire' : 'Objectif'),
+        goalType: goal.type || 'goal', actionType, grossAmount: totalDeposited,
+        debtDeduction: debt, latePenalty, cancellationPenalty, platformFee,
+        amount, currency: goal.payoutDestination.currency || 'XAF',
+        status: 'PENDING_REVIEW', requestId: requestRef.id,
         createdAt: FieldValue.serverTimestamp(),
       });
       transaction.update(goalRef, { withdrawalPending: true, withdrawalRequestId: requestRef.id, withdrawalStatus: 'PENDING_REVIEW' });
-      return { amount, grossAmount: totalDeposited, debt, latePenalty, cancellationPenalty, platformFee, requestId: requestRef.id, goalName: goal.name || (goal.type === 'piggybank' ? 'Tirelire' : 'Objectif') };
+      return {
+        amount, grossAmount: totalDeposited, debt, latePenalty, cancellationPenalty, platformFee,
+        requestId: requestRef.id, goalName: goal.name || (goal.type === 'piggybank' ? 'Tirelire' : 'Objectif'),
+        payoutDestination: goal.payoutDestination, payoutReserveXAF: Math.max(0, Number(goal.payoutReserveXAF) || 0),
+        email: userData.email || '', displayName: userData.displayName || 'Utilisateur',
+      };
     });
-    const userForEmail = await userRef.get();
+
+    let payoutQuote;
+    try {
+      payoutQuote = await calculateWithdrawalReserve(result.amount, result.payoutDestination);
+      if (result.payoutReserveXAF + 1 < payoutQuote.providerFeeXAF) {
+        throw new Error('Les frais de retrait ne sont pas entièrement provisionnés. Effectue un versement complémentaire avant de demander le transfert.');
+      }
+      await requestRef.set({
+        payoutProvider: payoutQuote.destination.provider,
+        payoutDestination: payoutQuote.destination,
+        payoutRequestAmountLocal: payoutQuote.payoutRequestAmountLocal,
+        payoutCurrency: payoutQuote.payoutCurrency,
+        payoutFeeXAF: payoutQuote.providerFeeXAF,
+        payoutFeeReserveXAF: payoutQuote.providerFeeXAF,
+        payoutFeeMode: payoutQuote.payoutFeeMode || null,
+        payoutRateXafToLocal: payoutQuote.rateXafToLocal || 1,
+      }, { merge: true });
+    } catch (quoteError) {
+      await adminDb.runTransaction(async (transaction) => {
+        const [goalSnap, requestSnap] = await Promise.all([transaction.get(goalRef), transaction.get(requestRef)]);
+        if (requestSnap.exists && goalSnap.exists && goalSnap.data()?.withdrawalRequestId === result.requestId) {
+          transaction.delete(requestRef);
+          transaction.update(goalRef, { withdrawalPending: false, withdrawalRequestId: null, withdrawalStatus: null });
+        }
+      }).catch(() => {});
+      throw quoteError;
+    }
+
     await cotisationSendWithdrawalEmail({
       userId: uid, requestId: result.requestId, amount: result.amount,
-      email: userForEmail.data()?.email || '', displayName: userForEmail.data()?.displayName || 'Utilisateur',
+      email: result.email, displayName: result.displayName,
       goalName: (actionType === 'cancel' ? 'Clôture · ' : 'Retrait · ') + result.goalName,
       withdrawalType: 'savings',
     }, 'received');
-    return NextResponse.json({ success: true, ...result, message: 'Ta demande a été reçue. Elle sera vérifiée avant l’envoi de l’argent.' });
+    await adminDb.collection('users').doc(uid).collection('notifications').doc('withdrawal-' + result.requestId).set({
+      title: 'Demande de retrait reçue',
+      body: 'Ta demande de retrait de ' + result.amount.toLocaleString('fr-FR') + ' FCFA a été reçue. Elle attend la vérification de l’administration.',
+      target: '/goals', read: false, readAt: null, createdAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return NextResponse.json({ success: true, amount: result.amount, requestId: result.requestId, payoutFeeXAF: payoutQuote.providerFeeXAF, message: 'Ta demande a été reçue. Elle sera vérifiée avant le transfert.' });
   } catch (error) { return errorResponse(error.message || 'Impossible de créer la demande de retrait.', 400); }
 }
-
 
 async function handleAdminUserNotificationSend(request) {
   try {
