@@ -1657,6 +1657,7 @@ async function quoteProviderCollection(amountNetXAF, selection) {
       merchantNet: Number(amountNetXAF), feeChargeMode: 'ADD_ON', rateXafToLocal: 1,
     };
   }
+  const fx = await loadCurrentXafRates();
   const rateXafToLocal = Number(fx.rates?.[currency] || 0);
   if (!Number.isFinite(rateXafToLocal) || rateXafToLocal <= 0) throw new Error('Le taux de conversion de ce pays est indisponible.');
   return {
