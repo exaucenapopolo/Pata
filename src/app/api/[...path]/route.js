@@ -10098,7 +10098,16 @@ async function handleSaveCotisationPayoutDestination(request) {
     const memberRef = groupRef.collection('members').doc(uid);
     const [groupSnap, memberSnap] = await Promise.all([groupRef.get(), memberRef.get()]);
     if (!groupSnap.exists || !memberSnap.exists || memberSnap.data()?.active !== true) return errorResponse('Tu ne fais pas partie de ce groupe.', 403);
-    if (groupSnap.data()?.startedAt) return errorResponse('Le groupe a déjà commencé. La destination de retrait est verrouillée pour protéger les cotisations en cours.', 409);
+    if (groupSnap.data()?.startedAt) {
+      const group = groupSnap.data() || {};
+      const meta = await resolveCurrentCotisationCycleMeta(groupRef, group);
+      const cycleSnap = await groupRef.collection('cycles').doc(meta.cycleKey).get();
+      const cycle = cycleSnap.exists ? cycleSnap.data() || {} : {};
+      if (cycle.payoutDestination || Number(cycle.payoutReserveTargetXAF) > 0
+        || ['PENDING_REVIEW', 'PROCESSING', 'PAID'].includes(String(cycle.status || '').toUpperCase())) {
+        return errorResponse('Les coordonnées de réception de ce tour sont déjà verrouillées.', 409);
+      }
+    }
     await memberRef.set({ payoutDestination: destination, payoutDestinationUpdatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return NextResponse.json({ success: true });
   } catch (error) { return errorResponse(error.message || 'Impossible d’enregistrer le moyen de réception.', 400); }
