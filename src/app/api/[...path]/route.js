@@ -1896,6 +1896,30 @@ async function handleAshtechPaymentOtp(request) {
     const reference = String(body.reference || '').trim();
     const otp = String(body.otp || '').trim();
     if (!reference || !/^[0-9]{3,10}$/.test(otp)) return errorResponse('Référence ou code de validation invalide.', 400);
+    const sasPayRef = adminDb.collection('saspayTransactions').doc(reference);
+    const sasPaySnapshot = await sasPayRef.get();
+    if (sasPaySnapshot.exists) {
+      const sasPayment = sasPaySnapshot.data() || {};
+      if (sasPayment.userId !== decoded.uid) return errorResponse('Transaction introuvable.', 404);
+      if (sasPayment.status !== 'OTP_REQUIRED') return errorResponse('Cette transaction n’attend pas de code de validation.', 409);
+      if (!sasPayment.providerTransactionId) return errorResponse('La transaction attend encore sa référence de confirmation.', 409);
+      const otpResponse = await callSasPayApi('/payments/' + encodeURIComponent(sasPayment.providerTransactionId) + '/confirm-otp/', {
+        method: 'POST', body: { otp },
+      });
+      const otpData = unwrapSasPayPayload(otpResponse.data) || {};
+      if (!otpResponse.ok) return errorResponse(otpData.message || 'Le code de validation n’a pas été accepté.', 400);
+      const status = normalizeSasPayStatus(otpData.status);
+      if (status === 'CONFIRMED') {
+        const checked = await callSasPayApi('/payments/' + encodeURIComponent(sasPayment.providerTransactionId) + '/verify/');
+        if (!checked.ok) return NextResponse.json({ success: true, reference, status: 'PENDING' });
+        const verified = unwrapSasPayPayload(checked.data) || {};
+        const applied = await applySasPayPayment(reference, verified);
+        return NextResponse.json({ success: true, reference, status: applied.status });
+      }
+      await sasPayRef.set({ status: status === 'FAILED' ? 'FAILED' : 'PENDING', updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      if (status === 'FAILED') await markSasPayPaymentFailed(reference, otpData.message || 'Paiement refusé.');
+      return NextResponse.json({ success: true, reference, status });
+    }
     const paymentRef = adminDb.collection('ashtechPayTransactions').doc(reference);
     const snapshot = await paymentRef.get();
     if (!snapshot.exists || snapshot.data()?.userId !== decoded.uid) return errorResponse('Transaction introuvable.', 404);
@@ -1965,6 +1989,31 @@ async function handleUnifiedPaymentStatus(request) {
     const body = await request.json().catch(() => ({}));
     const reference = String(body.reference || body.transId || '').trim();
     if (!reference) return errorResponse('Référence de paiement manquante.', 400);
+    const sasPayRef = adminDb.collection('saspayTransactions').doc(reference);
+    const sasPaySnapshot = await sasPayRef.get();
+    if (sasPaySnapshot.exists) {
+      const sasPayment = sasPaySnapshot.data() || {};
+      if (sasPayment.userId !== decoded.uid) return errorResponse('Transaction introuvable.', 404);
+      if (sasPayment.status === 'CONFIRMED' || sasPayment.status === 'FAILED' || sasPayment.status === 'RECONCILIATION_REQUIRED') {
+        return NextResponse.json({ success: true, status: sasPayment.status, reference });
+      }
+      if (!sasPayment.providerTransactionId) {
+        return NextResponse.json({ success: true, status: sasPayment.status || 'PENDING', reference, checkoutUrl: sasPayment.checkoutUrl || null });
+      }
+      const checked = await callSasPayApi('/payments/' + encodeURIComponent(sasPayment.providerTransactionId) + '/verify/');
+      if (!checked.ok) return NextResponse.json({ success: true, status: 'PENDING', reference });
+      const providerData = unwrapSasPayPayload(checked.data) || {};
+      const providerStatus = normalizeSasPayStatus(providerData.status);
+      if (providerStatus === 'CONFIRMED') {
+        const applied = await applySasPayPayment(reference, providerData);
+        return NextResponse.json({ success: true, status: applied.status, reference });
+      }
+      if (providerStatus === 'FAILED') {
+        await markSasPayPaymentFailed(reference, providerData.message || 'Paiement refusé.');
+        return NextResponse.json({ success: true, status: 'FAILED', reference });
+      }
+      return NextResponse.json({ success: true, status: 'PENDING', reference, checkoutUrl: sasPayment.checkoutUrl || null });
+    }
     const paymentRef = adminDb.collection('ashtechPayTransactions').doc(reference);
     const snapshot = await paymentRef.get();
     if (!snapshot.exists) return await handleFapshiStatus(new Request(request.url, { method: 'POST', headers: request.headers, body: JSON.stringify({ transId: reference }) }));
@@ -14259,6 +14308,7 @@ const ROUTES = {
   'payments/otp': { POST: handleAshtechPaymentOtp },
   'payments/status': { POST: handleUnifiedPaymentStatus },
   'payments/webhook': { POST: handleAshtechPaymentWebhook },
+  'payments/saspay/webhook': { POST: handleSasPayPaymentWebhook },
   'payments/public/status': { POST: handlePublicBusinessAshtechStatus },
   'payments/public/otp': { POST: handlePublicBusinessAshtechOtp },
   'goals/pay-direct': { POST: handleGoalDirectCheckout },
