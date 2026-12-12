@@ -1328,6 +1328,14 @@ export default function CotisationsPage() {
                     <Button size="sm" className="mt-3 w-full" onClick={() => savePayoutDestination(group)} disabled={busy === 'payout-' + group.id || !((payoutForms[group.id] || cycle.myPayoutDestination || {}).phone || '').trim() || !((payoutForms[group.id] || cycle.myPayoutDestination || {}).operator)}>{busy === 'payout-' + group.id ? 'Enregistrement…' : cycle.myPayoutDestination ? 'Mettre à jour mes coordonnées' : 'Enregistrer mes coordonnées'}</Button>
                   </div>}
                   {group.startedAt && cycle.myPayoutDestination && <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">Destination de réception : <strong>{cycle.myPayoutDestination.countryCode} · {cycle.myPayoutDestination.operator} · {cycle.myPayoutDestination.phone}</strong></p>}
+                  {group.startedAt && !cycle.myPayoutDestination && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                    <h4 className="text-sm font-bold text-amber-900">Enregistre ton moyen de réception</h4>
+                    <p className="mt-1 text-xs leading-5 text-amber-800">Ce groupe a été créé avant l’enregistrement obligatoire des coordonnées. Enregistre ton numéro pour pouvoir demander un retrait lors de ton tour.</p>
+                    <div className="mt-3">
+                      <PaymentMethodFields user={user} title="Destination de réception" value={payoutForms[group.id] || { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' }} onChange={(value) => setPayoutField(group.id, value)} amountXAF={cycle.targetAmount || 0} disabled={busy === 'payout-' + group.id}/>
+                    </div>
+                    <Button size="sm" className="mt-3 w-full" onClick={() => savePayoutDestination(group)} disabled={busy === 'payout-' + group.id || !((payoutForms[group.id] || {}).phone || '').trim() || !((payoutForms[group.id] || {}).operator)}>{busy === 'payout-' + group.id ? 'Enregistrement…' : 'Enregistrer mes coordonnées'}</Button>
+                  </div>}
                   {!group.startedAt && !group.canStart && <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">Le groupe doit compter exactement {group.expectedMembers} participants avant de pouvoir être lancé. {Math.max(0, group.expectedMembers - group.memberCount)} place(s) restante(s).</p>}
                   {cycle.canWithdraw && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
                     <h4 className="text-sm font-bold text-emerald-900">C’est ton tour de recevoir</h4>
