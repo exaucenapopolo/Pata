@@ -187,6 +187,9 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
   };
 
   const [amount, setAmount] = useState('');
+  const [walletGoalQuote, setWalletGoalQuote] = useState(null);
+  const [walletQuoteLoading, setWalletQuoteLoading] = useState(false);
+  const [walletQuoteError, setWalletQuoteError] = useState('');
   const [repayAmount, setRepayAmount] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -200,6 +203,24 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
   const [directPaymentQuote, setDirectPaymentQuote] = useState(null);
   const [directQuoteLoading, setDirectQuoteLoading] = useState(false);
   const [directQuoteError, setDirectQuoteError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const value = Number(amount);
+    if (!user || !Number.isSafeInteger(value) || value < 100) {
+      setWalletGoalQuote(null);
+      setWalletQuoteError('');
+      setWalletQuoteLoading(false);
+      return () => { active = false; };
+    }
+    setWalletQuoteLoading(true);
+    setWalletQuoteError('');
+    getPaymentQuote(user, { operation: 'goal-wallet', goalId: goal.id, amount: value })
+      .then((quote) => { if (active) setWalletGoalQuote(quote); })
+      .catch((error) => { if (active) { setWalletGoalQuote(null); setWalletQuoteError(error.message || 'Impossible de calculer la réserve de retrait.'); } })
+      .finally(() => { if (active) setWalletQuoteLoading(false); });
+    return () => { active = false; };
+  }, [user, goal.id, amount]);
 
   useEffect(() => {
     let active = true;
@@ -268,6 +289,7 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
       const res = await fetch('/api/wallet/fund-goal', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ goalId: goal.id, amount: Number(amount) }) });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || 'Impossible de verser cette somme.');
+      if (data.totalDebited > Number(profile?.balance || 0)) throw new Error('Solde Pata insuffisant pour le versement et sa réserve de retrait.');
       
       // 🎵 Son de succès
       playSuccess();
@@ -421,10 +443,18 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
           <form onSubmit={onFundFromWallet} className="rounded-xl border border-slate-200 p-3.5">
             <div className="mb-3 flex items-center justify-between rounded-lg bg-brand-50 px-3 py-2"><span className="text-xs text-slate-600">Solde disponible</span><span className="text-sm font-semibold text-brand-700">{formatCurrency(balance)}</span></div>
             <div className="mb-3 space-y-2">
-              <Input label="Montant à verser depuis ton portefeuille Pata" type="number" min="1" max={balance} required value={amount} onChange={(e) => setAmount(e.target.value)} />
-              <p className="text-xs text-slate-500">Le versement est prélevé sur ton solde Pata disponible. Il n’est pas lié à une source de revenu.</p>
+              <Input label="Montant à ajouter à l’épargne" type="number" min="100" max={balance} required value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <p className="text-xs text-slate-500">La commission Pata et les frais d’encaissement ont déjà été payés lors de la recharge du portefeuille. Ce transfert réserve uniquement les frais de retrait nécessaires pour cette épargne.</p>
+              {walletGoalQuote && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                <div className="flex justify-between gap-3"><span>Montant ajouté à l’épargne</span><strong>{formatCurrency(walletGoalQuote.amount)}</strong></div>
+                <div className="mt-1 flex justify-between gap-3"><span>Réserve des frais de retrait</span><strong>{formatCurrency(walletGoalQuote.payoutReserveXAF)}</strong></div>
+                <div className="mt-2 flex justify-between gap-3 border-t border-slate-200 pt-2 font-bold text-slate-900"><span>Total débité du portefeuille</span><strong>{formatCurrency(walletGoalQuote.totalToPayXAF)}</strong></div>
+              </div>}
+              {walletQuoteLoading && <p className="text-xs text-slate-500">Calcul de la réserve de retrait…</p>}
+              {walletQuoteError && <p role="alert" className="text-xs text-red-600">{walletQuoteError}</p>}
+              {walletGoalQuote && walletGoalQuote.totalToPayXAF > balance && <p className="text-xs text-red-600">Ton solde ne couvre pas le versement et la réserve de retrait.</p>}
             </div>
-            <div className="flex justify-end"><Button type="submit" disabled={saving || balance <= 0 || !amount || Number(amount) > Number(balance)}><Banknote size={14} /> {saving ? 'Versement…' : 'Verser'}</Button></div>
+            <div className="flex justify-end"><Button type="submit" disabled={saving || walletQuoteLoading || !walletGoalQuote || walletGoalQuote.totalToPayXAF > balance || balance <= 0}><Banknote size={14} /> {saving ? 'Versement…' : 'Verser'}</Button></div>
             {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
           </form>
         )}
