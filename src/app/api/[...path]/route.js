@@ -1647,13 +1647,24 @@ async function quoteProviderCollection(amountNetXAF, selection) {
   }
   const rate = provider === 'FAPSHI' ? 3 : Number(getAshtechPaymentFeeRates(countryCode)?.payin);
   if (!Number.isFinite(rate)) throw new Error('Les frais d’encaissement de ce pays ne sont pas configurés.');
-  const providerFee = Math.round(Number(amountNetXAF) * rate / 100);
-  const totalToPayXAF = Math.round(Number(amountNetXAF) + providerFee);
+  const providerFeeXAF = Math.round(Number(amountNetXAF) * rate / 100);
+  const totalToPayXAF = Math.round(Number(amountNetXAF) + providerFeeXAF);
+  if (provider === 'FAPSHI') {
+    return {
+      provider, currency: 'XAF', payinFeeRate: rate,
+      providerFee: providerFeeXAF, providerFeeCurrency: 'XAF',
+      totalToPay: totalToPayXAF, totalToPayCurrency: 'XAF', totalToPayXAF,
+      merchantNet: Number(amountNetXAF), feeChargeMode: 'ADD_ON', rateXafToLocal: 1,
+    };
+  }
+  const rateXafToLocal = Number(fx.rates?.[currency] || 0);
+  if (!Number.isFinite(rateXafToLocal) || rateXafToLocal <= 0) throw new Error('Le taux de conversion de ce pays est indisponible.');
   return {
-    provider, currency: 'XAF', payinFeeRate: rate,
-    providerFee, providerFeeCurrency: 'XAF',
-    totalToPay: totalToPayXAF, totalToPayCurrency: 'XAF', totalToPayXAF,
-    merchantNet: Number(amountNetXAF), feeChargeMode: 'ADD_ON', rateXafToLocal: 1,
+    provider, currency, payinFeeRate: rate,
+    providerFee: calculateLocalPaymentAmount(providerFeeXAF, rateXafToLocal), providerFeeCurrency: currency,
+    totalToPay: calculateLocalPaymentAmount(totalToPayXAF, rateXafToLocal),
+    totalToPayCurrency: currency, totalToPayXAF,
+    merchantNet: Number(amountNetXAF), feeChargeMode: 'ADD_ON', rateXafToLocal,
   };
 }
 
@@ -13157,7 +13168,9 @@ async function handleCotisationPay(request) {
     };
     const createCotisationRecord = async (reference, extra = {}) => {
       await adminDb.collection('cotisationPayments').doc(reference).create({
-        transId: reference, ...commonPayment, method: reservation.provider.toLowerCase(),
+        transId: reference, ...commonPayment,
+        grossAmount: Number(commonPayment.grossAmountXAF) || 0,
+        method: reservation.provider.toLowerCase(),
         provider: reservation.provider, status: 'PENDING', checkoutUrl: null,
         createdAt: FieldValue.serverTimestamp(), ...extra,
       });
