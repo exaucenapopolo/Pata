@@ -23,7 +23,7 @@ const objectiveFields = [
   { key: 'walletDeposits', label: 'Recharges portefeuille', metric: 'walletDeposits' },
 ];
 const dateLabel = (value) => { if (!value) return '—'; const date = new Date(value); return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }); };
-const statusLabel = { PENDING_REVIEW: 'À vérifier', SENDING: 'Envoi en cours', PROCESSING: 'Traitement en cours', RECONCILIATION_REQUIRED: 'Vérification nécessaire', PAID: 'Payé', REJECTED: 'Refusé', FAILED: 'Échec', EXPIRED: 'Expiré' };
+const statusLabel = { PENDING_REVIEW: 'À vérifier', SENDING: 'Approbation en cours', APPROVED_MANUAL: 'Approuvé · transfert manuel à effectuer', PROCESSING: 'Transfert en cours', PAYOUT_CONFIGURATION_REQUIRED: 'Configuration du retrait requise', RECONCILIATION_REQUIRED: 'Vérification nécessaire', PAID: 'Payé', REJECTED: 'Refusé', FAILED: 'Échec', EXPIRED: 'Expiré' };
 const templates = [
   {
     key: 'welcome', label: 'Bienvenue', subject: 'Bienvenue sur Pata — commençons à construire ton suivi',
@@ -619,7 +619,50 @@ export default function AdminPage() {
     monthlyMetricsCacheRef.current.clear(); userListCacheRef.current.clear();
     withdrawalsCacheRef.current = { value: null, fetchedAt: 0 };
   };
-  const approve = async (item) => { if (!(await appConfirm(isEnglish ? `Approve the withdrawal of ${money(item.amount)} to ${item.phone}? The payment will be sent to Fapshi.` : `Valider le retrait de ${money(item.amount)} vers ${item.phone} ? Le paiement sera transmis à Fapshi.`, { kind: 'warning', title: isEnglish ? 'Approve withdrawal?' : 'Valider ce retrait ?', confirmLabel: isEnglish ? 'Approve and send' : 'Valider et transmettre' }))) return; setBusy(true); setError(''); try { await api('admin/withdrawal/approve', 'POST', { requestId: item.id }); withdrawalsCacheRef.current = { value: null, fetchedAt: 0 }; await Promise.all([loadDashboard(true), loadWithdrawals(true)]); } catch (err) { setError(err.message); setBusy(false); } };
+  const approve = async (item) => {
+    const manual = item.payoutProvider !== 'SASPAY';
+    const message = manual
+      ? (isEnglish
+        ? `Approve the withdrawal of ${money(item.amount)} to ${item.phone}? The team must transfer the funds manually and then record the transfer reference here.`
+        : `Approuver le retrait de ${money(item.amount)} vers ${item.phone} ? L’équipe devra effectuer le transfert manuellement, puis enregistrer sa référence dans Pata.`)
+      : (isEnglish
+        ? `Approve the withdrawal of ${money(item.amount)} to ${item.phone}? This will start the SasPay payout. Its confirmed status will be checked before closing the request.`
+        : `Approuver le retrait de ${money(item.amount)} vers ${item.phone} ? Cela lancera le décaissement SasPay. Le statut sera vérifié avant de clôturer la demande.`);
+    if (!(await appConfirm(message, { kind: 'warning', title: isEnglish ? 'Approve withdrawal?' : 'Approuver ce retrait ?', confirmLabel: isEnglish ? 'Approve request' : 'Approuver la demande' }))) return;
+    setBusy(true); setError('');
+    try {
+      await api('admin/withdrawal/approve', 'POST', { requestId: item.id });
+      withdrawalsCacheRef.current = { value: null, fetchedAt: 0 };
+      await Promise.all([loadDashboard(true), loadWithdrawals(true)]);
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+  const completeManualWithdrawal = async (item) => {
+    const reference = await appPrompt(
+      isEnglish ? 'Enter the actual transfer reference from the external payment system:' : 'Saisis la référence réelle du transfert effectué dans le système externe :',
+      '',
+      { title: isEnglish ? 'Confirm manual transfer' : 'Confirmer le transfert manuel', confirmLabel: isEnglish ? 'Confirm payment' : 'Confirmer le paiement', placeholder: isEnglish ? 'Transfer reference' : 'Référence du transfert' }
+    );
+    if (reference === null) return;
+    if (String(reference || '').trim().length < 4) { setError(isEnglish ? 'A valid transfer reference is required.' : 'Une référence de transfert réelle est obligatoire.'); return; }
+    setBusy(true); setError('');
+    try {
+      await api('admin/withdrawal/manual-complete', 'POST', { requestId: item.id, manualReference: String(reference).trim() });
+      withdrawalsCacheRef.current = { value: null, fetchedAt: 0 };
+      await Promise.all([loadDashboard(true), loadWithdrawals(true)]);
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+  const refreshSasPayWithdrawal = async (item) => {
+    setBusy(true); setError('');
+    try {
+      const result = await api('admin/withdrawal/saspay-refresh', 'POST', { requestId: item.id });
+      if (result.status === 'PROCESSING') setBroadcastResult(isEnglish ? 'SasPay still reports the payout as processing.' : 'SasPay indique que le transfert est toujours en cours.');
+      withdrawalsCacheRef.current = { value: null, fetchedAt: 0 };
+      await Promise.all([loadDashboard(true), loadWithdrawals(true)]);
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
   const reject = async (item) => { const reason = await appPrompt(isEnglish ? 'Reason for rejection (optional):' : 'Motif du refus (facultatif) :', isEnglish ? 'Request not approved after review.' : 'Demande non validée après vérification.', { title: isEnglish ? 'Reject withdrawal' : 'Refuser le retrait', confirmLabel: isEnglish ? 'Reject withdrawal' : 'Confirmer le refus', multiline: true, placeholder: isEnglish ? 'Reason (optional)' : 'Motif (facultatif)' }); if (reason === null) return; setBusy(true); setError(''); try { await api('admin/withdrawal/reject', 'POST', { requestId: item.id, reason }); withdrawalsCacheRef.current = { value: null, fetchedAt: 0 }; await Promise.all([loadDashboard(true), loadWithdrawals(true)]); } catch (err) { setError(err.message); setBusy(false); } };
   const broadcast = async (event) => {
     event.preventDefault(); setBusy(true); setBroadcastResult(''); setError('');
@@ -851,7 +894,30 @@ export default function AdminPage() {
       {nextQuestionCursor&&<button onClick={()=>loadQuestions(true)} disabled={busy} className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-4 text-xs font-semibold disabled:opacity-50">{busy?'Chargement…':'Charger les discussions suivantes'}</button>}
     </section>}
      {tab === 'support' && <><SupportTeamApprovals api={api}/><AdminSupportInbox api={api} user={user}/></>}
-    {tab === 'withdrawals' && <section className="rounded-2xl border border-slate-200 bg-white p-4"><SectionTitle title="Demandes de retrait" detail="Chaque paiement nécessite une validation manuelle. Vérifie le numéro et le montant avant d’approuver."/><div className="space-y-3">{withdrawals.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap justify-between gap-3"><div><p className="text-sm font-bold">{item.displayName || 'Utilisateur'} · {money(item.amount)}</p><p className="mt-1 text-xs text-slate-500">{item.goalName || 'Épargne'} · {item.phone} · {item.medium === 'orange money' ? 'Orange Money' : 'MTN Mobile Money'}</p><p className="mt-1 text-xs text-slate-500">{dateLabel(item.createdAt)} · {statusLabel[item.status] || item.status}</p>{item.providerMessage && <p className="mt-1 text-xs text-amber-700">{item.providerMessage}</p>}</div><div className="flex items-start gap-2">{item.status === 'PENDING_REVIEW' ? <><button disabled={busy} onClick={() => approve(item)} className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><CheckCircle2 size={14}/> Valider et payer</button><button disabled={busy} onClick={() => reject(item)} className="inline-flex h-9 items-center gap-1 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 disabled:opacity-50"><XCircle size={14}/> Refuser</button></> : <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">{statusLabel[item.status] || item.status}</span>}</div></div><div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2 text-xs sm:grid-cols-4"><span>Brut : <strong>{money(item.grossAmount)}</strong></span><span>Dette : <strong>{money(item.debtDeduction)}</strong></span><span>Ajustement : <strong>{money(item.cancellationPenalty)}</strong></span><span>Frais Pata : <strong>{money(item.platformFee)}</strong></span></div></article>)}{!withdrawals.length && <p className="py-8 text-center text-sm text-slate-500">Aucune demande de retrait.</p>}</div><p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Le service de retrait Fapshi doit être activé et approvisionné séparément du service qui encaisse les dépôts. En cas de réponse incertaine, la demande reste en vérification : ne relance pas le paiement sans rapprochement.</p></section>}
+    {tab === 'withdrawals' && <section className="rounded-2xl border border-slate-200 bg-white p-4">
+      <SectionTitle title="Demandes de retrait" detail="Vérifie le bénéficiaire, le montant net et le moyen de réception. L’approbation ne confirme jamais un transfert manuel."/>
+      <div className="space-y-3">{withdrawals.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-3">
+        <div className="flex flex-wrap justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-bold">{item.displayName || 'Utilisateur'} · {money(item.amount)}</p>
+            <p className="mt-1 text-xs text-slate-500">{item.goalName || 'Épargne'} · {item.countryCode || '—'} · {item.operator || item.medium || 'Réseau non précisé'} · {item.phone || 'Numéro absent'}</p>
+            <p className="mt-1 text-xs text-slate-500">{dateLabel(item.createdAt)} · {statusLabel[item.status] || item.status} · {item.payoutProvider || 'Prestataire non indiqué'}</p>
+            {item.payoutFeeXAF > 0 && <p className="mt-1 text-xs text-slate-600">Frais de retrait prévus : <strong>{money(item.payoutFeeXAF)}</strong> · Réserve : {money(item.payoutFeeReserveXAF || item.payoutFeeXAF)}</p>}
+            {item.providerMessage && <p className="mt-1 text-xs text-amber-700">{item.providerMessage}</p>}
+            {item.manualTransferReference && <p className="mt-1 text-xs text-emerald-700">Référence du transfert : <strong>{item.manualTransferReference}</strong></p>}
+          </div>
+          <div className="flex flex-wrap items-start gap-2">
+            {item.status === 'PENDING_REVIEW' && <><button disabled={busy} onClick={() => approve(item)} className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><CheckCircle2 size={14}/> Approuver</button><button disabled={busy} onClick={() => reject(item)} className="inline-flex h-9 items-center gap-1 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 disabled:opacity-50"><XCircle size={14}/> Refuser</button></>}
+            {item.status === 'APPROVED_MANUAL' && <button disabled={busy} onClick={() => completeManualWithdrawal(item)} className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><CheckCircle2 size={14}/> Confirmer transfert manuel</button>}
+            {item.payoutProvider === 'SASPAY' && item.saspayPayoutId && ['PROCESSING','RECONCILIATION_REQUIRED'].includes(item.status) && <button disabled={busy} onClick={() => refreshSasPayWithdrawal(item)} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"><RefreshCw size={14}/> Vérifier SasPay</button>}
+            {!['PENDING_REVIEW','APPROVED_MANUAL'].includes(item.status) && !(item.payoutProvider === 'SASPAY' && item.saspayPayoutId && ['PROCESSING','RECONCILIATION_REQUIRED'].includes(item.status)) && <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">{statusLabel[item.status] || item.status}</span>}
+          </div>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2 text-xs sm:grid-cols-4"><span>Brut : <strong>{money(item.grossAmount)}</strong></span><span>Dette : <strong>{money(item.debtDeduction)}</strong></span><span>Ajustement : <strong>{money(item.cancellationPenalty)}</strong></span><span>Frais Pata : <strong>{money(item.platformFee)}</strong></span></div>
+      </article>)}
+      {!withdrawals.length && <p className="py-8 text-center text-sm text-slate-500">Aucune demande de retrait.</p>}</div>
+      <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Pour Fapshi et AshTechPay, approuve la demande, effectue le transfert dans ton système externe puis saisis sa référence ici. Pour SasPay, l’approbation démarre le décaissement API ; vérifie son statut avant de considérer le retrait comme payé. Une réponse incertaine doit être rapprochée avant tout nouvel essai.</p>
+    </section>}
     {tab === 'broadcast' && <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
       <form onSubmit={broadcast} className="rounded-2xl border border-slate-200 bg-white p-4"><SectionTitle title="Envoyer une notification" detail="Chaque message est enregistré dans la boîte de réception Pata. Les appareils autorisés reçoivent également une notification push."/>
         <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
