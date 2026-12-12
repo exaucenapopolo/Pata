@@ -6719,6 +6719,7 @@ async function handleCreateGoal(request) {
     } else if (optionalTarget !== null && (!Number.isSafeInteger(optionalTarget) || optionalTarget <= 0 || optionalTarget > 1_000_000_000)) {
       return errorResponse('Le montant cible facultatif de la caisse est invalide.', 400);
     }
+    const payoutDestination = await validatePayoutDestination(body.payoutDestination || {});
     const userRef = adminDb.collection('users').doc(uid);
     const goalsQuery = userRef.collection('goals');
     const reservationsQuery = userRef.collection('goal_quota_reservations');
@@ -6753,6 +6754,8 @@ async function handleCreateGoal(request) {
         name, type, categoryId, debtBalance: 0, pinned: false,
         imageUrl: isValidCloudinaryAvatarUrl(body.imageUrl) ? String(body.imageUrl).slice(0, 2048) : '',
         ...readGoalOptionalDetails(body),
+        payoutDestination,
+        payoutReserveXAF: 0,
         createdAt: FieldValue.serverTimestamp(),
       };
       if (type === 'goal') Object.assign(record, {
@@ -7125,6 +7128,7 @@ async function handleUpdateGoal(request) {
     const body = await request.json();
     const goalId = String(body.goalId || '').trim().slice(0, 150);
     if (!goalId) return errorResponse('Objectif introuvable.', 400);
+    const payoutDestination = body.payoutDestination ? await validatePayoutDestination(body.payoutDestination) : null;
     const userRef = adminDb.collection('users').doc(uid);
     const goalsRef = userRef.collection('goals');
     const goalRef = goalsRef.doc(goalId);
@@ -7138,6 +7142,7 @@ async function handleUpdateGoal(request) {
       const current = goalSnap.data();
       const premium = isPremiumAccount(userData);
       const patch = { updatedAt: FieldValue.serverTimestamp() };
+      if (payoutDestination) patch.payoutDestination = payoutDestination;
       if (body.name !== undefined) {
         const value = String(body.name || '').trim().slice(0, 100);
         if (!value) throw new Error('Le nom ne peut pas être vide.');
