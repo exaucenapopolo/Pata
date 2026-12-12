@@ -1456,8 +1456,9 @@ async function createSasPayPayment(request, options) {
         phone: getSasPayPhone(phone, selectedCountry),
       },
       network: selectedNetwork,
+      notify_url: getPataAppUrl(request) + '/api/payments/saspay/webhook',
     };
-    const providerResponse = await callSasPayApi('/payments/softpay/', {
+    const providerResponse = await callSasPayApi('/payments/softpay/',
       method: 'POST', body, idempotencyKey: reference,
     });
     const data = unwrapSasPayPayload(providerResponse.data) || {};
@@ -1470,7 +1471,9 @@ async function createSasPayPayment(request, options) {
       }
       throw new Error(data.message || 'Le paiement n’a pas été accepté.');
     }
-    const status = normalizeSasPayStatus(data.status);
+    const rawSasPayStatus = String(data.status || '').toUpperCase();
+    const status = data.otp_required === true || rawSasPayStatus === 'OTP_REQUIRED'
+      ? 'OTP_REQUIRED' : normalizeSasPayStatus(data.status);
     await localRef.set({
       status, providerTransactionId: String(data.id),
       checkoutUrl: String(data.checkout_url || ''),
@@ -1625,8 +1628,8 @@ async function quoteProviderCollection(amountNetXAF, selection) {
   const currency = String(selection.currency || '').toUpperCase();
   const operatorCode = String(selection.operatorCode || '').toLowerCase();
   const provider = getPaymentProviderForCountry(countryCode);
-  const fx = await loadCurrentXafRates();
   if (provider === 'SASPAY') {
+    const fx = await loadCurrentXafRates();
     const rate = selectSasPayRate((await loadSasPayMerchantCatalog()).rates, countryCode, operatorCode);
     if (!rate?.payin?.available) throw new Error('Ce réseau ne permet pas les encaissements.');
     const rateXafToLocal = Number(fx.rates?.[currency] || 0);
@@ -9900,7 +9903,10 @@ async function handleAdminRejectWithdrawal(request) {
       const snapshot = await transaction.get(requestRef);
       if (!snapshot.exists) throw new Error('Demande introuvable.');
       const data = snapshot.data();
-      if (data.status !== 'PENDING_REVIEW') throw new Error('Cette demande a déjà été traitée.');
+      const canRetrySasPay = data.status === 'PAYOUT_CONFIGURATION_REQUIRED'
+        && String(data.payoutProvider || '').toUpperCase() === 'SASPAY'
+        && !data.saspayPayoutId;
+      if (data.status !== 'PENDING_REVIEW' && !canRetrySasPay) throw new Error('Cette demande a déjà été traitée ou nécessite un rapprochement manuel.');
       transaction.update(requestRef, {
         status: 'REJECTED',
         adminNote: String(body.reason || 'Demande refusée après vérification.').slice(0, 300),
@@ -11402,7 +11408,7 @@ async function cotisationSendWithdrawalEmail(data, status) {
   if (!data || !data.email) return;
   const details = {
     received: ['Demande de retrait reçue par Pata', 'Ta demande a bien été reçue.', 'Nous avons reçu ta demande de retrait de ' + cotisationMoney(data.amount).toLocaleString('fr-FR') + ' FCFA concernant ' + (data.goalName || 'ta cotisation') + '. Elle sera vérifiée par l’administration avant l’envoi.'],
-    approved: ['Ta demande de retrait Pata a été approuvée', 'Ta demande a été approuvée.', 'L’administration a approuvé ta demande de retrait de ' + cotisationMoney(data.amount).toLocaleString('fr-FR') + ' FCFA concernant ' + (data.goalName || 'ton épargne') + '. Le paiement a été transmis pour traitement. Nous te confirmerons dès que le transfert sera terminé.'],
+    approved: ['Ta demande de retrait Pata a été approuvée', 'Ta demande a été approuvée.', data.payoutMode === 'MANUAL' ? 'L’administration a approuvé ta demande de retrait de ' + cotisationMoney(data.amount).toLocaleString('fr-FR') + ' FCFA concernant ' + (data.goalName || 'ton épargne') + '. L’équipe Pata effectue maintenant le transfert manuellement. Nous te confirmerons dès que l’envoi sera terminé.' : 'L’administration a approuvé ta demande de retrait de ' + cotisationMoney(data.amount).toLocaleString('fr-FR') + ' FCFA concernant ' + (data.goalName || 'ton épargne') + '. Le décaissement a été transmis pour traitement. Nous te confirmerons dès que le transfert sera terminé.'],
     paid: ['Ton retrait Pata a été envoyé', 'Ton retrait a été envoyé.', 'Le retrait de ' + cotisationMoney(data.amount).toLocaleString('fr-FR') + ' FCFA concernant ' + (data.goalName || 'ta cotisation') + ' a été confirmé.'],
     rejected: ['Mise à jour de ta demande de retrait Pata', 'Ta demande de retrait n’a pas été approuvée.', 'La demande concernant ' + (data.goalName || 'ton épargne') + ' a été refusée après vérification. Tu peux consulter le statut dans ton espace Pata ou contacter l’assistance.'],
     failed: ['Ton retrait Pata n’a pas abouti', 'Le prestataire n’a pas pu effectuer le retrait.', 'Le retrait de ' + cotisationMoney(data.amount).toLocaleString('fr-FR') + ' FCFA concernant ' + (data.goalName || 'ta cotisation') + ' n’a pas été confirmé. Consulte ton espace Pata avant toute nouvelle demande.'],
