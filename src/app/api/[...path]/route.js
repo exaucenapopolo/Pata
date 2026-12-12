@@ -1458,7 +1458,7 @@ async function createSasPayPayment(request, options) {
       network: selectedNetwork,
       notify_url: getPataAppUrl(request) + '/api/payments/saspay/webhook',
     };
-    const providerResponse = await callSasPayApi('/payments/softpay/',
+    const providerResponse = await callSasPayApi('/payments/softpay/', {
       method: 'POST', body, idempotencyKey: reference,
     });
     const data = unwrapSasPayPayload(providerResponse.data) || {};
