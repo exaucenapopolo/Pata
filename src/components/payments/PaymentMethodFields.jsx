@@ -170,6 +170,20 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
   );
 }
 
+export async function getPaymentQuote(user, payload) {
+  if (!user) throw new Error('Connecte-toi pour calculer les frais.');
+  const token = await user.getIdToken();
+  const response = await fetch('/api/payments/quote', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(payload || {}),
+    cache: 'no-store',
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.success) throw new Error(result.error || 'Impossible de calculer les frais de cette opération.');
+  return result;
+}
+
 export async function getUnifiedPaymentStatus(user, reference) {
   if (!user || !reference) throw new Error('Référence de paiement manquante.');
   const token = await user.getIdToken();
