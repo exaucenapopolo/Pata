@@ -20,7 +20,7 @@ async function loadPaymentCatalog(user) {
       throw new Error(data.error || 'Impossible de charger les pays disponibles.');
     }
     const catalogCountries = Array.isArray(data.countries) ? data.countries : [];
-    const cameroon = catalogCountries.find((item) => item.code === 'CM') || { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'] };
+    const cameroon = catalogCountries.find((item) => item.code === 'CM') || { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'], operatorCodes: { 'MTN Mobile Money': 'mtn', 'Orange Money': 'orange' }, provider: 'FAPSHI' };
     const countries = [cameroon, ...catalogCountries.filter((item) => item.code !== 'CM')];
     const merged = { ...data, countries };
     catalogCache = merged;
@@ -46,7 +46,7 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
   const [loading, setLoading] = useState(!catalog);
   const [error, setError] = useState('');
   const [catalogWarning, setCatalogWarning] = useState('');
-  const [selection, setSelection] = useState(value || { countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
+  const [selection, setSelection] = useState(value || { countryCode: 'CM', currency: 'XAF', operator: '', operatorCode: '', phone: '' });
 
   useEffect(() => {
     let active = true;
@@ -64,17 +64,20 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
           countryCode: preferred.code,
           currency: preferred.currency,
           operator: preferred.operators.includes(selection.operator) ? selection.operator : (preferred.operators[0] || ''),
+          operatorCode: (preferred.operatorCodes || {})[preferred.operators.includes(selection.operator) ? selection.operator : (preferred.operators[0] || '')] || '',
+          provider: preferred.provider || (preferred.code === 'CM' ? 'FAPSHI' : ''),
         };
         setSelection(next);
         onChange?.(next);
       }
     }).catch((err) => {
       if (!active) return;
-      const cameroon = { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'] };
+      const cameroon = { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'], operatorCodes: { 'MTN Mobile Money': 'mtn', 'Orange Money': 'orange' }, provider: 'FAPSHI' };
       setCatalog({ countries: [cameroon], rates: { XAF: 1 } });
       setError('');
       setCatalogWarning('Le catalogue international est momentanément indisponible. Le paiement au Cameroun reste disponible.');
-      const next = { ...selection, countryCode: 'CM', currency: 'XAF', operator: ['MTN Mobile Money', 'Orange Money'].includes(selection.operator) ? selection.operator : 'MTN Mobile Money' };
+      const fallbackOperator = ['MTN Mobile Money', 'Orange Money'].includes(selection.operator) ? selection.operator : 'MTN Mobile Money';
+      const next = { ...selection, countryCode: 'CM', currency: 'XAF', operator: fallbackOperator, operatorCode: fallbackOperator === 'Orange Money' ? 'orange' : 'mtn', provider: 'FAPSHI' };
       setSelection(next);
       onChange?.(next);
     })
@@ -115,7 +118,10 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
                 disabled={disabled || !countries.length}
                 onChange={(event) => {
                   const country = countries.find((item) => item.code === event.target.value);
-                  if (country) update({ countryCode: country.code, currency: country.currency, operator: country.operators[0] || '' });
+                  if (country) {
+                    const operator = country.operators[0] || '';
+                    update({ countryCode: country.code, currency: country.currency, operator, operatorCode: (country.operatorCodes || {})[operator] || '', provider: country.provider || '' });
+                  }
                 }}
                 className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 disabled:opacity-60"
               >
@@ -127,7 +133,7 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
               <select
                 value={selection.operator}
                 disabled={disabled || !selectedCountry?.operators?.length}
-                onChange={(event) => update({ operator: event.target.value })}
+                onChange={(event) => update({ operator: event.target.value, operatorCode: (selectedCountry?.operatorCodes || {})[event.target.value] || '' })}
                 className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 disabled:opacity-60"
               >
                 {(selectedCountry?.operators || []).map((operator) => <option key={operator} value={operator}>{operator}</option>)}
