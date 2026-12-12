@@ -11442,6 +11442,7 @@ async function handleCotisationsList(request) {
             && !meta.notStarted && memberCount >= 2 && memberCount === expectedMembers,
           currentCycle: {
             ...meta, targetAmount, baseTarget, totalCollected,
+            myPayoutDestination: myMember.payoutDestination || null,
             remainingTotal: Math.max(0, targetAmount - totalCollected),
             status: cycleStatus, pendingPayment: myMemberPendingPayment,
             beneficiaryUid: turnMember?.uid || null,
@@ -12519,6 +12520,9 @@ async function handleCotisationStart(request) {
       const members = membersSnap.docs.map((doc) => ({ uid: doc.id, ...doc.data() })).sort((a, b) => Number(a.turnOrder) - Number(b.turnOrder));
       if (new Set(members.map((member) => Number(member.turnOrder))).size !== members.length || members.some((member, index) => Number(member.turnOrder) !== index + 1)) {
         throw new Error('Le chef doit enregistrer une position unique pour chaque participant avant le lancement.');
+      }
+      if (members.some((member) => !member.payoutDestination?.countryCode || !member.payoutDestination?.operator || !member.payoutDestination?.phone)) {
+        throw new Error('Chaque participant doit enregistrer son numéro et son réseau de réception avant le lancement du groupe.');
       }
       const meta = getCotisationCycleMeta(group);
       if (meta.notStarted) throw new Error('La date de début choisie est le ' + meta.startDate + '. Le groupe pourra être lancé à cette date.');
