@@ -146,9 +146,10 @@ export function grossUpSasPayAmount(targetNet, pricing) {
 
 export function quoteSasPayPayin(targetMerchantNet, payinPricing) {
   const target = roundSasPayMoney(targetMerchantNet);
-  const { mode } = modeForAmount(payinPricing, target);
-  const requestAmount = mode === 'ADD_ON' ? target : grossUpSasPayAmount(target, payinPricing);
-  const { tier } = modeForAmount(payinPricing, requestAmount);
+  const { mode: targetMode } = modeForAmount(payinPricing, target);
+  const requestAmount = targetMode === 'ADD_ON' ? target : grossUpSasPayAmount(target, payinPricing);
+  // A gross-up can cross a tier boundary, so use the fee mode of the final amount.
+  const { tier, mode } = modeForAmount(payinPricing, requestAmount);
   const providerFee = calculateSasPayTierFee(requestAmount, tier);
   const chargedAmount = mode === 'ADD_ON' ? roundSasPayMoney(requestAmount + providerFee) : requestAmount;
   const receivedAmount = mode === 'ADD_ON' ? requestAmount : roundSasPayMoney(requestAmount - providerFee);
@@ -158,9 +159,10 @@ export function quoteSasPayPayin(targetMerchantNet, payinPricing) {
 
 export function quoteSasPayPayout(recipientNetAmount, payoutPricing) {
   const target = roundSasPayMoney(recipientNetAmount);
-  const { mode } = modeForAmount(payoutPricing, target);
-  const requestAmount = mode === 'ADD_ON' ? target : grossUpSasPayAmount(target, payoutPricing);
-  const { tier } = modeForAmount(payoutPricing, requestAmount);
+  const { mode: targetMode } = modeForAmount(payoutPricing, target);
+  const requestAmount = targetMode === 'ADD_ON' ? target : grossUpSasPayAmount(target, payoutPricing);
+  // Payout fees follow the tier applied to the final amount, not the original target.
+  const { tier, mode } = modeForAmount(payoutPricing, requestAmount);
   const providerFee = calculateSasPayTierFee(requestAmount, tier);
   const recipientAmount = mode === 'ADD_ON' ? requestAmount : roundSasPayMoney(requestAmount - providerFee);
   const merchantDebit = mode === 'ADD_ON' ? roundSasPayMoney(requestAmount + providerFee) : requestAmount;

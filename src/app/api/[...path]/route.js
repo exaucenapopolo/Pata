@@ -7,6 +7,7 @@ import { isNotificationUnread } from '@/lib/notifications/notificationState.mjs'
 import { getNextAdminPremiumUntil, validateAdminPremiumAmount } from '@/lib/adminPremiumPolicy.mjs';
 import { calculatePremiumPricing } from '@/lib/premiumPricing.mjs';
 import { calculateLocalPaymentAmount, calculateServiceFee } from '@/lib/payments/ashtechPricing.mjs';
+import { buildFapshiInitiatePayload } from '@/lib/payments/fapshi.mjs';
 import { callSasPayApi, formatSasPayMoney, normalizeSasPayStatus, quoteSasPayPayin, quoteSasPayPayout, resolvePataPaymentProvider, roundSasPayMoney, sasPayRows, selectSasPayRate, unwrapSasPayPayload, verifySasPayWebhookSignature } from '@/lib/payments/saspay.mjs';
 import { completeWithGroq } from '@/lib/ai/groqClient';
 import { normalizeWebPushSubscription, webPushSubscriptionId, sendPataWebPush, isExpiredWebPushError } from '@/lib/notifications/webPush.mjs';
@@ -2461,14 +2462,12 @@ async function handleGoalDirectCheckout(request) {
     const API_USER = process.env.FAPSHI_API_USER;
     const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
     if (!API_USER || !SECRET_KEY) return errorResponse('Le paiement est momentanément indisponible.', 503);
-    const baseUrl = getBaseUrl(request);
-    const payload = {
-      amount: grossAmount, currency: 'XAF', description: 'Versement direct vers une épargne Pata',
-      externalId: 'GOAL-' + randomBytes(12).toString('hex'),
-      redirect_url: getPataAppUrl(request) + '/goals',
-      webhook_url: baseUrl + '/api/fapshi/webhook',
-      email: user.email || decoded.email || '', name: user.displayName || 'Client',
-    };
+    const externalId = 'GOAL-' + randomBytes(12).toString('hex');
+    const payload = buildFapshiInitiatePayload({
+      amount: grossAmount, email: user.email || decoded.email || '', userId: decoded.uid,
+      externalId, redirectUrl: getPataAppUrl(request) + '/goals',
+      message: 'Versement direct vers une épargne Pata',
+    });
     const response = await fetch('https://live.fapshi.com/initiate-pay', {
       method: 'POST', headers: { 'Content-Type': 'application/json', apiuser: API_USER, apikey: SECRET_KEY },
       body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
@@ -2479,7 +2478,7 @@ async function handleGoalDirectCheckout(request) {
     const checkoutUrl = data.data?.url || data.link || data.url;
     if (!transId || !checkoutUrl) return errorResponse('Le lien de paiement est indisponible.', 502);
     await adminDb.collection('goalDirectPayments').doc(transId).create({
-      transId, userId: decoded.uid, goalId, amount, fee: pataFee, pataFee,
+      transId, externalId, userId: decoded.uid, goalId, amount, fee: pataFee,
       payoutReserveXAF: payoutReserveDelta, payoutReserveTotalXAF: payoutQuote.providerFeeXAF,
       payoutDestination, payoutProvider: payoutQuote.destination.provider,
       grossAmountXAF: baseNetXAF, grossAmount, paymentProviderFee, pataRevenue,
@@ -2558,13 +2557,12 @@ async function handleFapshiCheckout(request) {
     const API_USER = process.env.FAPSHI_API_USER;
     const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
     if (!API_USER || !SECRET_KEY) return errorResponse('Configuration incomplète.', 500);
-    const baseUrl = getBaseUrl(request);
-    const payload = {
-      amount: grossAmount, currency: 'XAF', description: 'Recharge portefeuille Pata',
-      redirect_url: `${request.headers.get('origin') || baseUrl}/wallet`,
-      webhook_url: `${baseUrl}/api/fapshi/webhook`,
-      email: userData.email || decoded.email || '', name: userData.displayName || 'Client',
-    };
+    const externalId = 'WALLET-' + randomBytes(12).toString('hex');
+    const payload = buildFapshiInitiatePayload({
+      amount: grossAmount, email: userData.email || decoded.email || '', userId: uid,
+      externalId, redirectUrl: getPataAppUrl(request) + '/wallet',
+      message: 'Recharge portefeuille Pata',
+    });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     const fapshiRes = await fetch('https://live.fapshi.com/initiate-pay', {
@@ -2578,8 +2576,8 @@ async function handleFapshiCheckout(request) {
     const transId = data.transId || data.data?.transId;
     if (!checkoutUrl || !transId) return errorResponse('Lien indisponible.', 502);
     await adminDb.collection('deposits').doc(transId).set({
-      transId, userId: uid, amount, fee: pataFee, grossAmount, paymentProviderFee, pataRevenue,
-      currency: 'XAF', description: payload.description, method: 'fapshi', provider: 'FAPSHI',
+      transId, externalId, userId: uid, amount, fee: pataFee, grossAmount, paymentProviderFee, pataRevenue,
+      currency: 'XAF', description: payload.message, method: 'fapshi', provider: 'FAPSHI',
       status: 'PENDING', checkoutUrl, createdAt: FieldValue.serverTimestamp(), confirmedAt: null, failedAt: null,
     });
     return NextResponse.json({ success: true, checkoutUrl, transId, amount, fee: pataFee, pataFee, paymentProviderFee, grossAmount });
@@ -2613,6 +2611,12 @@ async function handleFapshiWebhook(request) {
       return null;
     });
     if (businessPayment?.handled) return NextResponse.json({ received: true });
+    const subscriptionPaymentDoc = await adminDb.collection('subscriptionPayments').doc(transId).get();
+    if (subscriptionPaymentDoc.exists) {
+      return await handleSubscriptionWebhook(new Request(request.url, {
+        method: 'POST', headers: request.headers, body: JSON.stringify(body),
+      }));
+    }
     const depositRef = adminDb.collection('deposits').doc(transId);
     const cotisationPaymentRef = adminDb.collection('cotisationPayments').doc(transId);
     const goalDirectRef = adminDb.collection('goalDirectPayments').doc(transId);
@@ -2844,18 +2848,12 @@ async function handleSubscriptionCheckout(request) {
     const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
     if (!API_USER || !SECRET_KEY) return errorResponse('Configuration incomplète.', 500);
 
-    const baseUrl = getBaseUrl(request);
-    const origin = request.headers.get('origin') || baseUrl;
-    const payload = {
-      amount,
-      currency: 'XAF',
-      description: `Abonnement Pata Premium (${months} mois)`,
-      redirect_url: `${origin}/premium`,
-      webhook_url: `${baseUrl}/api/subscription/webhook`,
-      phone: userData.phone || '',
-      email: userData.email || decoded.email || '',
-      name: userData.displayName || 'Client',
-    };
+    const externalId = 'PREMIUM-' + randomBytes(12).toString('hex');
+    const payload = buildFapshiInitiatePayload({
+      amount, email: userData.email || decoded.email || '', userId: uid,
+      externalId, redirectUrl: getPataAppUrl(request) + '/premium',
+      message: 'Abonnement Pata Premium (' + months + ' mois)',
+    });
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
@@ -2892,6 +2890,7 @@ async function handleSubscriptionCheckout(request) {
 
     await adminDb.collection('subscriptionPayments').doc(transId).set({
       transId,
+      externalId,
       userId: uid,
       amount,
       months,
@@ -13289,15 +13288,11 @@ async function handleCotisationPay(request) {
       const apiUser = process.env.FAPSHI_API_USER;
       const apiKey = process.env.FAPSHI_SECRET_KEY;
       if (!apiUser || !apiKey) throw new Error('Le service de paiement est momentanément indisponible.');
-      const baseUrl = getBaseUrl(request);
-      const payload = {
-        amount: reservation.grossAmountXAF, currency: 'XAF',
-        description: 'Cotisation Pata — ' + String(reservation.group.name || 'Groupe').slice(0, 60),
-        userId: uid, externalId: reservationId,
-        redirect_url: (request.headers.get('origin') || baseUrl) + '/cotisations',
-        webhook_url: baseUrl + '/api/fapshi/webhook',
-        email: userData.email || '', name: userData.displayName || 'Membre',
-      };
+      const payload = buildFapshiInitiatePayload({
+        amount: reservation.grossAmountXAF, email: userData.email || '', userId: uid,
+        externalId: reservationId, redirectUrl: getPataAppUrl(request) + '/cotisations',
+        message: 'Cotisation Pata — ' + String(reservation.group.name || 'Groupe').slice(0, 60),
+      });
       const response = await fetch('https://live.fapshi.com/initiate-pay', {
         method: 'POST', headers: { 'Content-Type': 'application/json', apiuser: apiUser, apikey: apiKey },
         body: JSON.stringify(payload), signal: AbortSignal.timeout(20000),
@@ -13307,7 +13302,7 @@ async function handleCotisationPay(request) {
       const checkoutUrl = data.data?.url || data.link || data.url;
       const transId = data.transId || data.data?.transId;
       if (!checkoutUrl || !transId) throw new Error('Le lien de paiement n’a pas pu être créé. Réessaie plus tard.');
-      await createCotisationRecord(transId, { checkoutUrl, method: 'fapshi', provider: 'FAPSHI' });
+      await createCotisationRecord(transId, { checkoutUrl, method: 'fapshi', provider: 'FAPSHI', externalId: reservationId });
       return NextResponse.json({
         success: true, checkoutUrl, transId, amount, penaltyAmount: reservation.penaltyAmount,
         fee: reservation.pataFee, pataFee: reservation.pataFee,

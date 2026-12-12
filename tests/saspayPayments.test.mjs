@@ -75,3 +75,32 @@ test('la signature webhook est vérifiée sur timestamp + corps brut avec fenêt
   assert.equal(verifySasPayWebhookSignature({ rawBody: rawBody + ' ', timestamp, signature, secret }), false);
   assert.equal(verifySasPayWebhookSignature({ rawBody, timestamp: String(Number(timestamp) - 600), signature, secret }), false);
 });
+
+
+test('un gross-up qui franchit une tranche applique le mode de la tranche finale pour un encaissement', () => {
+  const pricing = { available: true, tiers: [
+    { min_amount: '0.01', max_amount: '99.99', percent: '10', fixed: '0', fee_charge_mode: 'DEDUCTED' },
+    { min_amount: '100', max_amount: null, percent: '0', fixed: '5', fee_charge_mode: 'ADD_ON' },
+  ] };
+  const quote = quoteSasPayPayin(95, pricing);
+  assert.equal(quote.mode, 'ADD_ON');
+  assert.ok(quote.requestAmount >= 100);
+  assert.equal(quote.providerFee, 5);
+  assert.equal(quote.chargedAmount, quote.requestAmount + quote.providerFee);
+  assert.equal(quote.receivedAmount, quote.requestAmount);
+  assert.ok(quote.receivedAmount >= 95);
+});
+
+test('un gross-up qui franchit une tranche applique le mode de la tranche finale pour un retrait', () => {
+  const pricing = { available: true, tiers: [
+    { min_amount: '0.01', max_amount: '99.99', percent: '10', fixed: '0', fee_charge_mode: 'DEDUCTED' },
+    { min_amount: '100', max_amount: null, percent: '0', fixed: '5', fee_charge_mode: 'ADD_ON' },
+  ] };
+  const quote = quoteSasPayPayout(95, pricing);
+  assert.equal(quote.mode, 'ADD_ON');
+  assert.ok(quote.requestAmount >= 100);
+  assert.equal(quote.providerFee, 5);
+  assert.equal(quote.recipientAmount, quote.requestAmount);
+  assert.equal(quote.merchantDebit, quote.requestAmount + quote.providerFee);
+  assert.ok(quote.recipientAmount >= 95);
+});

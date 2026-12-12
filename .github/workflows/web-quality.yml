@@ -2,7 +2,7 @@ name: Pata Web Quality Checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/saspay-payments-routing']
     paths:
       - "src/app/**"
       - "src/components/**"
@@ -64,6 +64,10 @@ jobs:
         run: npm run test:cotisation-offline
       - name: Tester les frais de service et la conversion AshTechPay
         run: npm run test:ashtech-payments
+      - name: Tester les tranches tarifaires, les devis et les signatures SasPay
+        run: npm run test:saspay
+      - name: Tester les demandes et calculs Fapshi
+        run: npm run test:fapshi-payments
       - name: Tester la sélection multiple et la comptabilité des dépenses
         run: npm run test:expense-app-experience
       - name: Tester le clavier de montant Android et la restauration des champs
