@@ -7,8 +7,10 @@ import { formatCurrency, getPreferredLocale } from '@/lib/utils';
 
 const labels = {
   PENDING_REVIEW: 'À vérifier par l’administration',
-  PROCESSING: 'Transmis au prestataire',
-  SENDING: 'En cours d’envoi',
+  APPROVED_MANUAL: 'Approuvé · transfert manuel en attente',
+  PAYOUT_CONFIGURATION_REQUIRED: 'Configuration du retrait requise',
+  PROCESSING: 'Transfert en cours',
+  SENDING: 'Validation en cours',
   RECONCILIATION_REQUIRED: 'Vérification nécessaire',
   PAID: 'Envoyé',
   REJECTED: 'Refusé',
