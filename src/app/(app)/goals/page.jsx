@@ -31,7 +31,7 @@ import { translateText } from '@/lib/i18n/translations';
 import { playSuccess } from '@/lib/sound';
 import { usePersistentPageState } from '@/hooks/usePersistentPageState';
 import { useAppDialog } from '@/hooks/useAppDialog';
-import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus } from '@/components/payments/PaymentMethodFields';
+import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus, getPaymentQuote } from '@/components/payments/PaymentMethodFields';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -196,7 +196,31 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
   const [directError, setDirectError] = useState('');
   const [directNotice, setDirectNotice] = useState('');
   const [directReference, setDirectReference] = useState('');
-  const [directPaymentSelection, setDirectPaymentSelection] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', phone: '' });
+  const [directPaymentSelection, setDirectPaymentSelection] = useState({ countryCode: 'CM', currency: 'XAF', operator: '', operatorCode: '', phone: '' });
+  const [directPaymentQuote, setDirectPaymentQuote] = useState(null);
+  const [directQuoteLoading, setDirectQuoteLoading] = useState(false);
+  const [directQuoteError, setDirectQuoteError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const value = Number(directAmount);
+    if (!user || !Number.isSafeInteger(value) || value < 100
+      || !directPaymentSelection.countryCode || !directPaymentSelection.currency
+      || !directPaymentSelection.operator || !directPaymentSelection.operatorCode
+      || !String(directPaymentSelection.phone || '').replace(/\D/g, '').length) {
+      setDirectPaymentQuote(null);
+      setDirectQuoteError('');
+      setDirectQuoteLoading(false);
+      return () => { active = false; };
+    }
+    setDirectQuoteLoading(true);
+    setDirectQuoteError('');
+    getPaymentQuote(user, { operation: 'goal', goalId: goal.id, amount: value, ...directPaymentSelection })
+      .then((quote) => { if (active) setDirectPaymentQuote(quote); })
+      .catch((error) => { if (active) { setDirectPaymentQuote(null); setDirectQuoteError(error.message || 'Impossible de calculer les frais.'); } })
+      .finally(() => { if (active) setDirectQuoteLoading(false); });
+    return () => { active = false; };
+  }, [user, goal.id, directAmount, directPaymentSelection.countryCode, directPaymentSelection.currency, directPaymentSelection.operator, directPaymentSelection.operatorCode, directPaymentSelection.phone]);
 
   useEffect(() => {
     if (!user || !directReference) return undefined;
@@ -354,18 +378,22 @@ function GoalDetail({ goal, onClose, onAskWithdraw, onNotify }) {
           <form onSubmit={onDirectPayment} className="rounded-xl border border-brand-200 bg-white p-3.5">
             <div className="mb-3">
               <h3 className="text-sm font-bold text-slate-900">Payer directement par téléphone</h3>
-              <p className="mt-1 text-xs leading-5 text-slate-500">Verse vers cette épargne sans passer par ton portefeuille Pata. Les frais de service de 5 % sont ajoutés au paiement.</p>
+              <p className="mt-1 text-xs leading-5 text-slate-500">Verse directement sur cette épargne. La commission Pata, les frais du réseau et la réserve de retrait sont calculés avant le paiement.</p>
             </div>
             <Input label="Montant à ajouter à ton épargne (FCFA)" type="number" min="100" step="1" required value={directAmount} onChange={(event) => setDirectAmount(event.target.value)} />
             <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
               <div className="flex items-center justify-between gap-3 text-xs text-slate-600"><span>Montant crédité</span><strong>{directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? formatCurrency(Number(directAmount)) : '—'}</strong></div>
-              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Frais de service (5 %)</span><strong>{directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? formatCurrency(Math.round(Number(directAmount) * 0.05)) : '—'}</strong></div>
-              <div className="mt-2 flex items-center justify-between gap-3 border-t border-slate-200 pt-2 text-sm font-bold text-slate-900"><span>Total à payer</span><span>{directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? formatCurrency(Number(directAmount) + Math.round(Number(directAmount) * 0.05)) : '—'}</span></div>
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Commission Pata (2 %)</span><strong>{directPaymentQuote ? formatCurrency(directPaymentQuote.pataFee) : '—'}</strong></div>
+              {directPaymentQuote?.payoutReserveXAF > 0 && <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Réserve des frais de retrait</span><strong>{formatCurrency(directPaymentQuote.payoutReserveXAF)}</strong></div>}
+              {directPaymentQuote && <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-600"><span>Frais d’encaissement</span><strong>{new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(directPaymentQuote.providerFee)} {directPaymentQuote.providerFeeCurrency}</strong></div>}
+              {directQuoteLoading && <p className="mt-2 text-xs text-slate-500">Calcul des frais du réseau et du retrait…</p>}
+              {directQuoteError && <p role="alert" className="mt-2 text-xs text-red-600">{directQuoteError}</p>}
+              <div className="mt-2 flex items-center justify-between gap-3 border-t border-slate-200 pt-2 text-sm font-bold text-slate-900"><span>Total à payer</span><span>{directPaymentQuote ? (directPaymentQuote.totalToPayCurrency === 'XAF' ? formatCurrency(directPaymentQuote.totalToPay) : new Intl.NumberFormat(undefined, { style: 'currency', currency: directPaymentQuote.totalToPayCurrency, maximumFractionDigits: 0 }).format(directPaymentQuote.totalToPay)) : directQuoteLoading ? 'Calcul…' : '—'}</span></div>
             </div>
-            <PaymentMethodFields user={user} value={directPaymentSelection} onChange={setDirectPaymentSelection} amountXAF={directAmount && Number.isSafeInteger(Number(directAmount)) && Number(directAmount) >= 100 ? Number(directAmount) + Math.round(Number(directAmount) * 0.05) : 0} disabled={directPaying} />
+            <PaymentMethodFields user={user} value={directPaymentSelection} onChange={setDirectPaymentSelection} amountXAF={directPaymentQuote?.totalToPayXAF || 0} disabled={directPaying} />
             {directError && <p role="alert" className="mt-2 text-xs leading-5 text-red-600">{directError}</p>}
             {directNotice && <p role="status" className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-800">{directNotice}</p>}
-            <div className="mt-3 flex justify-end"><Button type="submit" disabled={directPaying || !directAmount || !Number.isSafeInteger(Number(directAmount)) || Number(directAmount) < 100}><Banknote size={14}/>{directPaying ? 'Préparation…' : 'Payer et verser à cette épargne'}</Button></div>
+            <div className="mt-3 flex justify-end"><Button type="submit" disabled={directPaying || directQuoteLoading || !directPaymentQuote || !directAmount || !Number.isSafeInteger(Number(directAmount)) || Number(directAmount) < 100}><Banknote size={14}/>{directPaying ? 'Préparation…' : 'Payer et verser à cette épargne'}</Button></div>
           </form>
         )}
 
