@@ -11144,6 +11144,8 @@ async function confirmCotisationPayment(transId) {
     const nextMemberTotal = cotisationMoney(previousContribution.amount) + amount;
     const nextPenaltyTotal = cotisationMoney(previousContribution.penaltyPaid) + penaltyAmount;
     const nextTotal = cotisationMoney(cycleSnap.data()?.totalCollected) + amount + penaltyAmount;
+    const payoutReserveShareXAF = cotisationMoney(payment.payoutReserveXAF);
+    const nextPayoutReserveCollectedXAF = cotisationMoney(cycleSnap.data()?.payoutReserveCollectedXAF) + payoutReserveShareXAF;
     const expectedMembers = cotisationExpectedMembers(group);
     const baseTarget = cotisationMoney(cycleSnap.data()?.baseTargetAmount) || cotisationMoney(group.contributionAmount) * expectedMembers;
     const currentTarget = cotisationMoney(cycleSnap.data()?.targetAmount) || baseTarget;
@@ -11167,6 +11169,7 @@ async function confirmCotisationPayment(transId) {
       fee: cotisationMoney(payment.fee), grossAmount: cotisationMoney(payment.grossAmount),
       paymentProviderFee: cotisationMoney(payment.paymentProviderFee),
       pataRevenue: cotisationMoney(payment.pataRevenue),
+      payoutReserveXAF: payoutReserveShareXAF,
       status: 'CONFIRMED', createdAt: FieldValue.serverTimestamp(), confirmedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
     transaction.update(memberRef, { pendingPaymentId: null, pendingPaymentAmount: 0, pendingPaymentAt: null, pendingPaymentTransId: null });
@@ -11175,6 +11178,7 @@ async function confirmCotisationPayment(transId) {
       startDate: payment.cycleStartDate, dueAt: payment.dueAt,
       baseTargetAmount: baseTarget,
       targetAmount, totalCollected: nextTotal,
+      payoutReserveCollectedXAF: nextPayoutReserveCollectedXAF,
       status: nextTotal >= targetAmount ? 'READY' : 'OPEN',
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
