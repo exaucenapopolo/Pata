@@ -20,7 +20,7 @@ async function loadPaymentCatalog(user) {
       throw new Error(data.error || 'Impossible de charger les pays disponibles.');
     }
     const catalogCountries = Array.isArray(data.countries) ? data.countries : [];
-    const cameroon = catalogCountries.find((item) => item.code === 'CM') || { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'], operatorCodes: { 'MTN Mobile Money': 'mtn', 'Orange Money': 'orange' }, provider: 'FAPSHI' };
+    const cameroon = catalogCountries.find((item) => item.code === 'CM') || { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'], operatorCodes: { 'MTN Mobile Money': 'mtn', 'Orange Money': 'orange' } };
     const countries = [cameroon, ...catalogCountries.filter((item) => item.code !== 'CM')];
     const merged = { ...data, countries };
     catalogCache = merged;
@@ -72,7 +72,7 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
       }
     }).catch((err) => {
       if (!active) return;
-      const cameroon = { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'], operatorCodes: { 'MTN Mobile Money': 'mtn', 'Orange Money': 'orange' }, provider: 'FAPSHI' };
+      const cameroon = { code: 'CM', name: 'Cameroun', currency: 'XAF', operators: ['MTN Mobile Money', 'Orange Money'], operatorCodes: { 'MTN Mobile Money': 'mtn', 'Orange Money': 'orange' } };
       setCatalog({ countries: [cameroon], rates: { XAF: 1 } });
       setError('');
       setCatalogWarning('Le catalogue international est momentanément indisponible. Le paiement au Cameroun reste disponible.');
@@ -120,7 +120,7 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
                   const country = countries.find((item) => item.code === event.target.value);
                   if (country) {
                     const operator = country.operators[0] || '';
-                    update({ countryCode: country.code, currency: country.currency, operator, operatorCode: (country.operatorCodes || {})[operator] || '', provider: country.provider || '' });
+                    update({ countryCode: country.code, currency: country.currency, operator, operatorCode: (country.operatorCodes || {})[operator] || '' });
                   }
                 }}
                 className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 disabled:opacity-60"
