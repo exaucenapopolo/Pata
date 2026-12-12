@@ -162,6 +162,7 @@ export default function CotisationsPage() {
   const [orderDrafts, setOrderDrafts] = useState({});
   const [payForms, setPayForms] = useState({});
   const [withdrawForms, setWithdrawForms] = useState({});
+  const [payoutForms, setPayoutForms] = useState({});
 
   useEffect(() => {
     if (!chatGroup?.name || typeof document === 'undefined') return undefined;
@@ -690,6 +691,7 @@ export default function CotisationsPage() {
   const setWithdrawField = (groupId, field, value) => {
     setWithdrawForms((current) => ({ ...current, [groupId]: { ...(current[groupId] || {}), [field]: value } }));
   };
+  const setPayoutField = (groupId, value) => setPayoutForms((current) => ({ ...current, [groupId]: value }));
 
   const createGroup = async (event) => {
     event.preventDefault();
@@ -826,7 +828,7 @@ export default function CotisationsPage() {
         ...(form.paymentSelection || { countryCode: 'CM', currency: 'XAF' }),
               });
       await continueUnifiedPayment(user, result);
-      setNotice('Paiement créé : ' + currency(result.amount) + ' de cotisation + ' + currency(result.fee) + ' de frais (5 %). La confirmation sera synchronisée automatiquement.');
+      setNotice('Paiement créé : ' + currency(result.amount) + ' de cotisation. Les frais applicables sont déjà inclus dans le montant demandé. La confirmation sera synchronisée automatiquement.');
       await load();
     } catch (err) {
       setError(err.message || 'Impossible de préparer ce paiement.');
@@ -880,16 +882,11 @@ export default function CotisationsPage() {
   }, [groups, user, api, load]);
 
   const requestWithdrawal = async (group) => {
-    const form = withdrawForms[group.id] || {};
     setError('');
     setNotice('');
     setBusy('withdraw-' + group.id);
     try {
-      const result = await api('cotisations/withdraw', 'POST', {
-        groupId: group.id,
-        phone: form.phone || '',
-        network: form.network || 'mtn',
-      });
+      const result = await api('cotisations/withdraw', 'POST', { groupId: group.id });
       setNotice(result.message || 'Demande de retrait envoyée à l’administration.');
       await load();
     } catch (err) {
@@ -897,6 +894,21 @@ export default function CotisationsPage() {
     } finally {
       setBusy('');
     }
+  };
+
+  const savePayoutDestination = async (group) => {
+    const selection = payoutForms[group.id] || group.currentCycle?.myPayoutDestination || {};
+    setError('');
+    setNotice('');
+    setBusy('payout-' + group.id);
+    try {
+      await api('cotisations/payout-destination', 'POST', { groupId: group.id, destination: selection });
+      setNotice('Tes coordonnées de réception ont été enregistrées. Elles seront utilisées pour calculer les frais avant tes versements.');
+      setPayoutForms((current) => { const next = { ...current }; delete next[group.id]; return next; });
+      await load(true);
+    } catch (err) {
+      setError(err.message || 'Impossible d’enregistrer ces coordonnées.');
+    } finally { setBusy(''); }
   };
 
   const copyCreatedInvite = async () => {
@@ -919,8 +931,8 @@ export default function CotisationsPage() {
         </div>
         <div className="mt-4 grid grid-cols-3 gap-2">
           <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-2.5 py-2.5"><p className="text-[10px] leading-4 text-slate-500">Groupes</p><p className="mt-1 text-base font-extrabold tabular-nums text-slate-950">{totalInGroups}</p></div>
-          <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-2.5 py-2.5"><p className="text-[10px] leading-4 text-slate-500">Frais versement</p><p className="mt-1 text-base font-extrabold tabular-nums text-slate-950">5 %</p></div>
-          <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-2.5 py-2.5"><p className="text-[10px] leading-4 text-slate-500">Frais retrait</p><p className="mt-1 text-base font-extrabold tabular-nums text-slate-950">0 %</p></div>
+          <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-2.5 py-2.5"><p className="text-[10px] leading-4 text-slate-500">Frais Pata</p><p className="mt-1 text-base font-extrabold tabular-nums text-slate-950">2 %</p></div>
+          <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-2.5 py-2.5"><p className="text-[10px] leading-4 text-slate-500">Frais partenaires</p><p className="mt-1 text-base font-extrabold tabular-nums text-slate-950">Selon le réseau</p></div>
         </div>
       </header>
 
@@ -1307,10 +1319,21 @@ export default function CotisationsPage() {
                     </div>
                   </div>}
 
+                  {!group.startedAt && <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <h4 className="text-sm font-bold text-slate-900">Tes coordonnées de réception</h4>
+                    <p className="mt-1 text-xs leading-5 text-slate-600">Chaque participant doit enregistrer son réseau et son numéro avant le lancement. Pata pourra ainsi inclure les frais de retrait dès les versements, sans les déduire du montant reçu.</p>
+                    <div className="mt-3">
+                      <PaymentMethodFields user={user} title="Pays et réseau pour recevoir ton tour" value={payoutForms[group.id] || cycle.myPayoutDestination || { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' }} onChange={(value) => setPayoutField(group.id, value)} amountXAF={cycle.targetAmount || (group.contributionAmount * group.expectedMembers)} disabled={busy === 'payout-' + group.id || String(busy).startsWith('pay-')}/>
+                    </div>
+                    <Button size="sm" className="mt-3 w-full" onClick={() => savePayoutDestination(group)} disabled={busy === 'payout-' + group.id || !((payoutForms[group.id] || cycle.myPayoutDestination || {}).phone || '').trim() || !((payoutForms[group.id] || cycle.myPayoutDestination || {}).operator)}>{busy === 'payout-' + group.id ? 'Enregistrement…' : cycle.myPayoutDestination ? 'Mettre à jour mes coordonnées' : 'Enregistrer mes coordonnées'}</Button>
+                  </div>}
+                  {group.startedAt && cycle.myPayoutDestination && <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">Destination de réception : <strong>{cycle.myPayoutDestination.countryCode} · {cycle.myPayoutDestination.operator} · {cycle.myPayoutDestination.phone}</strong></p>}
                   {!group.startedAt && !group.canStart && <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">Le groupe doit compter exactement {group.expectedMembers} participants avant de pouvoir être lancé. {Math.max(0, group.expectedMembers - group.memberCount)} place(s) restante(s).</p>}
                   {cycle.canWithdraw && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-                    <h4 className="text-sm font-bold text-emerald-900">C’est ton tour de recevoir</h4><p className="mt-1 text-xs leading-5 text-emerald-800">Tous les membres ont terminé leur part. Tu peux demander le versement de {currency(cycle.totalCollected)}. La demande sera vérifiée par l’administration avant le versement ; Pata n’ajoute pas de frais de retrait.</p>
-                    <div className="mt-3 space-y-2"><Input label="Ton numéro Mobile Money" value={withdraw.phone || ''} onChange={(e) => setWithdrawField(group.id, 'phone', e.target.value)} placeholder="6XXXXXXXX"/><select value={withdraw.network || 'mtn'} onChange={(e) => setWithdrawField(group.id, 'network', e.target.value)} className="h-10 w-full rounded-lg border border-emerald-200 bg-white px-3 text-sm"><option value="mtn">MTN Mobile Money</option><option value="orange">Orange Money</option></select><Button className="w-full" onClick={() => requestWithdrawal(group)} disabled={busy === 'withdraw-' + group.id}><ArrowDownToLine size={15}/>{busy === 'withdraw-' + group.id ? 'Envoi…' : 'Demander le retrait'}</Button></div>
+                    <h4 className="text-sm font-bold text-emerald-900">C’est ton tour de recevoir</h4>
+                    <p className="mt-1 text-xs leading-5 text-emerald-800">Tous les membres ont terminé leur part. Tu peux demander le transfert de {currency(cycle.totalCollected)}. L’administration vérifiera et approuvera la demande avant le transfert.</p>
+                    <p className="mt-2 text-xs font-semibold text-slate-700">{cycle.myPayoutDestination ? (cycle.myPayoutDestination.countryCode + ' · ' + cycle.myPayoutDestination.operator + ' · ' + cycle.myPayoutDestination.phone) : 'Aucune destination de réception enregistrée.'}</p>
+                    <Button className="mt-3 w-full" onClick={() => requestWithdrawal(group)} disabled={busy === 'withdraw-' + group.id || !cycle.myPayoutDestination}><ArrowDownToLine size={15}/>{busy === 'withdraw-' + group.id ? 'Envoi…' : 'Demander le retrait'}</Button>
                   </div>}
 
                   {cycle.status === 'PENDING_REVIEW' && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800"><Clock3 size={15} className="mr-1 inline"/>La demande du bénéficiaire est en cours de vérification par l’administration.</div>}
