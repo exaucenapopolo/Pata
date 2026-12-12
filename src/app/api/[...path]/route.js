@@ -2196,30 +2196,75 @@ async function handleGoalDirectCheckout(request) {
     const countryCode = String(body.countryCode || '').trim().toUpperCase();
     if (!goalId || !Number.isSafeInteger(amount) || amount < 100 || amount > 1000000000) return errorResponse('Montant ou objectif invalide.', 400);
     const goalRef = adminDb.collection('users').doc(decoded.uid).collection('goals').doc(goalId);
-    const goalSnap = await goalRef.get();
+    const [goalSnap, depositsSnap] = await Promise.all([goalRef.get(), goalRef.collection('deposits').get()]);
     if (!goalSnap.exists) return errorResponse('Cette épargne n’existe plus.', 404);
-    const fee = calculateServiceFee(amount);
-    const paymentProviderFee = Math.round(amount * 0.03);
-    const pataRevenue = fee - paymentProviderFee;
-    const grossAmount = amount + fee;
-    if (countryCode !== 'CM') {
-      const result = await createAshtechPayment(request, {
-        uid: decoded.uid, kind: 'goal', amountXAF: grossAmount,
-        countryCode, currency: body.currency, operator: body.operator, phone: body.phone,
-        details: { goalId, creditedAmountXAF: amount, feeXAF: fee, paymentProviderFee, pataRevenue },
-        onPrepared: async (reference) => adminDb.collection('goalDirectPayments').doc(reference).create({
-          reference, transId: reference, userId: decoded.uid, goalId, amount, fee, grossAmount,
-          paymentProviderFee, pataRevenue, status: 'PENDING', method: 'mobile_money',
+    const goal = goalSnap.data() || {};
+    const payoutDestination = goal.payoutDestination;
+    if (!payoutDestination) return errorResponse('Configure d’abord la destination de retrait de cette épargne.', 409);
+    const alreadyDeposited = depositsSnap.docs.reduce((sum, doc) => sum + (Number(doc.data()?.amount) || 0), 0);
+    const previousReserve = Math.max(0, Number(goal.payoutReserveXAF) || 0);
+    const newTotalDeposited = alreadyDeposited + amount;
+    const payoutQuote = await calculateWithdrawalReserve(newTotalDeposited, payoutDestination);
+    const payoutReserveDelta = Math.max(0, payoutQuote.providerFeeXAF - previousReserve);
+    const pataFee = calculateServiceFee(amount, 0.02);
+    const baseNetXAF = amount + pataFee + payoutReserveDelta;
+    const provider = getPaymentProviderForCountry(countryCode);
+    const userSnap = await adminDb.collection('users').doc(decoded.uid).get();
+    const user = userSnap.exists ? userSnap.data() || {} : {};
+    const paymentDetails = {
+      goalId, creditedAmountXAF: amount, feeXAF: pataFee, pataFeeXAF: pataFee,
+      payoutReserveXAF: payoutReserveDelta, payoutReserveTotalXAF: payoutQuote.providerFeeXAF,
+      payoutDestination, payoutProvider: payoutQuote.destination.provider,
+      payoutFeeXAF: payoutQuote.providerFeeXAF,
+      description: 'Versement direct vers une épargne Pata',
+    };
+
+    if (provider === 'SASPAY') {
+      const result = await createSasPayPayment(request, {
+        uid: decoded.uid, kind: 'goal', amountXAF: baseNetXAF,
+        countryCode, currency: body.currency, operator: body.operator, operatorCode: body.operatorCode, phone: body.phone,
+        details: paymentDetails,
+        onPrepared: async (reference, record) => adminDb.collection('goalDirectPayments').doc(reference).create({
+          reference, transId: reference, userId: decoded.uid, goalId,
+          amount, fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta,
+          payoutReserveTotalXAF: payoutQuote.providerFeeXAF, payoutDestination,
+          payoutProvider: payoutQuote.destination.provider,
+          grossAmountXAF: baseNetXAF, grossAmount: Number(record.chargedAmountLocal),
+          paymentProviderFee: Number(record.providerPayinFeeLocal), pataRevenue: pataFee,
+          provider: 'SASPAY', status: 'PENDING', method: 'saspay',
           createdAt: FieldValue.serverTimestamp(),
         }),
       });
-      return NextResponse.json(result);
+      return NextResponse.json({ ...result, amount, fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta, paymentProvider: 'SASPAY' });
     }
+
+    const payinRate = provider === 'FAPSHI' ? 3 : Number(getAshtechPaymentFeeRates(countryCode)?.payin);
+    if (!Number.isFinite(payinRate)) return errorResponse('Les frais d’encaissement de ce pays ne sont pas configurés.', 503);
+    const paymentProviderFee = Math.round(baseNetXAF * payinRate / 100);
+    const grossAmount = baseNetXAF + paymentProviderFee;
+    const pataRevenue = pataFee;
+
+    if (provider === 'ASHTECH') {
+      const selected = await createAshtechPayment(request, {
+        uid: decoded.uid, kind: 'goal', amountXAF: grossAmount,
+        countryCode, currency: body.currency, operator: body.operator, phone: body.phone,
+        details: { ...paymentDetails, paymentProviderFee, pataRevenue },
+        onPrepared: async (reference) => adminDb.collection('goalDirectPayments').doc(reference).create({
+          reference, transId: reference, userId: decoded.uid, goalId,
+          amount, fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta,
+          payoutReserveTotalXAF: payoutQuote.providerFeeXAF, payoutDestination,
+          payoutProvider: payoutQuote.destination.provider,
+          grossAmountXAF: baseNetXAF, grossAmount, paymentProviderFee, pataRevenue,
+          status: 'PENDING', method: 'mobile_money', provider: 'ASHTECH',
+          createdAt: FieldValue.serverTimestamp(),
+        }),
+      });
+      return NextResponse.json({ ...selected, amount, fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta, paymentProviderFee, grossAmount, paymentProvider: 'ASHTECH' });
+    }
+
     const API_USER = process.env.FAPSHI_API_USER;
     const SECRET_KEY = process.env.FAPSHI_SECRET_KEY;
     if (!API_USER || !SECRET_KEY) return errorResponse('Le paiement est momentanément indisponible.', 503);
-    const userSnap = await adminDb.collection('users').doc(decoded.uid).get();
-    const user = userSnap.exists ? userSnap.data() || {} : {};
     const baseUrl = getBaseUrl(request);
     const payload = {
       amount: grossAmount, currency: 'XAF', description: 'Versement direct vers une épargne Pata',
@@ -2238,13 +2283,20 @@ async function handleGoalDirectCheckout(request) {
     const checkoutUrl = data.data?.url || data.link || data.url;
     if (!transId || !checkoutUrl) return errorResponse('Le lien de paiement est indisponible.', 502);
     await adminDb.collection('goalDirectPayments').doc(transId).create({
-      transId, userId: decoded.uid, goalId, amount, fee, grossAmount, paymentProviderFee, pataRevenue,
-      status: 'PENDING', method: 'fapshi', checkoutUrl, createdAt: FieldValue.serverTimestamp(),
+      transId, userId: decoded.uid, goalId, amount, fee: pataFee, pataFee,
+      payoutReserveXAF: payoutReserveDelta, payoutReserveTotalXAF: payoutQuote.providerFeeXAF,
+      payoutDestination, payoutProvider: payoutQuote.destination.provider,
+      grossAmountXAF: baseNetXAF, grossAmount, paymentProviderFee, pataRevenue,
+      status: 'PENDING', method: 'fapshi', provider: 'FAPSHI',
+      checkoutUrl, createdAt: FieldValue.serverTimestamp(),
     });
-    return NextResponse.json({ success: true, checkoutUrl, transId, amount, fee, grossAmount });
+    return NextResponse.json({
+      success: true, checkoutUrl, transId, amount,
+      fee: pataFee, pataFee, payoutReserveXAF: payoutReserveDelta,
+      paymentProviderFee, grossAmount, paymentProvider: 'FAPSHI',
+    });
   } catch (error) { return errorResponse(error.message || 'Impossible de préparer ce versement.', 502); }
 }
-
 
 /* ═══════════════════ ROUTES FAPSHI (DÉPÔTS) ═══════════════════ */
 
