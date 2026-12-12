@@ -1355,7 +1355,7 @@ export default function CotisationsPage() {
                     <h4 className="text-sm font-bold text-slate-900">Tes coordonnées de réception</h4>
                     <p className="mt-1 text-xs leading-5 text-slate-600">Chaque participant doit enregistrer son réseau et son numéro avant le lancement. Pata pourra ainsi inclure les frais de retrait dès les versements, sans les déduire du montant reçu.</p>
                     <div className="mt-3">
-                      <PaymentMethodFields user={user} title="Pays et réseau pour recevoir ton tour" value={payoutForms[group.id] || cycle.myPayoutDestination || { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' }} onChange={(value) => setPayoutField(group.id, value)} amountXAF={cycle.targetAmount || (group.contributionAmount * group.expectedMembers)} disabled={busy === 'payout-' + group.id || String(busy).startsWith('pay-')}/>
+                      <PaymentMethodFields user={user} title="Pays et réseau pour recevoir ton tour" mode="payout" value={payoutForms[group.id] || cycle.myPayoutDestination || { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' }} onChange={(value) => setPayoutField(group.id, value)} amountXAF={cycle.targetAmount || (group.contributionAmount * group.expectedMembers)} disabled={busy === 'payout-' + group.id || String(busy).startsWith('pay-')}/>
                     </div>
                     <Button size="sm" className="mt-3 w-full" onClick={() => savePayoutDestination(group)} disabled={busy === 'payout-' + group.id || !((payoutForms[group.id] || cycle.myPayoutDestination || {}).phone || '').trim() || !((payoutForms[group.id] || cycle.myPayoutDestination || {}).operator)}>{busy === 'payout-' + group.id ? 'Enregistrement…' : cycle.myPayoutDestination ? 'Mettre à jour mes coordonnées' : 'Enregistrer mes coordonnées'}</Button>
                   </div>}
@@ -1364,7 +1364,7 @@ export default function CotisationsPage() {
                     <h4 className="text-sm font-bold text-amber-900">Enregistre ton moyen de réception</h4>
                     <p className="mt-1 text-xs leading-5 text-amber-800">Ce groupe a été créé avant l’enregistrement obligatoire des coordonnées. Enregistre ton numéro pour pouvoir demander un retrait lors de ton tour.</p>
                     <div className="mt-3">
-                      <PaymentMethodFields user={user} title="Destination de réception" value={payoutForms[group.id] || { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' }} onChange={(value) => setPayoutField(group.id, value)} amountXAF={cycle.targetAmount || 0} disabled={busy === 'payout-' + group.id}/>
+                      <PaymentMethodFields user={user} title="Destination de réception" mode="payout" value={payoutForms[group.id] || { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' }} onChange={(value) => setPayoutField(group.id, value)} amountXAF={cycle.targetAmount || 0} disabled={busy === 'payout-' + group.id}/>
                     </div>
                     <Button size="sm" className="mt-3 w-full" onClick={() => savePayoutDestination(group)} disabled={busy === 'payout-' + group.id || !((payoutForms[group.id] || {}).phone || '').trim() || !((payoutForms[group.id] || {}).operator)}>{busy === 'payout-' + group.id ? 'Enregistrement…' : 'Enregistrer mes coordonnées'}</Button>
                   </div>}
