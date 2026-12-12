@@ -435,6 +435,7 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
   const initial = editing ? {
     name: goal.name || '',
     imageUrl: goal.imageUrl || '',
+    payoutSelection: goal.payoutDestination || { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' },
     type: goal.type || 'goal',
     targetAmount: String(goal.targetAmount || ''),
     categoryId: goal.categoryId || 'savings',
@@ -453,6 +454,7 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
   } : {
     name: '',
     imageUrl: '',
+    payoutSelection: { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' },
     type: 'goal',
     targetAmount: '',
     categoryId: 'savings',
@@ -473,6 +475,7 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
   const [type, setType] = useState(initial.type);
   const [name, setName] = useState(initial.name);
   const [imageUrl, setImageUrl] = useState(initial.imageUrl);
+  const [payoutSelection, setPayoutSelection] = useState(initial.payoutSelection);
   const [targetAmount, setTargetAmount] = useState(initial.targetAmount);
   const [categoryId, setCategoryId] = useState(initial.categoryId);
   const [startDate, setStartDate] = useState(initial.startDate);
@@ -512,6 +515,7 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
     let payload = {
       name: name.trim(),
       imageUrl,
+      payoutDestination: payoutSelection,
       type,
       categoryId,
       purposeType,
@@ -574,6 +578,13 @@ function GoalFormModal({ open, onClose, goal, onSaved }) {
 
         <CloudinaryImageField value={imageUrl} onChange={setImageUrl} folder="pata/goals" language={language} label="Photo de ton objectif ou de ton achat" clickablePreview previewClassName="relative block aspect-[16/7] w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 text-slate-400" />
         <Input label="Nom de l’épargne" required value={name} onChange={(event) => setName(event.target.value)} placeholder={type === 'goal' ? 'Ex. Acheter un ordinateur' : 'Ex. Caisse familiale'} />
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <h3 className="text-sm font-bold text-slate-900">Où souhaites-tu recevoir ton épargne ?</h3>
+          <p className="mt-1 text-xs leading-5 text-slate-500">Ces coordonnées serviront à calculer les frais de retrait avant tes versements. Tu pourras les modifier tant qu’aucun retrait n’est en cours.</p>
+          <div className="mt-3">
+            <PaymentMethodFields user={user} title="Destination de retrait" value={payoutSelection} onChange={setPayoutSelection} amountXAF={Number(targetAmount) || 0} disabled={saving}/>
+          </div>
+        </div>
         <div><p className="mb-2 text-sm font-medium text-slate-700">Catégorie</p><CategoryManager type="goal" value={categoryId} onChange={setCategoryId}/></div>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50/70">
