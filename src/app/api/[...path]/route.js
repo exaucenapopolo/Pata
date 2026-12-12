@@ -1437,7 +1437,9 @@ async function createSasPayPayment(request, options) {
     phone: String(phone || '').replace(/\D/g, ''),
     amountXAF: requestedNetXAF, requestedAmountLocal: quote.requestAmount,
     chargedAmountLocal: quote.chargedAmount, expectedNetAmountLocal: quote.receivedAmount,
-    providerPayinFeeLocal: quote.providerFee, pataAmountXAF: Number(details.pataFeeXAF) || 0,
+    providerPayinFeeLocal: quote.providerFee,
+    providerPayinFeeXAF: Math.ceil(quote.providerFee / xafToLocal),
+    pataAmountXAF: Number(details.pataFeeXAF) || 0,
     rateXafToLocal: xafToLocal, feeChargeMode: quote.mode,
     createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
   };
@@ -2424,7 +2426,7 @@ async function handleGoalDirectCheckout(request) {
           payoutReserveTotalXAF: payoutQuote.providerFeeXAF, payoutDestination,
           payoutProvider: payoutQuote.destination.provider,
           grossAmountXAF: baseNetXAF, grossAmount: Number(record.chargedAmountLocal),
-          paymentProviderFee: Number(record.providerPayinFeeLocal), pataRevenue: pataFee,
+          paymentProviderFee: Number(record.providerPayinFeeXAF), pataRevenue: pataFee,
           provider: 'SASPAY', status: 'PENDING', method: 'saspay',
           createdAt: FieldValue.serverTimestamp(),
         }),
@@ -2520,7 +2522,7 @@ async function handleFapshiCheckout(request) {
         details: { creditedAmountXAF: amount, pataFeeXAF: pataFee, description: 'Recharge portefeuille Pata' },
         onPrepared: async (reference, record) => adminDb.collection('deposits').doc(reference).create({
           transId: reference, userId: uid, amount, fee: pataFee, grossAmount: Number(record.requestedAmountLocal),
-          paymentProviderFee: Number(record.providerPayinFeeLocal), pataRevenue: pataFee,
+          paymentProviderFee: Number(record.providerPayinFeeXAF), pataRevenue: pataFee,
           currency: body.currency, description: 'Recharge portefeuille Pata',
           method: 'saspay', provider: 'SASPAY', status: 'PENDING',
           createdAt: FieldValue.serverTimestamp(), confirmedAt: null, failedAt: null,
@@ -13247,6 +13249,7 @@ async function handleCotisationPay(request) {
           onPrepared: async (reference, record) => createCotisationRecord(reference, {
             saspayRequestedAmountLocal: record.requestedAmountLocal,
             providerPayinFeeLocal: record.providerPayinFeeLocal,
+            paymentProviderFee: Number(record.providerPayinFeeXAF) || 0,
             chargedAmountLocal: record.chargedAmountLocal,
           }),
         });
