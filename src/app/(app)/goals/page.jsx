@@ -105,8 +105,7 @@ function ConfirmWithdrawModal({ goal, actionType, onClose, onConfirm, busy }) {
   const deposits = useDeposits(goal.id);
   const { language } = useLanguage();
   const isEnglish = language === 'en';
-  const [phone, setPhone] = useState('');
-  const [network, setNetwork] = useState('mtn');
+  const payoutDestination = goal.payoutDestination || null;
   const plan = computeGoalPlan(goal, deposits);
   const isPiggybank = goal.type === 'piggybank';
   const isCancel = actionType === 'cancel';
@@ -149,16 +148,16 @@ function ConfirmWithdrawModal({ goal, actionType, onClose, onConfirm, busy }) {
             <span className="text-slate-800">Net à recevoir</span><span className="text-brand-600">{formatCurrency(netRefund)}</span>
           </div>
         </div>
-        <div className="space-y-3">
-          <label className="block text-sm font-medium text-slate-700">Numéro Mobile Money de réception
-            <input value={phone} onChange={(event) => setPhone(event.target.value)} inputMode="tel" placeholder="6XXXXXXXX" className="mt-1 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm" />
-          </label>
-          <label className="block text-sm font-medium text-slate-700">Réseau de réception
-            <select value={network} onChange={(event) => setNetwork(event.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="mtn">MTN Mobile Money</option><option value="orange">Orange Money</option></select>
-          </label>
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <p className="text-xs font-semibold text-slate-500">Destination de réception enregistrée</p>
+          {payoutDestination ? (
+            <p className="mt-1 text-sm font-semibold text-slate-900">{payoutDestination.countryCode} · {payoutDestination.operator} · {payoutDestination.phone}</p>
+          ) : (
+            <p className="mt-1 text-sm text-amber-800">Aucune destination enregistrée. Modifie ton épargne pour ajouter le numéro de réception avant de demander le retrait.</p>
+          )}
         </div>
         <div className="flex flex-col gap-2">
-          <Button onClick={() => onConfirm(actionType, { phone, network })} disabled={busy || netRefund < 100 || phone.replace(/\D/g, '').length < 9} className="w-full">{busy ? 'Traitement…' : 'Confirmer'}</Button>
+          <Button onClick={() => onConfirm(actionType, {})} disabled={busy || netRefund < 100 || !payoutDestination} className="w-full">{busy ? 'Traitement…' : 'Confirmer'}</Button>
           <Button variant="outline" onClick={() => window.open(`https://wa.me/${waNumber}?text=${waMessage}`, '_blank')} className="w-full text-green-600 border-green-200 hover:bg-green-50"><MessageCircle size={16} /> Envoyer sur WhatsApp</Button>
           <Button variant="ghost" onClick={onClose} className="w-full">Fermer</Button>
         </div>
