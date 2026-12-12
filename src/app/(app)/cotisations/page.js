@@ -163,6 +163,9 @@ export default function CotisationsPage() {
   const [payForms, setPayForms] = useState({});
   const [withdrawForms, setWithdrawForms] = useState({});
   const [payoutForms, setPayoutForms] = useState({});
+  const [payQuotes, setPayQuotes] = useState({});
+  const [payQuoteLoading, setPayQuoteLoading] = useState({});
+  const [payQuoteErrors, setPayQuoteErrors] = useState({});
 
   useEffect(() => {
     if (!chatGroup?.name || typeof document === 'undefined') return undefined;
@@ -456,6 +459,28 @@ export default function CotisationsPage() {
   const totalInGroups = useMemo(() => groups.length, [groups]);
   const setPayField = (groupId, field, value) => {
     setPayForms((current) => ({ ...current, [groupId]: { ...(current[groupId] || {}), [field]: value } }));
+  };
+  const requestPayQuote = async (group, form = {}) => {
+    const amount = Number(form.amount || group.currentCycle?.myRemaining);
+    const selection = form.paymentSelection || {};
+    if (!Number.isSafeInteger(amount) || amount < 100 || !selection.countryCode || !selection.currency
+      || !selection.operator || !selection.operatorCode || !String(selection.phone || '').replace(/\D/g, '').length) {
+      setPayQuotes((current) => ({ ...current, [group.id]: null }));
+      return;
+    }
+    setPayQuoteLoading((current) => ({ ...current, [group.id]: true }));
+    setPayQuoteErrors((current) => ({ ...current, [group.id]: '' }));
+    try {
+      const quote = await api('payments/quote', 'POST', {
+        operation: 'cotisation', groupId: group.id, amount, ...selection,
+      });
+      setPayQuotes((current) => ({ ...current, [group.id]: quote }));
+    } catch (err) {
+      setPayQuotes((current) => ({ ...current, [group.id]: null }));
+      setPayQuoteErrors((current) => ({ ...current, [group.id]: err.message || 'Impossible de calculer les frais.' }));
+    } finally {
+      setPayQuoteLoading((current) => ({ ...current, [group.id]: false }));
+    }
   };
   const saveWhatsApp=async(group)=>{const whatsappPhone=String(whatsappForms[group.id]??group.members.find((m)=>m.uid===user?.uid)?.whatsappPhone??'').trim();setBusy('whatsapp-'+group.id);setError('');try{const result=await api('cotisations/contact','POST',{groupId:group.id,whatsappPhone});setNotice(result.message||'Numéro WhatsApp enregistré.');await load();}catch(err){setError(err.message||'Impossible d’enregistrer ce numéro.');}finally{setBusy('');}};
   const openGroupChat = (group) => {
@@ -959,7 +984,7 @@ export default function CotisationsPage() {
           <Input label="Délai de grâce après l’échéance (jours)" type="number" min="0" max="30" step="1" required value={groupForm.graceDays} onChange={(e) => setGroupForm({ ...groupForm, graceDays: e.target.value })}/>
           <div><label className="mb-1 block text-sm font-medium text-slate-700">Majoration en cas de retard</label><select value={groupForm.lateFeeType} onChange={(e) => setGroupForm({ ...groupForm, lateFeeType: e.target.value, lateFeeValue: '' })} className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="none">Aucune majoration</option><option value="fixed">Montant fixe (FCFA)</option><option value="percent">Pourcentage de la contribution</option></select></div>
           {groupForm.lateFeeType !== 'none' && <Input label={groupForm.lateFeeType === 'fixed' ? 'Majoration fixe (FCFA)' : 'Pourcentage de majoration (%)'} type="number" min="1" max={groupForm.lateFeeType === 'percent' ? '100' : '250000'} step="1" required value={groupForm.lateFeeValue} onChange={(e) => setGroupForm({ ...groupForm, lateFeeValue: e.target.value })}/>}
-          {Number(groupForm.contributionAmount) > 0 && Number(groupForm.expectedMembers) >= 2 && <p className="sm:col-span-2 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-600">Montant collectif de base : <strong>{currency(Number(groupForm.contributionAmount) * Number(groupForm.expectedMembers))}</strong>. Les frais de service de 5 % sont calculés automatiquement. Le montant total du tour, majorations comprises, ne peut pas dépasser 500 000 FCFA.</p>}
+          {Number(groupForm.contributionAmount) > 0 && Number(groupForm.expectedMembers) >= 2 && <p className="sm:col-span-2 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-600">Montant collectif de base : <strong>{currency(Number(groupForm.contributionAmount) * Number(groupForm.expectedMembers))}</strong>. La commission Pata et les frais des réseaux sont calculés automatiquement avant chaque paiement. Le montant total du tour, majorations comprises, ne peut pas dépasser 500 000 FCFA.</p>}
           {!responsibilityAccepted && <div className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><p className="font-bold">Responsabilité du chef de groupe</p><p className="mt-1">Pata assure le suivi des versements, la vérification des paiements et l’application des pénalités prévues. Pata ne garantit pas le comportement des membres et ne peut pas poursuivre à ta place une personne qui refuse de rembourser ou qui utilise l’argent reçu. En tant que chef, tu restes responsable du choix des participants et de leur suivi jusqu’au paiement. Informe clairement les membres des règles avant leur adhésion.</p><label className="mt-3 flex items-start gap-2 font-semibold"><input type="checkbox" checked={responsibilityAccepted} onChange={(event) => setResponsibilityAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0"/><span>J’ai lu et j’accepte ces responsabilités. Je comprends que Pata n’est pas responsable du défaut de paiement ou du comportement d’un membre.</span></label></div>}<div className="sm:col-span-2"><Button type="submit" disabled={busy === 'create' || !responsibilityAccepted}>{busy === 'create' ? 'Enregistrement…' : editingGroupId ? 'Enregistrer les paramètres' : 'Créer le groupe'}</Button><button type="button" onClick={() => { setShowCreate(false); setEditingGroupId(''); }} className="ml-3 text-sm font-semibold text-slate-500">Annuler</button></div>
         </form>
       </Modal>}
@@ -1311,11 +1336,18 @@ export default function CotisationsPage() {
                     <h4 className="text-sm font-bold text-slate-900">Verser ma cotisation</h4>
                     <p className="mt-1 text-xs text-slate-500">Il te reste {currency(cycle.myRemaining)} pour cette période. Tu peux payer en plusieurs fois.</p>
                     <div className="mt-3 space-y-2">
-                      <Input label="Montant de ce versement (FCFA)" type="number" min="100" step="100" value={form.amount ?? String(cycle.myRemaining)} onChange={(e) => setPayField(group.id, 'amount', e.target.value)}/>
+                      <Input label="Montant de ce versement (FCFA)" type="number" min="100" step="100" value={form.amount ?? String(cycle.myRemaining)} onChange={(e) => { setPayField(group.id, 'amount', e.target.value); requestPayQuote(group, { ...form, amount: e.target.value }); }}/> 
                       {cycle.lateFeeDue > 0 && <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">Majoration de retard prévue : <strong>{currency(cycle.lateFeeDue)}</strong>. Elle sera ajoutée une seule fois à ta contribution.</div>}
-                      <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">Frais de service (5 %) : <strong>{currency(Math.round((Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue) * 0.05))}</strong> · Total à payer : <strong>{currency(Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue + Math.round((Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue) * 0.05))}</strong></div>
-                      <PaymentMethodFields user={user} value={form.paymentSelection || { countryCode: 'CM', currency: 'XAF' }} onChange={(value) => setPayField(group.id, 'paymentSelection', value)} amountXAF={Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue + Math.round((Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue) * 0.05)} disabled={busy === 'pay-' + group.id} />
-                      <Button className="w-full" onClick={() => payContribution(group)} disabled={busy === 'pay-' + group.id}><Wallet size={15}/>{busy === 'pay-' + group.id ? 'Préparation…' : 'Effectuer le versement'}</Button>
+                      <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+                        <div>Commission Pata (2 %) : <strong>{payQuotes[group.id] ? currency(payQuotes[group.id].pataFee) : 'Calculée avant paiement'}</strong></div>
+                        {payQuotes[group.id]?.payoutReserveXAF > 0 && <div className="mt-1">Part de la réserve de retrait : <strong>{currency(payQuotes[group.id].payoutReserveXAF)}</strong></div>}
+                        {payQuotes[group.id] && <div className="mt-1">Frais d’encaissement : <strong>{new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(payQuotes[group.id].providerFee)} {payQuotes[group.id].providerFeeCurrency}</strong></div>}
+                        {payQuoteLoading[group.id] && <p className="mt-1 text-slate-500">Calcul des frais du réseau…</p>}
+                        {payQuoteErrors[group.id] && <p role="alert" className="mt-1 text-red-600">{payQuoteErrors[group.id]}</p>}
+                        <div className="mt-2 border-t border-slate-200 pt-2 font-bold">Total à payer : <strong>{payQuotes[group.id] ? (payQuotes[group.id].totalToPayCurrency === 'XAF' ? currency(payQuotes[group.id].totalToPay) : new Intl.NumberFormat(undefined, { style: 'currency', currency: payQuotes[group.id].totalToPayCurrency, maximumFractionDigits: 0 }).format(payQuotes[group.id].totalToPay)) : payQuoteLoading[group.id] ? 'Calcul…' : 'Sélectionne ton moyen de paiement'}</strong></div>
+                      </div>
+                      <PaymentMethodFields user={user} value={form.paymentSelection || { countryCode: 'CM', currency: 'XAF', operator: 'MTN Mobile Money', operatorCode: 'mtn', phone: '' }} onChange={(value) => { setPayField(group.id, 'paymentSelection', value); requestPayQuote(group, { ...form, paymentSelection: value }); }} amountXAF={payQuotes[group.id]?.totalToPayXAF || Number(form.amount || cycle.myRemaining) + cycle.lateFeeDue} disabled={busy === 'pay-' + group.id} />
+                      <Button className="w-full" onClick={() => payContribution(group)} disabled={busy === 'pay-' + group.id || payQuoteLoading[group.id] || !payQuotes[group.id]}><Wallet size={15}/>{busy === 'pay-' + group.id ? 'Préparation…' : 'Effectuer le versement'}</Button>
                     </div>
                   </div>}
 
@@ -1363,7 +1395,7 @@ export default function CotisationsPage() {
 
       <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
         <p className="font-bold text-slate-800">Comment fonctionne la tontine ?</p>
-        <p className="mt-1">Le chef choisit le nombre de participants, définit la position de chacun et lance le groupe lorsque tous les membres prévus ont rejoint. Il fixe aussi le jour d’échéance mensuel, le délai de grâce et une éventuelle majoration fixe ou en pourcentage. Les membres peuvent cotiser en plusieurs fois depuis Pata. Les frais de 5 % sont appliqués à chaque versement ; une majoration de retard éventuelle est ajoutée au pot du bénéficiaire. L’ordre est verrouillé après le lancement. Le retrait reste soumis à la validation administrative et à la confirmation du prestataire.</p>
+        <p className="mt-1">Le chef choisit le nombre de participants, définit la position de chacun et lance le groupe lorsque tous les membres prévus ont rejoint. Il fixe aussi le jour d’échéance mensuel, le délai de grâce et une éventuelle majoration fixe ou en pourcentage. Les membres peuvent cotiser en plusieurs fois depuis Pata. La commission Pata de 2 %, les frais du réseau et la réserve de retrait sont calculés et ajoutés au paiement avant sa validation ; une majoration de retard éventuelle est ajoutée au pot du bénéficiaire. L’ordre est verrouillé après le lancement. Le retrait reste soumis à la validation administrative et à la confirmation du prestataire.</p>
       </section>
     </div>
   );
