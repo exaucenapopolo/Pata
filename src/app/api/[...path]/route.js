@@ -9625,11 +9625,70 @@ async function handleAdminRejectWithdrawal(request) {
   } catch (error) { return errorResponse(error.message || 'Impossible de refuser la demande.', 400); }
 }
 
+async function notifyWithdrawalStatus(data, status, extraBody = '') {
+  const target = data.withdrawalType === 'cotisation' ? '/cotisations' : data.withdrawalType === 'referral' ? '/settings' : '/goals';
+  const copy = {
+    approved: ['Retrait approuvé', 'L’administration a approuvé ta demande. Le transfert est en cours de traitement.'],
+    manual: ['Retrait approuvé', 'L’administration a approuvé ta demande. Le transfert sera effectué manuellement par l’équipe Pata.'],
+    paid: ['Retrait envoyé', 'Le transfert de ton retrait a été confirmé.'],
+    failed: ['Retrait non effectué', 'Le transfert n’a pas abouti. Consulte ton historique ou contacte l’assistance.'],
+  }[status];
+  if (!copy) return;
+  await adminDb.collection('users').doc(data.userId).collection('notifications').doc('withdrawal-' + data.requestId).set({
+    title: copy[0], body: copy[1] + (extraBody ? ' ' + extraBody : ''), target,
+    read: false, readAt: null, createdAt: FieldValue.serverTimestamp(),
+  }, { merge: true }).catch(() => {});
+}
+
+async function finalizeWithdrawalPaid(requestRef, data, updates = {}) {
+  const finalData = await adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(requestRef);
+    if (!snapshot.exists) throw new Error('Demande de retrait introuvable.');
+    const current = snapshot.data() || {};
+    if (current.status === 'PAID') return { ...current, requestId: requestRef.id, duplicate: true };
+    if (['FAILED', 'REJECTED'].includes(current.status)) throw new Error('Cette demande est déjà clôturée.');
+    transaction.update(requestRef, {
+      ...updates,
+      status: 'PAID', paidAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { ...current, ...updates, requestId: requestRef.id, status: 'PAID' };
+  });
+  if (!finalData.duplicate) {
+    if (finalData.withdrawalType === 'cotisation') await restoreCotisationCycle(finalData, 'PAID');
+    else if (finalData.withdrawalType === 'referral') await settleReferralWithdrawal(finalData, 'PAID');
+    else await unlockGoalAfterPayout(finalData.userId, finalData.goalId, 'PAID', requestRef.id);
+    await notifyWithdrawalStatus(finalData, 'paid');
+    await cotisationSendWithdrawalEmail(finalData, 'paid');
+  }
+  return finalData;
+}
+
+async function markWithdrawalPayoutFailed(requestRef, data, reason) {
+  const finalData = await adminDb.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(requestRef);
+    if (!snapshot.exists) return null;
+    const current = snapshot.data() || {};
+    if (['PAID', 'FAILED', 'REJECTED'].includes(current.status)) return null;
+    transaction.update(requestRef, {
+      status: 'FAILED', providerMessage: String(reason || 'Le retrait a échoué.').slice(0, 350),
+      failedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { ...current, requestId: requestRef.id };
+  });
+  if (!finalData) return;
+  if (finalData.withdrawalType === 'cotisation') await restoreCotisationCycle(finalData, 'FAILED');
+  else if (finalData.withdrawalType === 'referral') await settleReferralWithdrawal(finalData, 'FAILED');
+  else await unlockGoalAfterPayout(finalData.userId, finalData.goalId, 'FAILED', requestRef.id);
+  await notifyWithdrawalStatus(finalData, 'failed');
+  await cotisationSendWithdrawalEmail(finalData, 'failed');
+}
+
 async function handleAdminApproveWithdrawal(request) {
   let requestRef = null;
   let requestData = null;
   try {
-    await requireAdmin(request);
+    const admin = await requireAdmin(request);
     const body = await request.json();
     const requestId = String(body.requestId || '').slice(0, 150);
     if (!requestId || requestId.includes('/')) return errorResponse('Demande invalide.', 400);
@@ -9637,83 +9696,94 @@ async function handleAdminApproveWithdrawal(request) {
     requestData = await adminDb.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(requestRef);
       if (!snapshot.exists) throw new Error('Demande introuvable.');
-      const data = snapshot.data();
+      const data = snapshot.data() || {};
       if (data.status !== 'PENDING_REVIEW') throw new Error('Cette demande a déjà été traitée.');
-      transaction.update(requestRef, { status: 'SENDING', reviewedAt: FieldValue.serverTimestamp() });
-      return data;
+      transaction.update(requestRef, {
+        status: 'SENDING', reviewedAt: FieldValue.serverTimestamp(),
+        approvedBy: admin.uid || admin.email || 'admin',
+      });
+      return { ...data, requestId };
     });
 
-    const apiUser = process.env.FAPSHI_PAYOUT_API_USER;
-    const apiKey = process.env.FAPSHI_PAYOUT_SECRET_KEY;
-    if (!apiUser || !apiKey) {
-      await requestRef.update({ status: 'PENDING_REVIEW', adminNote: 'Le service de paiement des retraits n’est pas configuré.' });
-      return errorResponse('Le service de retrait n’est pas encore disponible. Contacte l’assistance pour plus d’informations.', 503);
+    const payoutProvider = String(requestData.payoutProvider || getPaymentProviderForCountry(requestData.countryCode || 'CM')).toUpperCase();
+    if (payoutProvider !== 'SASPAY') {
+      const manualData = {
+        payoutMode: 'MANUAL', status: 'APPROVED_MANUAL',
+        providerMessage: payoutProvider === 'FAPSHI'
+          ? 'Approuvé. L’équipe doit effectuer le transfert manuellement via son système de paiement.'
+          : 'Approuvé. L’équipe doit effectuer le transfert manuellement via son système de paiement.',
+        approvedAt: FieldValue.serverTimestamp(),
+      };
+      await requestRef.update(manualData);
+      const result = { ...requestData, ...manualData };
+      await notifyWithdrawalStatus(result, 'manual');
+      await cotisationSendWithdrawalEmail(result, 'approved');
+      return NextResponse.json({ success: true, status: 'APPROVED_MANUAL', payoutMode: 'MANUAL' });
     }
-    const baseUrl = String(process.env.FAPSHI_PAYOUT_BASE_URL || 'https://sandbox.fapshi.com').replace(/\/$/, '');
-    if (!['https://sandbox.fapshi.com', 'https://live.fapshi.com'].includes(baseUrl)) {
-      await requestRef.update({ status: 'PENDING_REVIEW', adminNote: 'Adresse du service de retrait invalide.' });
-      return errorResponse('Configuration du service de retrait invalide.', 503);
-    }
-    const payload = {
-      amount: Math.floor(Number(requestData.amount) || 0),
-      phone: requestData.phone,
-      medium: requestData.medium,
-      name: requestData.displayName || 'Client Pata',
-      email: requestData.email || undefined,
-      userId: requestData.userId,
-      externalId: requestRef.id,
-      message: `Retrait Pata — ${requestData.goalName || 'épargne'}`,
-    };
-    if (!Number.isInteger(payload.amount) || payload.amount < 100 || payload.amount > 500000) throw new Error('Le montant du retrait doit être compris entre 100 et 500 000 FCFA pour une seule opération.');
-    const response = await fetch(`${baseUrl}/payout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', apiuser: apiUser, apikey: apiKey },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(20000),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const providerMessage = String(result.message || 'Le prestataire n’a pas confirmé le retrait.').slice(0, 300);
-      if (response.status >= 500 || response.status === 408 || response.status === 429) {
-        await requestRef.update({ status: 'RECONCILIATION_REQUIRED', providerMessage: `Réponse incertaine du prestataire (${response.status}). Vérification manuelle requise avant tout nouvel essai.` });
-        return errorResponse('La réponse du prestataire est incertaine. Vérifie le statut de cette demande auprès du support avant toute nouvelle tentative.', 502);
-      }
-      await requestRef.update({ status: 'FAILED', providerMessage, failedAt: FieldValue.serverTimestamp() });
-      if (requestData.withdrawalType === 'cotisation') await restoreCotisationCycle({ ...requestData, requestId: requestRef.id }, 'FAILED');
-      else if (requestData.withdrawalType === 'referral') await settleReferralWithdrawal({ ...requestData, requestId: requestRef.id }, 'FAILED');
-      else await unlockGoalAfterPayout(requestData.userId, requestData.goalId, 'FAILED', requestRef.id);
-      await adminDb.collection('users').doc(requestData.userId).collection('notifications').doc(`withdrawal-${requestRef.id}`).set({ title: 'Retrait non effectué', body: 'Le prestataire n’a pas pu effectuer ce retrait. Consulte ton historique ou contacte le support.', target: requestData.withdrawalType === 'cotisation' ? '/cotisations' : requestData.withdrawalType === 'referral' ? '/settings' : '/goals', createdAt: FieldValue.serverTimestamp() }).catch(() => {});
-      await cotisationSendWithdrawalEmail({ ...requestData, requestId: requestRef.id }, 'failed');
-      return errorResponse(providerMessage, 502);
-    }
-    if (!result.transId) {
-      await requestRef.update({ status: 'RECONCILIATION_REQUIRED', providerMessage: 'Le prestataire a répondu sans identifiant de paiement. Vérification manuelle requise.' });
-      return errorResponse('Le prestataire a répondu de manière inattendue. Contacte le support avant toute nouvelle action.', 502);
-    }
-    const finalStatus = await adminDb.runTransaction(async (transaction) => {
-      const freshRequest = await transaction.get(requestRef);
-      if (!freshRequest.exists) throw new Error('La demande de retrait est introuvable.');
-      const status = freshRequest.data().status;
-      if (status === 'PAID' || status === 'FAILED' || status === 'REJECTED') return status;
-      transaction.update(requestRef, {
-        status: 'PROCESSING', fapshiTransId: result.transId,
-        providerMessage: result.message || 'Demande transmise au prestataire.',
-        providerDateInitiated: result.dateInitiated || null,
-        submittedAt: FieldValue.serverTimestamp(),
+
+    const destination = requestData.payoutDestination || {};
+    const countryCode = String(destination.countryCode || requestData.countryCode || '').toUpperCase();
+    const currency = String(destination.currency || requestData.currency || '').toUpperCase();
+    const networkCode = String(destination.operatorCode || requestData.operatorCode || '').toLowerCase();
+    const phone = String(destination.phone || requestData.phone || '');
+    if (!countryCode || !currency || !networkCode || !phone) {
+      await requestRef.update({
+        status: 'PAYOUT_CONFIGURATION_REQUIRED',
+        providerMessage: 'Les coordonnées internationales de retrait sont incomplètes.',
       });
-      return 'PROCESSING';
-    });
-    if (finalStatus === 'PROCESSING') {
-      if (requestData.withdrawalType === 'cotisation') await restoreCotisationCycle({ ...requestData, requestId: requestRef.id }, 'PROCESSING');
-      await cotisationSendWithdrawalEmail({ ...requestData, requestId: requestRef.id }, 'approved');
+      return errorResponse('Les coordonnées SasPay du bénéficiaire sont incomplètes.', 422);
     }
-    return NextResponse.json({ success: true, status: finalStatus, transId: result.transId });
+    const payoutAmount = Number(requestData.payoutRequestAmountLocal || requestData.amount);
+    if (!Number.isFinite(payoutAmount) || payoutAmount < 1) throw new Error('Montant de décaissement invalide.');
+    const payload = {
+      amount: formatSasPayMoney(payoutAmount),
+      currency, country: countryCode,
+      customer: { phone: getSasPayPhone(phone, countryCode) },
+      method: networkCode,
+      recipient: { msisdn: getSasPayRecipientMsisdn(phone, countryCode) },
+      description: String('Retrait Pata · ' + (requestData.goalName || 'Épargne')).slice(0, 120),
+    };
+    const providerResponse = await callSasPayApi('/payouts/initialize/', {
+      method: 'POST', body: payload, idempotencyKey: 'pata-withdrawal-' + requestId,
+    });
+    const providerData = unwrapSasPayPayload(providerResponse.data) || {};
+    if (!providerResponse.ok || !providerData.id) {
+      const code = String(providerData.code || '').toLowerCase();
+      const message = String(providerData.message || 'SasPay n’a pas accepté le décaissement.').slice(0, 350);
+      if (code === 'ip_not_whitelisted') {
+        await requestRef.update({
+          status: 'PAYOUT_CONFIGURATION_REQUIRED',
+          providerMessage: 'L’adresse IP du serveur Pata doit être autorisée dans le tableau de bord SasPay avant les décaissements.',
+        });
+        return errorResponse('SasPay refuse le décaissement : l’adresse IP du serveur Pata doit être ajoutée à la liste blanche du marchand.', 503);
+      }
+      if (providerResponse.status >= 500 || providerResponse.status === 408 || providerResponse.status === 429) {
+        await requestRef.update({
+          status: 'RECONCILIATION_REQUIRED',
+          payoutIdempotencyKey: 'pata-withdrawal-' + requestId,
+          providerMessage: 'Réponse incertaine de SasPay. Ne relance pas le décaissement ; vérifie cette référence avec SasPay.',
+        });
+        return errorResponse('La réponse SasPay est incertaine. La demande est bloquée pour rapprochement afin d’éviter un double transfert.', 502);
+      }
+      await markWithdrawalPayoutFailed(requestRef, requestData, message);
+      return errorResponse(message, 502);
+    }
+    await requestRef.update({
+      status: 'PROCESSING', payoutMode: 'SASPAY_API',
+      saspayPayoutId: String(providerData.id),
+      payoutIdempotencyKey: 'pata-withdrawal-' + requestId,
+      providerMessage: String(providerData.message || 'Décaissement transmis à SasPay.').slice(0, 350),
+      submittedAt: FieldValue.serverTimestamp(), payoutResponse: JSON.stringify(providerData).slice(0, 1500),
+    });
+    const result = { ...requestData, status: 'PROCESSING', requestId };
+    await notifyWithdrawalStatus(result, 'approved');
+    await cotisationSendWithdrawalEmail(result, 'approved');
+    return NextResponse.json({ success: true, status: 'PROCESSING', payoutId: String(providerData.id) });
   } catch (error) {
     if (requestRef && requestData) {
-      // En cas de timeout réseau, ne pas écraser un webhook qui aurait déjà confirmé le paiement.
       await adminDb.runTransaction(async (transaction) => {
-        const freshRequest = await transaction.get(requestRef);
-        if (!freshRequest.exists || ['PAID', 'FAILED', 'REJECTED'].includes(freshRequest.data().status)) return;
+        const fresh = await transaction.get(requestRef);
+        if (!fresh.exists || ['PAID', 'FAILED', 'REJECTED', 'APPROVED_MANUAL', 'PROCESSING', 'PAYOUT_CONFIGURATION_REQUIRED', 'RECONCILIATION_REQUIRED'].includes(fresh.data()?.status)) return;
         transaction.update(requestRef, {
           status: 'RECONCILIATION_REQUIRED',
           providerMessage: 'Réponse incertaine. Vérification manuelle requise avant tout nouvel essai.',
@@ -9721,6 +9791,67 @@ async function handleAdminApproveWithdrawal(request) {
       }).catch(() => {});
     }
     return errorResponse(error.message || 'Impossible de transmettre le retrait.', 502);
+  }
+}
+
+async function handleAdminManualWithdrawalComplete(request) {
+  try {
+    const admin = await requireAdmin(request);
+    const body = await request.json().catch(() => ({}));
+    const requestId = String(body.requestId || '').trim().slice(0, 150);
+    const manualReference = String(body.manualReference || '').trim().slice(0, 120);
+    const adminNote = String(body.note || '').trim().slice(0, 300);
+    if (!requestId || requestId.includes('/') || manualReference.length < 4) {
+      return errorResponse('Saisis une référence réelle du transfert externe avant de confirmer.', 400);
+    }
+    const requestRef = adminDb.collection('withdrawalRequests').doc(requestId);
+    const snapshot = await requestRef.get();
+    if (!snapshot.exists) return errorResponse('Demande introuvable.', 404);
+    const current = snapshot.data() || {};
+    if (current.status !== 'APPROVED_MANUAL' || current.payoutMode !== 'MANUAL') {
+      return errorResponse('Seul un retrait approuvé en attente de transfert manuel peut être confirmé.', 409);
+    }
+    const result = await finalizeWithdrawalPaid(requestRef, { ...current, requestId }, {
+      manualTransferReference: manualReference,
+      manualTransferNote: adminNote,
+      manualTransferredBy: admin.uid || admin.email || 'admin',
+      manualTransferredAt: FieldValue.serverTimestamp(),
+    });
+    return NextResponse.json({ success: true, status: result.status });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de confirmer le transfert manuel.', 400);
+  }
+}
+
+async function handleAdminSasPayWithdrawalRefresh(request) {
+  try {
+    await requireAdmin(request);
+    const body = await request.json().catch(() => ({}));
+    const requestId = String(body.requestId || '').trim().slice(0, 150);
+    if (!requestId || requestId.includes('/')) return errorResponse('Demande invalide.', 400);
+    const requestRef = adminDb.collection('withdrawalRequests').doc(requestId);
+    const snapshot = await requestRef.get();
+    if (!snapshot.exists) return errorResponse('Demande introuvable.', 404);
+    const data = snapshot.data() || {};
+    if (data.payoutProvider !== 'SASPAY' || !data.saspayPayoutId) return errorResponse('Aucun décaissement SasPay à vérifier.', 409);
+    if (['PAID', 'FAILED', 'REJECTED'].includes(data.status)) return NextResponse.json({ success: true, status: data.status });
+    const checked = await callSasPayApi('/payouts/' + encodeURIComponent(data.saspayPayoutId) + '/verify/');
+    if (!checked.ok) return errorResponse(checked.data?.message || 'Impossible de vérifier le retrait SasPay.', 502);
+    const result = unwrapSasPayPayload(checked.data) || {};
+    const status = normalizeSasPayStatus(result.status);
+    if (status === 'CONFIRMED') {
+      const completed = await finalizeWithdrawalPaid(requestRef, { ...data, requestId }, {
+        payoutProviderStatus: result.status, payoutProviderResponse: JSON.stringify(result).slice(0, 1500),
+      });
+      return NextResponse.json({ success: true, status: completed.status });
+    }
+    if (status === 'FAILED') {
+      await markWithdrawalPayoutFailed(requestRef, { ...data, requestId }, result.message || 'SasPay a refusé le décaissement.');
+      return NextResponse.json({ success: true, status: 'FAILED' });
+    }
+    return NextResponse.json({ success: true, status: 'PROCESSING' });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de vérifier le décaissement SasPay.', 502);
   }
 }
 
