@@ -41,7 +41,7 @@ function localCurrency(value, currency) {
   }
 }
 
-export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disabled = false, title = 'Pays et moyen de paiement' }) {
+export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disabled = false, title = 'Pays et moyen de paiement', mode = 'payin' }) {
   const [catalog, setCatalog] = useState(catalogCache && catalogOwner === (user?.uid || 'public') ? catalogCache : null);
   const [loading, setLoading] = useState(!catalog);
   const [error, setError] = useState('');
@@ -153,17 +153,27 @@ export function PaymentMethodFields({ user, amountXAF = 0, value, onChange, disa
               className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-400 disabled:opacity-60"
             />
           </label>
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <div>
-              <p className="text-[10px] text-slate-500">Devise du pays</p>
-              <p className="text-xs font-bold text-slate-800">{selection.currency || '—'}</p>
+          {mode === 'payout' ? (
+            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <p className="text-[10px] text-slate-500">Réception des fonds</p>
+              <p className="text-xs font-bold text-slate-800">{selection.currency || '—'} · {selection.operator || 'Réseau non sélectionné'}</p>
+              <p className="mt-1 text-[10px] leading-4 text-slate-500">Les frais de retrait de ce réseau seront calculés et provisionnés avant les versements.</p>
             </div>
-            <div className="text-right">
-              <p className="text-[10px] text-slate-500">Estimation du total à payer</p>
-              <p className="text-sm font-extrabold text-slate-900">{rate > 0 ? localCurrency(localAmount, selection.currency) : 'Taux indisponible'}</p>
-            </div>
-          </div>
-          <p className="text-[10px] leading-4 text-slate-400">L’estimation est indicative. Le serveur recalcule le montant avec le taux de change en vigueur au moment du paiement.</p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                <div>
+                  <p className="text-[10px] text-slate-500">Devise du pays</p>
+                  <p className="text-xs font-bold text-slate-800">{selection.currency || '—'}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] text-slate-500">Estimation du total à payer</p>
+                  <p className="text-sm font-extrabold text-slate-900">{rate > 0 ? localCurrency(localAmount, selection.currency) : 'Taux indisponible'}</p>
+                </div>
+              </div>
+              <p className="text-[10px] leading-4 text-slate-400">L’estimation est indicative. Le serveur recalcule le montant avec le taux de change en vigueur au moment du paiement.</p>
+            </>
+          )}
         </>
       )}
     </section>
