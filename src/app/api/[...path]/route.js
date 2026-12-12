@@ -7,6 +7,7 @@ import { isNotificationUnread } from '@/lib/notifications/notificationState.mjs'
 import { getNextAdminPremiumUntil, validateAdminPremiumAmount } from '@/lib/adminPremiumPolicy.mjs';
 import { calculatePremiumPricing } from '@/lib/premiumPricing.mjs';
 import { calculateLocalPaymentAmount, calculateServiceFee } from '@/lib/payments/ashtechPricing.mjs';
+import { callSasPayApi, formatSasPayMoney, normalizeSasPayStatus, quoteSasPayPayin, quoteSasPayPayout, resolvePataPaymentProvider, roundSasPayMoney, sasPayRows, selectSasPayRate, unwrapSasPayPayload, verifySasPayWebhookSignature } from '@/lib/payments/saspay.mjs';
 import { completeWithGroq } from '@/lib/ai/groqClient';
 import { normalizeWebPushSubscription, webPushSubscriptionId, sendPataWebPush, isExpiredWebPushError } from '@/lib/notifications/webPush.mjs';
 import { dispatchPushNotification } from '@/lib/notifications/dispatcher.mjs';
@@ -1198,6 +1199,333 @@ async function loadCurrentXafRates() {
     await cacheRef.set({ ...result, updatedAtMs: Date.now(), savedAt: FieldValue.serverTimestamp() }, { merge: true });
   } catch (error) { console.warn('[PATA PAYMENT FX SAVE]', error?.message || error); }
   return result;
+}
+
+const SASPAY_CATALOG_CACHE_MS = 5 * 60 * 1000;
+const SASPAY_COUNTRY_DIAL_CODES = {
+  BJ:'229', BF:'226', CI:'225', CM:'237', CF:'236', CG:'242', CD:'243', GA:'241',
+  GH:'233', GN:'224', GW:'245', KE:'254', ML:'223', NE:'227', NG:'234', RW:'250',
+  SN:'221', TD:'235', TG:'228', UG:'256', TZ:'255', GM:'220', LR:'231', SL:'232',
+};
+
+function getSasPayPhone(phone, countryCode) {
+  const raw = String(phone || '').trim().replace(/[\s().-]/g, '');
+  const dialCode = SASPAY_COUNTRY_DIAL_CODES[String(countryCode || '').toUpperCase()] || '';
+  if (!raw || !dialCode) throw new Error('Numéro ou pays de paiement invalide.');
+  if (raw.startsWith('+')) return raw;
+  if (raw.startsWith(dialCode)) return '+' + raw;
+  return '+' + dialCode + raw.replace(/^0+/, '');
+}
+
+function getSasPayRecipientMsisdn(phone, countryCode) {
+  const international = getSasPayPhone(phone, countryCode).replace(/^\+/, '');
+  const dialCode = SASPAY_COUNTRY_DIAL_CODES[String(countryCode || '').toUpperCase()] || '';
+  return international.startsWith(dialCode) ? international.slice(dialCode.length) : international;
+}
+
+function getPaymentProviderForCountry(countryCode) {
+  return resolvePataPaymentProvider(countryCode);
+}
+
+async function loadSasPayMerchantCatalog(force = false) {
+  const cacheRef = adminDb.collection('platformSettings').doc('saspayMerchantCatalog');
+  if (!force) {
+    const cached = await cacheRef.get().catch(() => null);
+    const data = cached?.exists ? cached.data() || {} : {};
+    if (Array.isArray(data.countries) && Array.isArray(data.rates)
+      && Date.now() - Number(data.updatedAtMs || 0) < SASPAY_CATALOG_CACHE_MS) return data;
+  }
+  if (!String(process.env.SAAS_PAY_API || process.env.SASPAY_API_KEY || '').trim()) {
+    return { countries: [], rates: [], updatedAtMs: Date.now() };
+  }
+  const [countryResponse, networkResponse, rateResponse] = await Promise.all([
+    callSasPayApi('/countries/'),
+    callSasPayApi('/networks/'),
+    callSasPayApi('/pricing/my-rates/'),
+  ]);
+  for (const response of [countryResponse, networkResponse, rateResponse]) {
+    if (!response.ok) throw new Error(response.data?.message || 'Le catalogue de paiement SasPay est indisponible.');
+  }
+  const rawCountries = sasPayRows(countryResponse.data);
+  const rawNetworks = sasPayRows(networkResponse.data);
+  const rates = sasPayRows(rateResponse.data);
+  const countryById = new Map(rawCountries.map((country) => [String(country.id), country]));
+  const countryNetworkMap = new Map();
+  for (const network of rawNetworks) {
+    if (network?.is_active === false) continue;
+    const country = countryById.get(String(network.country));
+    if (!country) continue;
+    const code = String(country.iso_code || '').toUpperCase();
+    const networkCode = String(network.code || '').toLowerCase();
+    const rate = selectSasPayRate(rates, code, networkCode);
+    if (!rate?.payin?.available) continue;
+    if (!countryNetworkMap.has(code)) countryNetworkMap.set(code, { country, operators: [], operatorCodes: {} });
+    const item = countryNetworkMap.get(code);
+    item.operators.push(String(network.name || rate.network_name || networkCode));
+    item.operatorCodes[String(network.name || rate.network_name || networkCode)] = networkCode;
+  }
+  const countries = [...countryNetworkMap.values()].map(({ country, operators, operatorCodes }) => ({
+    code: String(country.iso_code).toUpperCase(),
+    name: String(country.name || country.iso_code),
+    currency: String(country.default_currency || '').toUpperCase(),
+    operators: [...new Set(operators)],
+    operatorCodes,
+    provider: 'SASPAY',
+  })).filter((item) => /^[A-Z]{2}$/.test(item.code) && /^[A-Z]{3}$/.test(item.currency) && item.operators.length);
+  const result = { countries, rates, updatedAtMs: Date.now() };
+  await cacheRef.set({ ...result, updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch((error) =>
+    console.warn('[PATA SASPAY CATALOG CACHE]', error?.message || error));
+  return result;
+}
+
+async function getSasPayRate(countryCode, networkCode, refresh = false) {
+  const catalog = await loadSasPayMerchantCatalog(refresh);
+  const rate = selectSasPayRate(catalog.rates, countryCode, networkCode);
+  if (!rate) throw new Error('Le tarif de ce réseau n’est pas disponible sur ton compte marchand.');
+  return rate;
+}
+
+function getAshtechPaymentFeeRates(countryCode) {
+  const rates = {
+    BJ: { payin: 4, payout: 4 },
+    BF: { payin: 5, payout: 4 },
+    CF: { payin: 5.5, payout: 4 },
+    CG: { payin: 6, payout: 5 },
+    CI: { payin: 4.5, payout: 3.9 },
+    GA: { payin: 4.5, payout: 4 },
+    GW: { payin: 5, payout: 5 },
+    ML: { payin: 5, payout: 3.5 },
+    NE: { payin: 5.5, payout: 3.5 },
+    CD: { payin: 5, payout: 5 },
+    SN: { payin: 3.5, payout: 3.5 },
+    TG: { payin: 5, payout: 5 },
+    TD: { payin: 6.5, payout: null },
+  };
+  return rates[String(countryCode || '').toUpperCase()] || null;
+}
+
+function getPataPayoutProviderFeeXaf(countryCode, amountXAF) {
+  const provider = getPaymentProviderForCountry(countryCode);
+  if (provider === 'FAPSHI') return 0;
+  if (provider === 'ASHTECH') {
+    const entry = getAshtechPaymentFeeRates(countryCode);
+    if (!entry || !Number.isFinite(Number(entry.payout))) throw new Error('Le tarif de retrait de ce pays n’est pas disponible.');
+    return Math.round(Number(amountXAF) * Number(entry.payout) / 100);
+  }
+  throw new Error('Le tarif de retrait SasPay doit être calculé à partir du réseau du bénéficiaire.');
+}
+
+async function calculateSasPayPayoutQuote(amountXAF, destination) {
+  const countryCode = String(destination?.countryCode || '').toUpperCase();
+  const currency = String(destination?.currency || '').toUpperCase();
+  const networkCode = String(destination?.operatorCode || destination?.networkCode || '').toLowerCase();
+  const rateXafToLocal = Number((await loadCurrentXafRates()).rates?.[currency] || 0);
+  if (!/^[A-Z]{2}$/.test(countryCode) || !/^[A-Z]{3}$/.test(currency) || !networkCode
+    || !Number.isFinite(rateXafToLocal) || rateXafToLocal <= 0) {
+    throw new Error('Définis un pays, un réseau et un numéro de retrait valides.');
+  }
+  const pricing = await getSasPayRate(countryCode, networkCode);
+  if (!pricing.payout?.available) throw new Error('Ce réseau ne permet pas de recevoir des retraits.');
+  const targetLocal = calculateLocalPaymentAmount(Math.round(Number(amountXAF)), rateXafToLocal);
+  const quote = quoteSasPayPayout(targetLocal, pricing.payout);
+  return {
+    provider: 'SASPAY', countryCode, currency, networkCode,
+    targetAmountXAF: Math.round(Number(amountXAF)),
+    targetAmountLocal: targetLocal,
+    requestAmountLocal: quote.requestAmount,
+    providerFeeLocal: quote.providerFee,
+    merchantDebitLocal: quote.merchantDebit,
+    providerFeeXAF: Math.ceil(quote.reserveAmount / rateXafToLocal),
+    rateXafToLocal,
+    feeChargeMode: quote.mode,
+  };
+}
+
+async function createSasPayPayment(request, options) {
+  const { uid, kind, amountXAF, countryCode, currency, operator, operatorCode, phone, details = {}, onPrepared } = options || {};
+  const requestedNetXAF = Math.round(Number(amountXAF));
+  const selectedCountry = String(countryCode || '').toUpperCase();
+  const selectedCurrency = String(currency || '').toUpperCase();
+  const selectedNetwork = String(operatorCode || '').toLowerCase();
+  if (!uid || !['wallet', 'goal', 'cotisation'].includes(kind) || !Number.isSafeInteger(requestedNetXAF) || requestedNetXAF < 1) {
+    throw new Error('Les informations du paiement SasPay sont invalides.');
+  }
+  const catalog = await loadSasPayMerchantCatalog();
+  const country = catalog.countries.find((item) => item.code === selectedCountry && item.currency === selectedCurrency);
+  if (!country || !country.operatorCodes || !Object.values(country.operatorCodes).includes(selectedNetwork)) {
+    throw new Error('Le pays ou le réseau sélectionné n’est plus disponible.');
+  }
+  const payinRate = selectSasPayRate(catalog.rates, selectedCountry, selectedNetwork);
+  if (!payinRate?.payin?.available) throw new Error('Ce réseau ne permet pas les encaissements.');
+  const fx = await loadCurrentXafRates();
+  const xafToLocal = Number(fx.rates?.[selectedCurrency] || 0);
+  if (!Number.isFinite(xafToLocal) || xafToLocal <= 0) throw new Error('Le taux de conversion de ce pays est indisponible.');
+  const targetLocal = calculateLocalPaymentAmount(requestedNetXAF, xafToLocal);
+  const quote = quoteSasPayPayin(targetLocal, payinRate.payin);
+  const userSnap = await adminDb.collection('users').doc(uid).get();
+  const user = userSnap.exists ? userSnap.data() || {} : {};
+  const reference = 'SPY-' + Date.now().toString(36).toUpperCase() + '-' + randomBytes(9).toString('hex').toUpperCase();
+  const localRef = adminDb.collection('saspayTransactions').doc(reference);
+  const initialRecord = {
+    reference, userId: uid, kind, ...details,
+    status: 'INITIATING', provider: 'SASPAY',
+    countryCode: selectedCountry, currency: selectedCurrency, networkCode: selectedNetwork,
+    networkName: payinRate.network_name || operator,
+    phone: String(phone || '').replace(/\D/g, ''),
+    amountXAF: requestedNetXAF, requestedAmountLocal: quote.requestAmount,
+    chargedAmountLocal: quote.chargedAmount, expectedNetAmountLocal: quote.receivedAmount,
+    providerPayinFeeLocal: quote.providerFee, pataAmountXAF: Number(details.pataFeeXAF) || 0,
+    rateXafToLocal: xafToLocal, feeChargeMode: quote.mode,
+    createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+  };
+  await localRef.create(initialRecord);
+  try {
+    if (typeof onPrepared === 'function') await onPrepared(reference, initialRecord);
+    const body = {
+      amount: formatSasPayMoney(quote.requestAmount),
+      currency: selectedCurrency,
+      country: selectedCountry,
+      description: String(details.description || (kind === 'wallet' ? 'Recharge portefeuille Pata' : kind === 'goal' ? 'Versement vers une épargne Pata' : 'Cotisation Pata')).slice(0, 120),
+      customer: {
+        email: String(user.email || uid + '@pata.local'),
+        first_name: String(user.displayName || 'Client').trim().split(/\s+/)[0].slice(0, 50),
+        last_name: String(user.displayName || '').trim().split(/\s+/).slice(1).join(' ').slice(0, 50),
+        phone: getSasPayPhone(phone, selectedCountry),
+      },
+      network: selectedNetwork,
+    };
+    const providerResponse = await callSasPayApi('/payments/softpay/', {
+      method: 'POST', body, idempotencyKey: reference,
+    });
+    const data = unwrapSasPayPayload(providerResponse.data) || {};
+    if (!providerResponse.ok || !data.id) {
+      await localRef.set({ status: providerResponse.status >= 500 || providerResponse.status === 429 ? 'PENDING' : 'FAILED',
+        providerMessage: String(data.message || 'Le prestataire n’a pas accepté le paiement.').slice(0, 350),
+        providerCode: String(data.code || '').slice(0, 80), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      if (providerResponse.status >= 500 || providerResponse.status === 429) {
+        return { success: true, reference, status: 'PENDING', amountXAF: requestedNetXAF, grossAmount: quote.chargedAmount, currency: selectedCurrency, checkoutUrl: null };
+      }
+      throw new Error(data.message || 'Le paiement n’a pas été accepté.');
+    }
+    const status = normalizeSasPayStatus(data.status);
+    await localRef.set({
+      status, providerTransactionId: String(data.id),
+      checkoutUrl: String(data.checkout_url || ''),
+      instructions: String(data.instructions || ''),
+      providerResponse: JSON.stringify(data).slice(0, 1800),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return {
+      success: true, reference, transId: reference, status,
+      amountXAF: requestedNetXAF, grossAmount: quote.chargedAmount,
+      providerFee: quote.providerFee, currency: selectedCurrency,
+      countryName: country.name, checkoutUrl: data.checkout_url || null,
+      instructions: data.instructions || null,
+    };
+  } catch (error) {
+    await localRef.set({ status: 'FAILED', providerMessage: String(error.message || 'Paiement non initialisé.').slice(0, 350), failedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function markSasPayPaymentFailed(reference, reason = 'Paiement refusé.') {
+  const localRef = adminDb.collection('saspayTransactions').doc(String(reference));
+  const snapshot = await localRef.get();
+  if (!snapshot.exists || ['CONFIRMED', 'FAILED'].includes(snapshot.data()?.status)) return;
+  const payment = snapshot.data() || {};
+  await localRef.set({ status: 'FAILED', providerMessage: String(reason).slice(0, 350), failedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  if (payment.kind === 'wallet') await adminDb.collection('deposits').doc(reference).set({ status: 'FAILED', failedAt: FieldValue.serverTimestamp() }, { merge: true });
+  if (payment.kind === 'goal') await adminDb.collection('goalDirectPayments').doc(reference).set({ status: 'FAILED', failedAt: FieldValue.serverTimestamp() }, { merge: true });
+  if (payment.kind === 'cotisation') await releaseCotisationPayment(reference, 'FAILED').catch(() => {});
+}
+
+async function applySasPayPayment(reference, providerData) {
+  const paymentRef = adminDb.collection('saspayTransactions').doc(String(reference));
+  const snapshot = await paymentRef.get();
+  if (!snapshot.exists) throw new Error('Paiement SasPay introuvable.');
+  const payment = snapshot.data() || {};
+  if (payment.status === 'CONFIRMED') return { status: 'CONFIRMED', duplicate: true };
+  if (payment.status === 'FAILED') return { status: 'FAILED' };
+  const status = normalizeSasPayStatus(providerData?.status);
+  if (status !== 'CONFIRMED') return { status };
+  const providerId = String(providerData?.id || providerData?.payment_id || payment.providerTransactionId || '');
+  if (!providerId || providerId !== String(payment.providerTransactionId || '')) throw new Error('Identifiant de paiement SasPay incohérent.');
+  const currency = String(providerData?.currency || payment.currency || '').toUpperCase();
+  if (currency && currency !== String(payment.currency || '').toUpperCase()) throw new Error('La devise confirmée ne correspond pas au paiement.');
+  const received = Number(providerData?.net_amount ?? providerData?.amount ?? payment.expectedNetAmountLocal);
+  if (Number.isFinite(received) && Math.round(received * 100) < Math.round(Number(payment.expectedNetAmountLocal || 0) * 100)) {
+    throw new Error('Le montant net confirmé est inférieur au montant attendu.');
+  }
+  if (payment.kind === 'wallet') {
+    const depositRef = adminDb.collection('deposits').doc(reference);
+    const userRef = adminDb.collection('users').doc(payment.userId);
+    await adminDb.runTransaction(async (transaction) => {
+      const [fresh, depositSnap, userSnap] = await Promise.all([
+        transaction.get(paymentRef), transaction.get(depositRef), transaction.get(userRef),
+      ]);
+      if (!fresh.exists || fresh.data()?.status === 'CONFIRMED') return;
+      if (!depositSnap.exists || !userSnap.exists || depositSnap.data()?.status !== 'PENDING') throw new Error('Recharge ou profil introuvable.');
+      transaction.update(userRef, { balance: (Number(userSnap.data()?.balance) || 0) + Number(depositSnap.data()?.amount || 0) });
+      transaction.update(depositRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
+      transaction.update(paymentRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp(), providerStatus: providerData.status, updatedAt: FieldValue.serverTimestamp() });
+    });
+  } else if (payment.kind === 'goal') {
+    const directRef = adminDb.collection('goalDirectPayments').doc(reference);
+    const goalRef = adminDb.collection('users').doc(payment.userId).collection('goals').doc(payment.goalId);
+    const depositRef = goalRef.collection('deposits').doc(reference);
+    await adminDb.runTransaction(async (transaction) => {
+      const [fresh, directSnap, goalSnap, depositSnap] = await Promise.all([
+        transaction.get(paymentRef), transaction.get(directRef), transaction.get(goalRef), transaction.get(depositRef),
+      ]);
+      if (!fresh.exists || fresh.data()?.status === 'CONFIRMED') return;
+      if (!directSnap.exists || directSnap.data()?.status !== 'PENDING' || !goalSnap.exists) throw new Error('Objectif ou paiement introuvable.');
+      if (!depositSnap.exists) transaction.create(depositRef, {
+        amount: Number(directSnap.data()?.amount || 0), date: getDoualaDateKey(),
+        source: 'mobile_money', paymentReference: reference, createdAt: FieldValue.serverTimestamp(),
+      });
+      transaction.update(directRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
+      transaction.update(paymentRef, { status: 'CONFIRMED', providerStatus: providerData.status, confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    });
+  } else if (payment.kind === 'cotisation') {
+    const confirmation = await confirmCotisationPayment(reference);
+    if (!confirmation?.confirmed) throw new Error('La cotisation confirmée par SasPay n’a pas pu être enregistrée.');
+    await paymentRef.set({ status: 'CONFIRMED', providerStatus: providerData.status, confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } else {
+    throw new Error('Type de paiement SasPay inconnu.');
+  }
+  return { status: 'CONFIRMED' };
+}
+
+async function handleSasPayPaymentWebhook(request) {
+  try {
+    const rawBody = await request.text();
+    const secret = String(process.env.SAAS_PAY_WEBHOOK_SECRET || '').trim();
+    const timestamp = request.headers.get('x-webhook-timestamp') || '';
+    const signature = request.headers.get('x-webhook-signature') || '';
+    if (!verifySasPayWebhookSignature({ rawBody, timestamp, signature, secret })) {
+      return NextResponse.json({ received: false }, { status: 401 });
+    }
+    const body = JSON.parse(rawBody);
+    const event = String(body.event || '').toLowerCase();
+    const data = body.data || {};
+    const providerId = String(data.id || '').trim();
+    if (!providerId) return NextResponse.json({ received: true, ignored: true });
+    const query = await adminDb.collection('saspayTransactions').where('providerTransactionId', '==', providerId).limit(1).get();
+    if (query.empty) return NextResponse.json({ received: true, ignored: true });
+    const paymentDoc = query.docs[0];
+    if (event === 'transaction.success') {
+      const checked = await callSasPayApi('/payments/' + encodeURIComponent(providerId) + '/verify/');
+      if (!checked.ok) return NextResponse.json({ received: true, deferred: true });
+      const verified = unwrapSasPayPayload(checked.data) || {};
+      await applySasPayPayment(paymentDoc.id, verified);
+    } else if (['transaction.failed', 'transaction.cancelled'].includes(event)) {
+      await markSasPayPaymentFailed(paymentDoc.id, data.message || 'Le paiement a échoué.');
+    }
+    return NextResponse.json({ received: true });
+  } catch (error) {
+    console.error('[PATA SASPAY PAYMENT WEBHOOK]', error?.message || error);
+    return NextResponse.json({ received: true });
+  }
 }
 
 async function handlePaymentCatalog(request) {
