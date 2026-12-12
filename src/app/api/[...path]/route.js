@@ -1548,13 +1548,8 @@ async function applySasPayPayment(reference, providerData) {
       });
       const currentGoal = goalSnap.data() || {};
       transaction.update(goalRef, {
-        payoutReserveXAF: Math.max((Number(currentGoal.payoutReserveXAF) || 0) + (Number(freshDirect.data()?.payoutReserveXAF) || 0), Number(freshDirect.data()?.payoutReserveTotalXAF) || 0),
-        ...((freshDirect.data()?.payoutDestination) ? { payoutDestination: freshDirect.data()?.payoutDestination } : {}),
-      });
-      const currentGoal = goalSnap.data() || {};
-      transaction.update(goalRef, {
-        payoutReserveXAF: Math.max((Number(currentGoal.payoutReserveXAF) || 0) + (Number(freshDirect.data()?.payoutReserveXAF) || 0), Number(freshDirect.data()?.payoutReserveTotalXAF) || 0),
-        ...((freshDirect.data()?.payoutDestination) ? { payoutDestination: freshDirect.data()?.payoutDestination } : {}),
+        payoutReserveXAF: Math.max((Number(currentGoal.payoutReserveXAF) || 0) + (Number(directSnap.data()?.payoutReserveXAF) || 0), Number(directSnap.data()?.payoutReserveTotalXAF) || 0),
+        ...(directSnap.data()?.payoutDestination ? { payoutDestination: directSnap.data()?.payoutDestination } : {}),
       });
       transaction.update(directRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
       transaction.update(paymentRef, { status: 'CONFIRMED', providerStatus: providerData.status, confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
@@ -1937,6 +1932,11 @@ async function applyAshtechPayment(reference, providerData) {
       if (!depositSnap.exists) transaction.create(depositRef, {
         amount: Number(freshDirect.data()?.amount || 0), date: getDoualaDateKey(),
         source: 'mobile_money', paymentReference: reference, createdAt: FieldValue.serverTimestamp(),
+      });
+      const currentGoal = goalSnap.data() || {};
+      transaction.update(goalRef, {
+        payoutReserveXAF: Math.max((Number(currentGoal.payoutReserveXAF) || 0) + (Number(freshDirect.data()?.payoutReserveXAF) || 0), Number(freshDirect.data()?.payoutReserveTotalXAF) || 0),
+        ...(freshDirect.data()?.payoutDestination ? { payoutDestination: freshDirect.data()?.payoutDestination } : {}),
       });
       transaction.update(directRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
       transaction.update(paymentRef, { status: 'CONFIRMED', providerTransactionId: providerId, providerStatus: providerData.status || 'success', confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
@@ -2480,11 +2480,6 @@ async function handleFapshiWebhook(request) {
             payoutReserveXAF: Math.max((Number(currentGoal.payoutReserveXAF) || 0) + (Number(fresh.data()?.payoutReserveXAF) || 0), Number(fresh.data()?.payoutReserveTotalXAF) || 0),
             ...((fresh.data()?.payoutDestination) ? { payoutDestination: fresh.data()?.payoutDestination } : {}),
           });
-          const currentGoal = goalSnap.data() || {};
-          transaction.update(goalRef, {
-            payoutReserveXAF: Math.max((Number(currentGoal.payoutReserveXAF) || 0) + (Number(fresh.data()?.payoutReserveXAF) || 0), Number(fresh.data()?.payoutReserveTotalXAF) || 0),
-            ...((fresh.data()?.payoutDestination) ? { payoutDestination: fresh.data()?.payoutDestination } : {}),
-          });
           transaction.update(goalDirectRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
         });
       }
@@ -2554,6 +2549,11 @@ async function handleFapshiStatus(request) {
           if (!depositSnap.exists) transaction.create(goalDepositRef, {
             amount: Number(fresh.data()?.amount || 0), date: getDoualaDateKey(),
             source: 'mobile_money', paymentReference: transId, createdAt: FieldValue.serverTimestamp(),
+          });
+          const currentGoal = goalSnap.data() || {};
+          transaction.update(goalRef, {
+            payoutReserveXAF: Math.max((Number(currentGoal.payoutReserveXAF) || 0) + (Number(fresh.data()?.payoutReserveXAF) || 0), Number(fresh.data()?.payoutReserveTotalXAF) || 0),
+            ...(fresh.data()?.payoutDestination ? { payoutDestination: fresh.data()?.payoutDestination } : {}),
           });
           transaction.update(goalDirectRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
         });
