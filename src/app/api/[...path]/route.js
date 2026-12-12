@@ -1315,6 +1315,69 @@ function getPataPayoutProviderFeeXaf(countryCode, amountXAF) {
   throw new Error('Le tarif de retrait SasPay doit être calculé à partir du réseau du bénéficiaire.');
 }
 
+function normalizePayoutDestinationInput(raw = {}) {
+  const countryCode = String(raw.countryCode || '').trim().toUpperCase();
+  const currency = String(raw.currency || '').trim().toUpperCase();
+  const operator = String(raw.operator || '').trim().slice(0, 100);
+  const operatorCode = String(raw.operatorCode || '').trim().toLowerCase().slice(0, 60);
+  const phone = String(raw.phone || '').replace(/[^0-9+]/g, '');
+  if (!/^[A-Z]{2}$/.test(countryCode) || !/^[A-Z]{3}$/.test(currency) || !operator || phone.replace(/\D/g, '').length < 7) {
+    throw new Error('Renseigne le pays, le réseau et un numéro de réception valide.');
+  }
+  const provider = getPaymentProviderForCountry(countryCode);
+  let medium = '';
+  if (provider === 'FAPSHI') {
+    if (countryCode !== 'CM' || currency !== 'XAF') throw new Error('Le moyen de retrait au Cameroun est invalide.');
+    const normalized = (operator + ' ' + operatorCode).toLowerCase();
+    if (/orange/.test(normalized)) medium = 'orange money';
+    else if (/mtn/.test(normalized)) medium = 'mobile money';
+    else throw new Error('Choisis MTN Mobile Money ou Orange Money pour le Cameroun.');
+  }
+  return { countryCode, currency, operator, operatorCode: operatorCode || operator.toLowerCase(), phone, provider, medium };
+}
+
+async function validatePayoutDestination(raw) {
+  const destination = normalizePayoutDestinationInput(raw);
+  if (destination.provider === 'SASPAY') {
+    const rate = await getSasPayRate(destination.countryCode, destination.operatorCode);
+    if (!rate.payout?.available) throw new Error('Ce réseau ne permet pas de recevoir des retraits.');
+    const sample = Math.max(100, Number(rate.payout.tiers?.[0]?.min_amount) || 100);
+    quoteSasPayPayout(sample, rate.payout);
+  } else if (destination.provider === 'ASHTECH') {
+    const rates = getAshtechPaymentFeeRates(destination.countryCode);
+    if (!rates || !Number.isFinite(Number(rates.payout))) throw new Error('Les frais de retrait de ce pays ne sont pas configurés.');
+  }
+  return destination;
+}
+
+async function calculateWithdrawalReserve(amountXAF, rawDestination) {
+  const destination = await validatePayoutDestination(rawDestination);
+  const amount = Math.round(Number(amountXAF));
+  if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('Montant de retrait invalide.');
+  if (destination.provider === 'FAPSHI') {
+    return { destination, providerFeeXAF: 0, payoutRequestAmountLocal: amount, payoutCurrency: 'XAF', reserveXAF: 0 };
+  }
+  if (destination.provider === 'ASHTECH') {
+    const rates = getAshtechPaymentFeeRates(destination.countryCode);
+    const providerFeeXAF = Math.ceil(amount * Number(rates.payout) / 100);
+    return { destination, providerFeeXAF, payoutRequestAmountLocal: amount, payoutCurrency: destination.currency, reserveXAF: providerFeeXAF, feeRate: Number(rates.payout) };
+  }
+  const fx = await loadCurrentXafRates();
+  const rateXafToLocal = Number(fx.rates?.[destination.currency] || 0);
+  if (!Number.isFinite(rateXafToLocal) || rateXafToLocal <= 0) throw new Error('Le taux de change pour ce retrait est indisponible.');
+  const targetLocal = calculateLocalPaymentAmount(amount, rateXafToLocal);
+  const pricing = await getSasPayRate(destination.countryCode, destination.operatorCode);
+  if (!pricing.payout?.available) throw new Error('Ce réseau ne permet pas les retraits.');
+  const quote = quoteSasPayPayout(targetLocal, pricing.payout);
+  const reserveXAF = Math.ceil(quote.reserveAmount / rateXafToLocal);
+  return {
+    destination, providerFeeXAF: reserveXAF,
+    payoutRequestAmountLocal: quote.requestAmount, payoutCurrency: destination.currency,
+    payoutTargetAmountLocal: quote.recipientAmount, payoutMerchantDebitLocal: quote.merchantDebit,
+    payoutFeeLocal: quote.providerFee, payoutFeeMode: quote.mode, rateXafToLocal, reserveXAF,
+  };
+}
+
 async function calculateSasPayPayoutQuote(amountXAF, destination) {
   const countryCode = String(destination?.countryCode || '').toUpperCase();
   const currency = String(destination?.currency || '').toUpperCase();
@@ -9907,6 +9970,39 @@ async function handleFapshiPayoutWebhook(request) {
   }
 }
 
+async function handleSaveGoalPayoutDestination(request) {
+  try {
+    const { uid } = await authenticate(request);
+    const body = await request.json().catch(() => ({}));
+    const goalId = String(body.goalId || '').trim().slice(0, 150);
+    if (!goalId || goalId.includes('/')) return errorResponse('Épargne introuvable.', 400);
+    const destination = await validatePayoutDestination(body.destination || body);
+    const goalRef = adminDb.collection('users').doc(uid).collection('goals').doc(goalId);
+    const goalSnap = await goalRef.get();
+    if (!goalSnap.exists) return errorResponse('Cette épargne n’existe plus.', 404);
+    if (goalSnap.data()?.withdrawalPending || goalSnap.data()?.withdrawnAt) return errorResponse('La destination ne peut pas être modifiée pendant un retrait ou après la clôture.', 409);
+    await goalRef.set({ payoutDestination: destination, payoutDestinationUpdatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return NextResponse.json({ success: true });
+  } catch (error) { return errorResponse(error.message || 'Impossible d’enregistrer le moyen de réception.', 400); }
+}
+
+async function handleSaveCotisationPayoutDestination(request) {
+  try {
+    const { uid } = await authenticate(request);
+    const body = await request.json().catch(() => ({}));
+    const groupId = String(body.groupId || '').trim().slice(0, 150);
+    if (!groupId || groupId.includes('/')) return errorResponse('Groupe invalide.', 400);
+    const destination = await validatePayoutDestination(body.destination || body);
+    const groupRef = adminDb.collection('cotisationGroups').doc(groupId);
+    const memberRef = groupRef.collection('members').doc(uid);
+    const [groupSnap, memberSnap] = await Promise.all([groupRef.get(), memberRef.get()]);
+    if (!groupSnap.exists || !memberSnap.exists || memberSnap.data()?.active !== true) return errorResponse('Tu ne fais pas partie de ce groupe.', 403);
+    if (groupSnap.data()?.startedAt) return errorResponse('Le groupe a déjà commencé. La destination de retrait est verrouillée pour protéger les cotisations en cours.', 409);
+    await memberRef.set({ payoutDestination: destination, payoutDestinationUpdatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return NextResponse.json({ success: true });
+  } catch (error) { return errorResponse(error.message || 'Impossible d’enregistrer le moyen de réception.', 400); }
+}
+
 async function handleGoalWithdrawalRequest(request, actionType = 'withdraw') {
   try {
     const { uid } = await authenticate(request);
@@ -14452,6 +14548,8 @@ const ROUTES = {
   'wallet/fund-goal':      { POST: handleFundGoal },
   'goals/repay':           { POST: handleRepayLoan },
   'goals/withdraw':        { POST: (request) => handleGoalWithdrawalRequest(request, 'withdraw') },
+  'goals/payout-destination': { POST: handleSaveGoalPayoutDestination },
+  'cotisations/payout-destination': { POST: handleSaveCotisationPayoutDestination },
   'goals/cancel':          { POST: (request) => handleGoalWithdrawalRequest(request, 'cancel') },
   'fapshi/payout-webhook': { POST: handleFapshiPayoutWebhook },
   'admin/unlock': { POST: handleAdminUnlock },
