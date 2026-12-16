@@ -75,7 +75,9 @@ export function getExpenseBatchFingerprint(row = {}) {
     row.date,
     row.note,
     row.incomeSourceId || 'all',
-    Array.isArray(row.incomeSourceIds) ? row.incomeSourceIds.map(String).join(',') : '',
+    ...(Array.isArray(row.incomeSourceIds) && row.incomeSourceIds.length
+      ? ['sources:' + row.incomeSourceIds.map(String).join(',')]
+      : []),
     row.paymentMethod || '',
   ].map((value) => String(value ?? '').trim()).join('\u001f');
   let hash = 2166136261;

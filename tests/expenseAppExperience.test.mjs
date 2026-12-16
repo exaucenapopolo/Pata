@@ -561,3 +561,11 @@ test('la dépense groupée relie chaque opération à la sélection explicite de
   assert.match(finance, /else if \(selectedIncomeSourceIds\.length\)/);
   assert.match(finance, /for \(const income of selectedBalances\)/);
 });
+
+
+test('les anciennes saisies multiples gardent leur empreinte lorsqu’aucune liste de sources explicite n’existe', () => {
+  const row = { amount: '500', categoryId: 'food', date: '2026-12-16', note: '', incomeSourceId: 'all', paymentMethod: '' };
+  const legacyFingerprint = getExpenseBatchFingerprint(row);
+  assert.equal(getExpenseBatchFingerprint({ ...row, incomeSourceIds: [] }), legacyFingerprint);
+  assert.notEqual(getExpenseBatchFingerprint({ ...row, incomeSourceIds: ['salary'] }), legacyFingerprint);
+});
