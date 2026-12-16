@@ -2,7 +2,8 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
 import { incomeMatchesMobileMoneyProvider } from '@/lib/finance/cashWithdrawal.mjs';
 import { buildRecurringExpensePatterns } from '@/lib/notifications/recurringExpenses.mjs';
-import { BUDGET_SPEND_SUMMARY_VERSION, applyBudgetSpendDelta, buildBudgetSpendSummary, getBudgetSpendAmount, normalizeBudgetSpendSummary } from '@/lib/finance/budgetSpendSummary.mjs';
+import { BUDGET_SPEND_SUMMARY_VERSION, applyBudgetSpendDelta, buildBudgetSpendSummary, normalizeBudgetSpendSummary } from '@/lib/finance/budgetSpendSummary.mjs';
+import { calculateBudgetEnvelopeSpent } from '@/lib/finance/budgetPlanner.mjs';
 import { getExpenseOperationKeys } from '@/lib/finance/expenseOperations.mjs';
 import { isIncomeCountedAsSource } from '@/lib/finance/incomeBalances.mjs';
 
@@ -262,7 +263,7 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
       .where('date', '<=', selectedMonthEnd);
     const readTasks = [transaction.get(userRef), transaction.get(incomesQuery)];
     if (needsBudgetCheck) {
-      readTasks.push(transaction.get(budgetQuery), transaction.get(budgetSpendSummaryRef));
+      readTasks.push(transaction.get(budgetQuery), transaction.get(budgetSpendSummaryRef), transaction.get(budgetExpensesQuery));
     }
     if (idempotencyRef) readTasks.push(transaction.get(idempotencyRef));
     if (newDebtRef) readTasks.push(transaction.get(subcol(uid, 'debts').where('status', 'in', ['active', 'partial', 'late'])));
@@ -273,7 +274,11 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
     const incomesSnap = readResults[1];
     const budgetsSnap = needsBudgetCheck ? readResults[2] : { docs: [] };
     const budgetSpendSummarySnap = needsBudgetCheck ? readResults[3] : null;
-    let readIndex = needsBudgetCheck ? 4 : 2;
+    const budgetExpensesSnap = needsBudgetCheck ? readResults[4] : null;
+    const budgetExpenseRows = budgetExpensesSnap
+      ? budgetExpensesSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) }))
+      : [];
+    let readIndex = needsBudgetCheck ? 5 : 2;
     const idempotencySnap = idempotencyRef ? readResults[readIndex++] : null;
     const activeDebtsSnap = newDebtRef ? readResults[readIndex++] : null;
     const repaymentDebtSnap = repaymentDebtRef ? readResults[readIndex++] : null;
@@ -346,13 +351,12 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
       } else {
         // Initialise le résumé même sans enveloppe budgétaire : le traitement
         // quotidien des notifications pourra lui aussi éviter l'historique complet.
-        const historySnap = legacyExpensesSnap
-          ? { docs: legacyExpensesSnap.docs.filter((document) => String(document.data()?.date || '').slice(0, 7) === String(date).slice(0, 7)) }
-          : await transaction.get(budgetExpensesQuery);
-        budgetSpendSummary = buildBudgetSpendSummary(
-          historySnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })),
-          String(date).slice(0, 7),
-        );
+        const historyRows = legacyExpensesSnap
+          ? legacyExpensesSnap.docs
+            .filter((document) => String(document.data()?.date || '').slice(0, 7) === String(date).slice(0, 7))
+            .map((document) => ({ id: document.id, ...(document.data() || {}) }))
+          : budgetExpenseRows;
+        budgetSpendSummary = buildBudgetSpendSummary(historyRows, String(date).slice(0, 7));
       }
     }
     const selectedSource = externalFunding
@@ -532,7 +536,7 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
       const sourceId = budget.incomeSourceId || 'all';
       const planned = sourceId === 'all' ? amount : (plannedBySource.get(sourceId) || 0);
       if (planned <= 0) continue;
-      const spentBefore = getBudgetSpendAmount(budgetSpendSummary, categoryId, sourceId);
+      const spentBefore = calculateBudgetEnvelopeSpent(budget, budgetExpenseRows, String(date).slice(0, 7));
       const limit = Number(budget.amount) || 0;
       if (limit <= 0) continue;
       const spentAfter = spentBefore + planned;
@@ -858,13 +862,16 @@ export async function updateExpenseForUser(uid, expenseId, input) {
     const needsBudgetCheck = expenseType === 'consumption';
     const newBudgetSummaryRef = subcol(uid, 'budgetSpendSummaries').doc(newMonth);
     const previousBudgetSummaryRef = subcol(uid, 'budgetSpendSummaries').doc(previousMonth);
-    const [budgetSnap, newBudgetSummarySnap, previousBudgetSummarySnap] = await Promise.all([
+    const newMonthExpensesQuery = expensesRef.where('date', '>=', selectedMonthStart).where('date', '<=', selectedMonthEnd);
+    const [budgetSnap, newBudgetSummarySnap, previousBudgetSummarySnap, newMonthExpensesSnap] = await Promise.all([
       needsBudgetCheck
         ? transaction.get(subcol(uid, 'budgets').where('month', '==', newMonth))
         : Promise.resolve({ docs: [] }),
       transaction.get(newBudgetSummaryRef),
       previousMonth === newMonth ? Promise.resolve(null) : transaction.get(previousBudgetSummaryRef),
+      needsBudgetCheck ? transaction.get(newMonthExpensesQuery) : Promise.resolve({ docs: [] }),
     ]);
+    const budgetExpenseRows = newMonthExpensesSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) }));
     const requestedSourceId = input.incomeSourceId === undefined
       ? (previousData.incomeSourceId || 'all') : input.incomeSourceId;
     const requestedSourceName = input.incomeSourceName === undefined
@@ -899,27 +906,12 @@ export async function updateExpenseForUser(uid, expenseId, input) {
       && getExpenseTypeForBudget(previousData) === 'consumption';
     if (!newBudgetSpendSummary && previousData.neutralFlow !== true
       && (needsBudgetCheck || previousWasConsumption)) {
-      const monthExpensesSnap = await transaction.get(
-        expensesRef.where('date', '>=', selectedMonthStart).where('date', '<=', selectedMonthEnd)
-      );
+      const monthExpensesSnap = needsBudgetCheck ? newMonthExpensesSnap : await transaction.get(newMonthExpensesQuery);
       newBudgetSpendSummary = buildBudgetSpendSummary(
         monthExpensesSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })),
         newMonth,
       );
       if (previousMonth === newMonth) previousBudgetSpendSummary = newBudgetSpendSummary;
-    }
-    // Les avertissements doivent exclure la dépense qu'on est en train de modifier,
-    // comme le faisait l'ancienne requête mensuelle.
-    let summaryForBudgetCheck = newBudgetSpendSummary;
-    if (summaryForBudgetCheck && previousMonth === newMonth) {
-      for (const [index, previousPart] of previousParts.entries()) {
-        summaryForBudgetCheck = applyBudgetSpendDelta(
-          summaryForBudgetCheck,
-          previousPart,
-          -1,
-          { countOperation: index === 0 },
-        );
-      }
     }
     const selectedSource = resolveSource(incomes, requestedSourceId, requestedSourceName);
     const eligibleBalances = balances.filter((income) => (income.neutralFlow !== true || (income.flowType === 'debt_borrowed' && income.availableAsFunding === true))
@@ -960,7 +952,11 @@ export async function updateExpenseForUser(uid, expenseId, input) {
       const budgetSourceId = budget.incomeSourceId || 'all';
       const planned = budgetSourceId === 'all' ? amount : (plannedBySource.get(budgetSourceId) || 0);
       if (planned <= 0) continue;
-      const alreadySpent = getBudgetSpendAmount(summaryForBudgetCheck, categoryId, budgetSourceId);
+      const previousPartIds = new Set(previousParts.map((part) => String(part.id || '')));
+      const baselineExpenses = previousMonth === newMonth
+        ? budgetExpenseRows.filter((expense) => !previousPartIds.has(String(expense.id || '')))
+        : budgetExpenseRows;
+      const alreadySpent = calculateBudgetEnvelopeSpent(budget, baselineExpenses, newMonth);
       const allocated = Number(budget.amount) || 0;
       if (allocated <= 0) continue;
       const spentAfter = alreadySpent + planned;
@@ -1249,20 +1245,18 @@ export async function updateExpenseOperationsDateForUser(uid, expenseIds, date, 
     // Read all summaries, budget definitions and any required migration rows
     // before the transaction starts writing.
     for (const month of touchedMonths) {
+      const [year, monthNumber] = month.split('-').map(Number);
+      const lastDay = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
       const summaryRef = userRef.collection('budgetSpendSummaries').doc(month);
-      const [summarySnap, budgetSnap] = await Promise.all([
+      const [summarySnap, budgetSnap, monthExpensesSnap] = await Promise.all([
         transaction.get(summaryRef),
         transaction.get(userRef.collection('budgets').where('month', '==', month)),
+        transaction.get(expensesRef.where('date', '>=', month + '-01').where('date', '<=', lastDay)),
       ]);
       let summary = summarySnap.exists && Number(summarySnap.data()?.version) === BUDGET_SPEND_SUMMARY_VERSION
         ? normalizeBudgetSpendSummary(summarySnap.data(), month)
         : null;
       if (!summary) {
-        const [year, monthNumber] = month.split('-').map(Number);
-        const lastDay = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
-        const monthExpensesSnap = await transaction.get(
-          expensesRef.where('date', '>=', month + '-01').where('date', '<=', lastDay)
-        );
         summary = buildBudgetSpendSummary(
           monthExpensesSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })),
           month
@@ -1271,7 +1265,8 @@ export async function updateExpenseOperationsDateForUser(uid, expenseIds, date, 
       monthData.set(month, {
         summaryRef,
         summary,
-        budgets: budgetSnap.docs.map((document) => document.data() || {}),
+        budgets: budgetSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })),
+        expenses: monthExpensesSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })),
       });
     }
 
@@ -1305,21 +1300,21 @@ export async function updateExpenseOperationsDateForUser(uid, expenseIds, date, 
 
     const budgetWarnings = [];
     if (targetMonth) {
+      const selectedExpenseIds = new Set(budgetOperations.flatMap((operation) => operation.parts.map((part) => String(part.id || ''))));
+      const movedRows = budgetOperations.flatMap((operation) => operation.parts.map((part) => ({ ...part, date: targetDate })));
+      const targetRows = targetMonth.expenses.filter((expense) => !selectedExpenseIds.has(String(expense.id || ''))).concat(movedRows);
       for (const budget of targetMonth.budgets) {
         const categoryId = String(budget.categoryId || '');
-        const budgetSourceId = String(budget.incomeSourceId || 'all');
         const allocated = Number(budget.amount) || 0;
         if (!categoryId || allocated <= 0) continue;
-        const after = getBudgetSpendAmount(targetMonth.summary, categoryId, budgetSourceId);
-        if (after > allocated) {
-          budgetWarnings.push({
-            categoryId,
-            source: budgetSourceId === 'all' ? 'tous les revenus' : 'ce revenu',
-            allocated,
-            after,
-            excess: after - allocated,
-          });
-        }
+        const after = calculateBudgetEnvelopeSpent(budget, targetRows, targetDate.slice(0, 7));
+        if (after > allocated) budgetWarnings.push({
+          categoryId,
+          source: String(budget.incomeSourceId || 'all') === 'all' ? 'tous les revenus' : 'ce revenu',
+          allocated,
+          after,
+          excess: after - allocated,
+        });
       }
     }
 
@@ -1487,23 +1482,26 @@ export async function reassignExpenseOperationsToSourceForUser(uid, expenseIds, 
       const [year, monthNumber] = month.split('-').map(Number);
       const lastDay = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
       const summaryRef = userRef.collection('budgetSpendSummaries').doc(month);
-      const [budgetSnap, summarySnap] = await Promise.all([
+      const [budgetSnap, summarySnap, monthExpensesSnap] = await Promise.all([
         transaction.get(userRef.collection('budgets').where('month', '==', month)),
         transaction.get(summaryRef),
+        transaction.get(expensesRef.where('date', '>=', month + '-01').where('date', '<=', lastDay)),
       ]);
       let summary = summarySnap.exists && Number(summarySnap.data()?.version) === BUDGET_SPEND_SUMMARY_VERSION
         ? normalizeBudgetSpendSummary(summarySnap.data(), month)
         : null;
       if (!summary) {
-        const monthExpensesSnap = await transaction.get(
-          expensesRef.where('date', '>=', month + '-01').where('date', '<=', lastDay)
-        );
         summary = buildBudgetSpendSummary(
           monthExpensesSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })),
           month
         );
       }
-      monthData.set(month, { summaryRef, summary, budgets: budgetSnap.docs.map((document) => document.data() || {}) });
+      monthData.set(month, {
+        summaryRef,
+        summary,
+        budgets: budgetSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })),
+        expenses: monthExpensesSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })),
+      });
     }
 
     // Remove the selected operations from each month's current budget totals
@@ -1517,29 +1515,31 @@ export async function reassignExpenseOperationsToSourceForUser(uid, expenseIds, 
     }
 
     const budgetWarnings = [];
-    for (const operation of operations) {
-      const month = monthData.get(operation.date.slice(0, 7));
-      if (month && getExpenseTypeForBudget(operation.data) === 'consumption') {
+    for (const [monthKey, month] of monthData.entries()) {
+      const monthOperations = operations.filter((operation) => operation.date.slice(0, 7) === monthKey
+        && getExpenseTypeForBudget(operation.data) === 'consumption');
+      if (monthOperations.length) {
+        const selectedExpenseIds = new Set(monthOperations.flatMap((operation) => operation.parts.map((part) => String(part.id || ''))));
+        const reassignedRows = monthOperations.flatMap((operation) => operation.parts.map((part) => ({ ...part, incomeSourceId: targetId })));
+        const rowsAfterReassignment = month.expenses.filter((expense) => !selectedExpenseIds.has(String(expense.id || ''))).concat(reassignedRows);
+        const affectedCategories = new Set(monthOperations.map((operation) => String(operation.data.categoryId || '')));
         for (const budget of month.budgets) {
-          if (budget.categoryId !== operation.data.categoryId) continue;
-          const budgetSourceId = budget.incomeSourceId || 'all';
-          if (budgetSourceId !== 'all' && budgetSourceId !== targetId) continue;
-          const alreadySpent = getBudgetSpendAmount(month.summary, operation.data.categoryId, budgetSourceId);
+          const categoryId = String(budget.categoryId || '');
+          const budgetSourceId = String(budget.incomeSourceId || 'all');
           const allocated = Number(budget.amount) || 0;
-          if (allocated > 0 && alreadySpent + operation.amount > allocated) {
-            budgetWarnings.push({
-              source: budgetSourceId === 'all' ? 'tous les revenus' : (targetIncome.source || 'ce revenu'),
-              categoryId: operation.data.categoryId,
-              allocated,
-              alreadySpent,
-              after: alreadySpent + operation.amount,
-              excess: alreadySpent + operation.amount - allocated,
-              date: operation.date,
-            });
-          }
+          if (!affectedCategories.has(categoryId) || allocated <= 0 || (budgetSourceId !== 'all' && budgetSourceId !== targetId)) continue;
+          const after = calculateBudgetEnvelopeSpent(budget, rowsAfterReassignment, monthKey);
+          if (after > allocated) budgetWarnings.push({
+            source: budgetSourceId === 'all' ? 'tous les revenus' : (targetIncome.source || 'ce revenu'),
+            categoryId,
+            allocated,
+            after,
+            excess: after - allocated,
+            date: monthKey,
+          });
         }
       }
-      if (month) {
+      for (const operation of monthOperations) {
         month.summary = applyBudgetSpendDelta(month.summary, {
           amount: operation.amount,
           categoryId: operation.data.categoryId,

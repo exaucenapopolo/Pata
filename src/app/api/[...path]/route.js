@@ -23,6 +23,7 @@ import { countExpenseOperations } from '@/lib/finance/expenseOperations.mjs';
 import { allocateLegacyLoanFunding } from '@/lib/finance/legacyLoanAllocation.mjs';
 import { isDeviceSessionOnline } from '@/lib/security/deviceSession.mjs';
 import { BUDGET_SPEND_SUMMARY_VERSION, applyBudgetSpendDelta, buildBudgetSpendSummary, getBudgetSpendAmount, normalizeBudgetSpendSummary } from '@/lib/finance/budgetSpendSummary.mjs';
+import { calculateBudgetEnvelopeSpent } from '@/lib/finance/budgetPlanner.mjs';
 import { chatWithGroqVision, extractBillDataWithGroqVision } from '@/lib/ai/groqVision';
 import { generateImageWithPollinations } from '@/lib/ai/pollinationsImage';
 import { classifyAIRequest, selectAIToolsForIntent, buildCompactAIContext } from '@/lib/ai/compactContext';
@@ -6368,6 +6369,7 @@ async function handleUpsertBudgets(request) {
             month,
             incomeSourceId,
             trackingStartDate: getDoualaDateKey(),
+            trackingStartAt: FieldValue.serverTimestamp(),
             createdAt: FieldValue.serverTimestamp(),
             ...data,
           });
@@ -6430,7 +6432,8 @@ async function handleUpsertBudget(request) {
       stats.budgets = current + 1;
       stats.lastResetMonth = currentMonth;
       const budgetRef = userRef.collection('budgets').doc();
-      transaction.create(budgetRef, { categoryId, month, incomeSourceId, trackingStartDate: getDoualaDateKey(), createdAt: FieldValue.serverTimestamp(), ...budgetData });
+      transaction.create(budgetRef, { categoryId, month, incomeSourceId, trackingStartDate: getDoualaDateKey(),
+            trackingStartAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp(), ...budgetData });
       transaction.update(userRef, { monthlyStats: stats });
       return { id: budgetRef.id, created: true, current: stats.budgets, limit: PLAN_LIMITS.FREE.budgets };
     });
@@ -6794,16 +6797,10 @@ async function handleBudgetTemplates(request) {
           const categoryId = String(budget.categoryId || '').trim();
           const amount = Number(budget.amount);
           if (!categoryId || !Number.isFinite(amount) || amount <= 0) return sum;
-          const storedStart = String(budget.trackingStartDate || '').slice(0, 10);
-          const startDate = /^\d{4}-\d{2}-\d{2}$/.test(storedStart) ? storedStart : month + '-01';
-          const spentAfterStart = sourceExpenses.reduce((spent, expense) => {
-            if (String(expense.categoryId || '').trim() !== categoryId) return spent;
-            if (incomeSourceId !== 'all' && String(expense.incomeSourceId || '') !== incomeSourceId) return spent;
-            const expenseDate = String(expense.date || '').slice(0, 10);
-            const expenseAmount = Number(expense.amount);
-            return expenseDate >= startDate && Number.isFinite(expenseAmount) && expenseAmount > 0
-              ? spent + expenseAmount : spent;
-          }, 0);
+          const spentAfterStart = calculateBudgetEnvelopeSpent({
+            ...budget,
+            incomeSourceId: String(budget.incomeSourceId || 'all'),
+          }, sourceExpenses, month);
           return sum + Math.max(0, amount - spentAfterStart);
         }, 0);
         const sourceBase = Math.max(0, Math.round(sourceRemaining - remainingReservations));
@@ -6869,6 +6866,7 @@ async function handleBudgetTemplates(request) {
               month,
               incomeSourceId,
               trackingStartDate: getDoualaDateKey(),
+            trackingStartAt: FieldValue.serverTimestamp(),
               createdAt: FieldValue.serverTimestamp(),
             });
             createdCount += 1;

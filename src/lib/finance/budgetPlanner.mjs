@@ -66,6 +66,31 @@ export function restoreBudgetPlannerLine(budget = {}) {
 
 const BUDGET_DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
+function timestampParts(value) {
+  if (value && Number.isFinite(Number(value.seconds))) {
+    const seconds = Number(value.seconds);
+    const nanoseconds = Number(value.nanoseconds) || 0;
+    return Number.isFinite(seconds) ? { seconds, nanoseconds } : null;
+  }
+  let milliseconds = NaN;
+  if (value instanceof Date) milliseconds = value.getTime();
+  else if (value && typeof value.toDate === 'function') milliseconds = value.toDate().getTime();
+  else if (typeof value === 'number') milliseconds = value;
+  else if (typeof value === 'string') milliseconds = Date.parse(value);
+  if (!Number.isFinite(milliseconds)) return null;
+  const seconds = Math.floor(milliseconds / 1000);
+  return { seconds, nanoseconds: Math.round((milliseconds - seconds * 1000) * 1_000_000) };
+}
+
+function compareTimestamps(left, right) {
+  const a = timestampParts(left);
+  const b = timestampParts(right);
+  if (!a || !b) return null;
+  if (a.seconds !== b.seconds) return a.seconds < b.seconds ? -1 : 1;
+  if (a.nanoseconds !== b.nanoseconds) return a.nanoseconds < b.nanoseconds ? -1 : 1;
+  return 0;
+}
+
 function validBudgetDate(value) {
   const key = String(value || '').slice(0, 10);
   if (!BUDGET_DATE_KEY.test(key)) return '';
@@ -88,15 +113,40 @@ export function isExpenseInBudgetTrackingPeriod(expense = {}, budget = {}, month
   if (!expenseDate) return false;
   const monthKey = String(month || '').slice(0, 7);
   if (monthKey && expenseDate.slice(0, 7) !== monthKey) return false;
+
+  // Newly saved budgets use trackingStartAt. Existing budgets already have a
+  // createdAt timestamp, fixing same-day history without a data migration.
+  const trackingStartAt = budget.trackingStartAt ?? budget.createdAt;
+  if (trackingStartAt != null) {
+    const comparison = compareTimestamps(expense.createdAt, trackingStartAt);
+    if (comparison !== null) return comparison >= 0;
+    const startDate = getBudgetTrackingStartDate(budget, monthKey);
+    return !startDate || expenseDate > startDate;
+  }
+
+  // Very old budget records without timestamps retain their original date boundary.
   const startDate = getBudgetTrackingStartDate(budget, monthKey);
   return !startDate || expenseDate >= startDate;
 }
 
+function isTrackableBudgetExpense(expense = {}) {
+  const loanEnvelope = expense.flowType === 'loan_given'
+    && String(expense.categoryId || '').trim() === 'loan_given';
+  if (loanEnvelope) return true;
+  if (expense.neutralFlow === true) return false;
+  const type = ['consumption', 'project', 'savings', 'investment'].includes(expense.expenseType)
+    ? expense.expenseType : 'consumption';
+  return type === 'consumption' && Boolean(String(expense.categoryId || '').trim());
+}
+
 export function calculateBudgetEnvelopeSpent(budget = {}, expenses = [], month = '') {
   const categoryId = String(budget.categoryId || '').trim();
+  const sourceId = String(budget.incomeSourceId || 'all');
   if (!categoryId) return 0;
   return (Array.isArray(expenses) ? expenses : []).reduce((sum, expense) => {
     if (String(expense?.categoryId || '').trim() !== categoryId
+      || (sourceId !== 'all' && String(expense?.incomeSourceId || '') !== sourceId)
+      || !isTrackableBudgetExpense(expense)
       || !isExpenseInBudgetTrackingPeriod(expense, budget, month)) return sum;
     const amount = Number(expense?.amount);
     return sum + (Number.isFinite(amount) && amount > 0 ? Math.round(amount) : 0);

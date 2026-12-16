@@ -194,8 +194,11 @@ export default function BudgetsPage() {
     return expenseCategories.map((c) => {
       const budget = budgets.find((b) => normalizeExpenseCategoryId(b.categoryId) === c.id);
       const categoryExpenses = monthExpenses.filter((expense) => normalizeExpenseCategoryId(expense.categoryId) === c.id);
+      const budgetSourceExpenses = budget && budget.incomeSourceId && budget.incomeSourceId !== 'all'
+        ? categoryExpenses.filter((expense) => expense.incomeSourceId === budget.incomeSourceId)
+        : categoryExpenses;
       const trackedExpenses = budget
-        ? categoryExpenses.filter((expense) => isExpenseInBudgetTrackingPeriod(expense, budget, month))
+        ? budgetSourceExpenses.filter((expense) => isExpenseInBudgetTrackingPeriod(expense, budget, month))
         : categoryExpenses;
       const spent = trackedExpenses.reduce((sum, expense) => sum + Math.max(0, Number(expense.amount) || 0), 0);
       const allocated = budget?.amount || 0;

@@ -125,3 +125,46 @@ test('les anciennes enveloppes sans date de démarrage conservent le suivi depui
     { categoryId: 'food', amount: 1000, date: '2026-12-02' },
   ], '2026-12'), 1000);
 });
+
+test('exclut les dépenses antérieures à la création du budget, même le même jour', () => {
+  const budget = { categoryId: 'food', incomeSourceId: 'salary', amount: 5000, trackingStartDate: '2026-12-16', trackingStartAt: { seconds: 1797422400, nanoseconds: 500000000 } };
+  const expenses = [
+    { categoryId: 'food', incomeSourceId: 'salary', amount: 12000, date: '2026-12-16', createdAt: { seconds: 1797422400, nanoseconds: 100000000 } },
+    { categoryId: 'food', incomeSourceId: 'salary', amount: 1500, date: '2026-12-16', createdAt: { seconds: 1797422400, nanoseconds: 700000000 } },
+    { categoryId: 'food', incomeSourceId: 'other', amount: 900, date: '2026-12-16', createdAt: { seconds: 1797422400, nanoseconds: 800000000 } },
+  ];
+  assert.equal(calculateBudgetEnvelopeSpent(budget, expenses, '2026-12'), 1500);
+});
+
+test('corrige les enveloppes existantes avec leur createdAt sans migration', () => {
+  const budget = { categoryId: 'food', incomeSourceId: 'salary', trackingStartDate: '2026-12-16', createdAt: { seconds: 1797422400, nanoseconds: 500000000 } };
+  assert.equal(calculateBudgetEnvelopeSpent(budget, [
+    { categoryId: 'food', incomeSourceId: 'salary', amount: 12000, date: '2026-12-16', createdAt: { seconds: 1797422400, nanoseconds: 100000000 } },
+    { categoryId: 'food', incomeSourceId: 'salary', amount: 750, date: '2026-12-16', createdAt: { seconds: 1797422400, nanoseconds: 800000000 } },
+  ], '2026-12'), 750);
+});
+
+test('un budget récent ignore les dépenses sans horodatage le même jour', () => {
+  const budget = { categoryId: 'food', incomeSourceId: 'salary', trackingStartDate: '2026-12-16', trackingStartAt: { seconds: 1797422400, nanoseconds: 0 } };
+  assert.equal(calculateBudgetEnvelopeSpent(budget, [
+    { categoryId: 'food', incomeSourceId: 'salary', amount: 12000, date: '2026-12-16' },
+    { categoryId: 'food', incomeSourceId: 'salary', amount: 500, date: '2026-12-17' },
+  ], '2026-12'), 500);
+});
+
+test('les budgets très anciens sans horodatage gardent leur règle par date', () => {
+  const budget = { categoryId: 'food', incomeSourceId: 'salary', trackingStartDate: '2026-12-16' };
+  assert.equal(calculateBudgetEnvelopeSpent(budget, [
+    { categoryId: 'food', incomeSourceId: 'salary', amount: 12000, date: '2026-12-16' },
+  ], '2026-12'), 12000);
+});
+
+test('les dépenses passées réduisent le solde source mais pas la nouvelle enveloppe', () => {
+  const budget = { categoryId: 'food', incomeSourceId: 'salary', amount: 5000, trackingStartDate: '2026-12-16', trackingStartAt: { seconds: 1797422400, nanoseconds: 500000000 } };
+  const expenses = [
+    { categoryId: 'food', incomeSourceId: 'salary', amount: 12000, date: '2026-12-16', createdAt: { seconds: 1797422400, nanoseconds: 100000000 } },
+    { categoryId: 'food', incomeSourceId: 'salary', amount: 1500, date: '2026-12-16', createdAt: { seconds: 1797422400, nanoseconds: 700000000 } },
+  ];
+  const available = calculateBudgetAvailableToAllocate({ sourceRemaining: 18000, budgets: [budget], expenses, month: '2026-12' });
+  assert.equal(available, 14500);
+});
