@@ -253,7 +253,7 @@ test('les frais SMS sont inclus dans les sorties et séparés des revenus', () =
 
 test('le rapport présente le nombre de transactions SMS, leurs volumes et leurs frais', () => {
   const report = fs.readFileSync('src/app/(app)/reports/page.js', 'utf8');
-  assert.match(report, /smsImportIds\.size/);
+  assert.match(report, /smsImportCount/);
   assert.match(report, /smsIncomeTotal/);
   assert.match(report, /smsExpenseTotal/);
   assert.match(report, /smsFeesTotal/);
