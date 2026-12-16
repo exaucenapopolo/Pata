@@ -358,6 +358,13 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
     const selectedSource = externalFunding
       ? { id: 'external', source: cleanText(input.externalFundingLabel, 80) || 'Solde Mobile Money' }
       : sourceOverride || resolveSource(incomes, input.incomeSourceId, input.incomeSourceName);
+    const selectedIncomeSourceIds = Array.isArray(input.incomeSourceIds)
+      ? [...new Set(input.incomeSourceIds.map((value) => cleanText(value, 150)).filter(Boolean))]
+      : [];
+    if (selectedIncomeSourceIds.length > 30) throw new Error('Tu peux sélectionner au maximum 30 sources de revenus.');
+    if (selectedIncomeSourceIds.length && (flowType !== 'normal' || cashWithdrawal || externalFunding || selectedSource.id !== 'all')) {
+      throw new Error('La sélection de plusieurs sources est réservée aux dépenses personnelles ordinaires.');
+    }
 
     const eligibleBalances = balances.filter((income) => {
       const isBorrowedFunding = income.flowType === 'debt_borrowed' && income.availableAsFunding === true;
@@ -373,6 +380,27 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
       // l'import de l'ancien solde dans Pata. Elle ne doit pas être rejetée
       // uniquement parce qu'aucune source de revenu Pata n'est encore liée.
       allocations = [{ income: { id: 'external', source: selectedSource.source }, amount }];
+    } else if (selectedIncomeSourceIds.length) {
+      const selectedBalances = selectedIncomeSourceIds.map((id) => eligibleBalances.find((income) => income.id === id));
+      if (selectedBalances.some((income) => !income)) {
+        throw new Error('Une des sources choisies n’existe plus ou ne peut pas financer une dépense. Actualise les revenus et réessaie.');
+      }
+      const available = selectedBalances.reduce((sum, income) => sum + Math.max(0, Number(income.remaining) || 0), 0);
+      if (amount > available) {
+        throw new Error('Fonds insuffisants sur les sources sélectionnées : ' + available.toLocaleString('fr-FR')
+          + ' FCFA disponibles, contre ' + amount.toLocaleString('fr-FR') + ' FCFA demandés.');
+      }
+      let remaining = amount;
+      allocations = [];
+      // Débite uniquement les revenus cochés, dans l'ordre sélectionné.
+      for (const income of selectedBalances) {
+        if (remaining <= 0) break;
+        if (income.remaining <= 0) continue;
+        const allocated = Math.min(income.remaining, remaining);
+        allocations.push({ income, amount: allocated });
+        remaining -= allocated;
+      }
+      if (remaining > 0) throw new Error('Les sources sélectionnées ne couvrent pas entièrement cette dépense.');
     } else if (selectedSource.id === 'all') {
       const available = eligibleBalances.reduce((sum, item) => sum + item.remaining, 0);
       if (amount > available) {

@@ -19,7 +19,7 @@ import { createProject, updateProject, deleteProject } from '@/lib/firestore/pro
 import { useExpenses } from '@/hooks/useExpenses';
 import { countExpenseOperations, getExpenseOperationKeys } from '@/lib/finance/expenseOperations.mjs';
 import { getSelectableExpenseDayKeys, getSelectedExpenseOperations, toggleExpenseDayKeys, toggleExpenseSelectionKey } from '@/lib/finance/expenseSelection.mjs';
-import { createExpenseBatchDraftRow, getExpenseBatchFingerprint, getExpenseBatchIdempotencyKey, getExpenseBatchTotal, validateExpenseBatchRows } from '@/lib/finance/expenseBatch.mjs';
+import { buildGroupedExpensePlan, createExpenseBatchDraftRow, getExpenseBatchFingerprint, getExpenseBatchIdempotencyKey, getExpenseBatchTotal, validateExpenseBatchRows } from '@/lib/finance/expenseBatch.mjs';
 import { useIncomes } from '@/hooks/useIncomes';
 import { getAvailableIncomeSources } from '@/lib/finance/availableIncomeSources.mjs';
 import { useDebts } from '@/hooks/useDebts';
@@ -158,6 +158,20 @@ export default function ExpensesPage() {
   const [batchSaving, setBatchSaving] = useState(false);
   const [batchError, setBatchError] = useState('');
   const batchRowIdRef = useRef(1);
+  const [groupedExpenseOpen, setGroupedExpenseOpen] = useState(false);
+  const [groupedExpenseMode, setGroupedExpenseMode] = useState('spent');
+  const [groupedExpenseAmount, setGroupedExpenseAmount] = useState('');
+  const [groupedExpenseRemaining, setGroupedExpenseRemaining] = useState('');
+  const [groupedExpenseCategoryIds, setGroupedExpenseCategoryIds] = useState([]);
+  const [groupedExpenseSourceIds, setGroupedExpenseSourceIds] = useState([]);
+  const [groupedExpenseStartDate, setGroupedExpenseStartDate] = useState(todayIso());
+  const [groupedExpenseEndDate, setGroupedExpenseEndDate] = useState(todayIso());
+  const [groupedExpenseNote, setGroupedExpenseNote] = useState('');
+  const [groupedExpenseSaving, setGroupedExpenseSaving] = useState(false);
+  const [groupedExpenseError, setGroupedExpenseError] = useState('');
+  const [groupedExpenseNeedsRetry, setGroupedExpenseNeedsRetry] = useState(false);
+  const [groupedExpensePlanSnapshot, setGroupedExpensePlanSnapshot] = useState(null);
+  const groupedExpenseSessionRef = useRef('grouped-' + Date.now().toString(36));
   const longPressStartRef = useRef(null);
   const [selectedExpense, setSelectedExpense] = useState(null);
   const [recurringExpense, setRecurringExpense] = useState(null);
@@ -379,6 +393,16 @@ export default function ExpensesPage() {
     () => getAvailableIncomeSources(sortedIncomesForSelect),
     [sortedIncomesForSelect]
   );
+  const groupedExpensePlan = useMemo(() => buildGroupedExpensePlan({
+    categoryIds: groupedExpenseCategoryIds,
+    sourceIds: groupedExpenseSourceIds,
+    availableSources: availableBatchIncomeSources,
+    amountMode: groupedExpenseMode,
+    amount: groupedExpenseAmount,
+    remainingAmount: groupedExpenseRemaining,
+  }), [groupedExpenseCategoryIds, groupedExpenseSourceIds, availableBatchIncomeSources, groupedExpenseMode, groupedExpenseAmount, groupedExpenseRemaining]);
+  const groupedExpensePlanForAttempt = groupedExpenseNeedsRetry && groupedExpensePlanSnapshot
+    ? groupedExpensePlanSnapshot : groupedExpensePlan;
 
   const bulkSourceOptions = useMemo(() => {
     const usedBySelection = new Map();
@@ -676,6 +700,40 @@ export default function ExpensesPage() {
     setBatchModalOpen(true);
   };
 
+  const openGroupedExpenseEntry = () => {
+    clearExpenseSelection();
+    if (!groupedExpenseNeedsRetry) {
+      groupedExpenseSessionRef.current = 'grouped-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+      setGroupedExpensePlanSnapshot(null);
+      setGroupedExpenseMode('spent');
+      setGroupedExpenseAmount('');
+      setGroupedExpenseRemaining('');
+      setGroupedExpenseCategoryIds([]);
+      setGroupedExpenseSourceIds([]);
+      setGroupedExpenseStartDate(todayIso());
+      setGroupedExpenseEndDate(todayIso());
+      setGroupedExpenseNote('');
+      setGroupedExpenseError('');
+    }
+    setGroupedExpenseOpen(true);
+  };
+
+  const toggleGroupedCategory = (categoryId) => {
+    if (groupedExpenseNeedsRetry || groupedExpenseSaving) return;
+    setGroupedExpenseCategoryIds((current) => current.includes(categoryId)
+      ? current.filter((id) => id !== categoryId)
+      : [...current, categoryId]);
+    setGroupedExpenseError('');
+  };
+
+  const toggleGroupedSource = (sourceId) => {
+    if (groupedExpenseNeedsRetry || groupedExpenseSaving) return;
+    setGroupedExpenseSourceIds((current) => current.includes(sourceId)
+      ? current.filter((id) => id !== sourceId)
+      : [...current, sourceId]);
+    setGroupedExpenseError('');
+  };
+
   const updateBatchRow = (rowId, patch) => {
     setBatchRows((current) => current.map((row) => row.id === rowId ? { ...row, ...patch } : row));
     setBatchError('');
@@ -693,6 +751,132 @@ export default function ExpensesPage() {
     setBatchError('');
   };
 
+
+  const submitGroupedExpense = async () => {
+    const planForSubmit = groupedExpenseNeedsRetry && groupedExpensePlanSnapshot
+      ? groupedExpensePlanSnapshot : groupedExpensePlan;
+    setGroupedExpenseError('');
+    if (!balancesReady) {
+      setGroupedExpenseError('Attends que Pata ait terminé la vérification des soldes avant de continuer.');
+      return;
+    }
+    if (!planForSubmit.valid) {
+      setGroupedExpenseError(planForSubmit.error);
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(groupedExpenseStartDate)
+      || !/^\d{4}-\d{2}-\d{2}$/.test(groupedExpenseEndDate)
+      || groupedExpenseStartDate > groupedExpenseEndDate) {
+      setGroupedExpenseError('Vérifie la période : la date de début doit précéder ou égaler la date de fin.');
+      return;
+    }
+    const freeRemaining = isPremium ? Number.POSITIVE_INFINITY : Math.max(0, expenseFreeLimit - usedExpenseQuota);
+    if (planForSubmit.rows.length > freeRemaining) {
+      setGroupedExpenseError('Cette régularisation crée ' + planForSubmit.rows.length
+        + ' dépenses. Il te reste ' + freeRemaining + ' enregistrement(s) sur ton compte gratuit ce mois-ci.');
+      return;
+    }
+
+    if (!groupedExpenseNeedsRetry) setGroupedExpensePlanSnapshot(planForSubmit);
+    setGroupedExpenseSaving(true);
+    let createdCount = 0;
+    const budgetImpactRows = [];
+    const periodLabel = groupedExpenseStartDate === groupedExpenseEndDate
+      ? groupedExpenseEndDate
+      : groupedExpenseStartDate + ' au ' + groupedExpenseEndDate;
+    const note = [
+      'Dépense groupée · période du ' + periodLabel,
+      String(groupedExpenseNote || '').trim(),
+    ].filter(Boolean).join(' · ').slice(0, 250);
+
+    try {
+      for (let index = 0; index < planForSubmit.rows.length; index += 1) {
+        const row = planForSubmit.rows[index];
+        const stableRow = {
+          id: groupedExpenseSessionRef.current + '-' + String(index + 1),
+          amount: row.amount,
+          categoryId: row.categoryId,
+          date: groupedExpenseEndDate,
+          note,
+          incomeSourceId: 'all',
+          incomeSourceIds: planForSubmit.sourceIds,
+          paymentMethod: '',
+        };
+        const payload = {
+          amount: row.amount,
+          categoryId: row.categoryId,
+          flowType: 'normal',
+          expenseType: 'consumption',
+          projectId: '',
+          date: groupedExpenseEndDate,
+          time: currentTime(),
+          note,
+          incomeSourceId: 'all',
+          incomeSourceName: 'Tous les revenus',
+          incomeSourceIds: planForSubmit.sourceIds,
+          paymentMethod: '',
+          batchIdempotencyKey: getExpenseBatchIdempotencyKey(stableRow),
+          batchIdempotencyFingerprint: getExpenseBatchFingerprint(stableRow),
+        };
+
+        try {
+          let result = await createExpense(user.uid, payload);
+          if (result.confirmationRequired) {
+            const accepted = await requestActionDialog({
+              mode: 'confirm',
+              kind: 'warning',
+              title: 'Confirmer cette dépense groupée',
+              message: result.message || 'Cette dépense peut faire dépasser une enveloppe. Souhaites-tu continuer ?',
+              confirmLabel: 'Enregistrer cette dépense',
+            });
+            if (!accepted) {
+              setGroupedExpenseNeedsRetry(true);
+              setGroupedExpenseError((createdCount
+                ? createdCount + ' catégorie(s) déjà enregistrée(s). '
+                : '') + 'La saisie est conservée. Tu peux reprendre l’enregistrement sans créer de doublons.');
+              return;
+            }
+            result = await createExpense(user.uid, { ...payload, confirmBudgetOverrun: true });
+          }
+          if (!result?.success) throw new Error(result?.error || 'Enregistrement refusé.');
+          budgetImpactRows.push(...(result.budgetImpact || []));
+          createdCount += 1;
+          setGroupedExpenseNeedsRetry(true);
+        } catch (error) {
+          setGroupedExpenseNeedsRetry(true);
+          setGroupedExpenseError(
+            (createdCount ? createdCount + ' catégorie(s) déjà enregistrée(s). ' : '')
+            + 'La régularisation est conservée. Réessaie sans fermer la fenêtre : Pata reconnaîtra les lignes déjà validées et évitera les doublons. '
+            + (error?.message || 'Erreur d’enregistrement.')
+          );
+          return;
+        }
+      }
+
+      setGroupedExpenseOpen(false);
+      setGroupedExpenseNeedsRetry(false);
+      setGroupedExpenseError('');
+      setGroupedExpensePlanSnapshot(null);
+      groupedExpenseSessionRef.current = 'grouped-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+      setGroupedExpenseCategoryIds([]);
+      setGroupedExpenseSourceIds([]);
+      setGroupedExpenseAmount('');
+      setGroupedExpenseRemaining('');
+      setGroupedExpenseNote('');
+      setNextAction({ sequence: Date.now() });
+      await requestActionDialog({
+        mode: 'alert',
+        kind: 'success',
+        title: 'Dépense groupée enregistrée',
+        message: planForSubmit.rows.length + ' catégorie(s) ont été enregistrées pour '
+          + formatCurrency(planForSubmit.total) + '. Le montant a été réparti équitablement et chaque catégorie reste liée uniquement aux sources que tu as choisies.',
+        confirmLabel: 'Terminer',
+      });
+      if (budgetFeedbackEnabled && budgetImpactRows.length) setBudgetFeedback(budgetImpactRows);
+    } finally {
+      setGroupedExpenseSaving(false);
+    }
+  };
 
   const openBulkEditModal = () => {
     if (!selectedExpenseOperations.length || bulkActionBusy) return;
@@ -1278,6 +1462,9 @@ export default function ExpensesPage() {
             <Button type="button" variant="outline" onClick={openBatchEntry} disabled={expenseQuotaReached} className="shadow-sm">
               <ListPlus size={16}/> Saisie multiple
             </Button>
+            <Button type="button" variant="outline" onClick={openGroupedExpenseEntry} disabled={expenseQuotaReached || !balancesReady} className="shadow-sm">
+              <Wallet size={16}/> Dépense groupée
+            </Button>
             <Button onClick={openNew} data-pata-tour="expense-create" className="shadow-sm">
               <Plus size={16} /> Nouvelle dépense
             </Button>
@@ -1503,6 +1690,109 @@ export default function ExpensesPage() {
           ))}
         </div>
       )}
+
+      <Modal open={groupedExpenseOpen} priority onClose={() => { if (!groupedExpenseSaving) setGroupedExpenseOpen(false); }} title="Régulariser une dépense groupée" className="max-w-2xl">
+        <div className="space-y-4">
+          <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-3">
+            <p className="text-sm font-semibold text-emerald-950">Rattraper plusieurs jours en une seule saisie</p>
+            <p className="mt-1 text-xs leading-5 text-emerald-900">Choisis les catégories concernées et les revenus réellement utilisés. Pata répartira le total aussi équitablement que possible et créera une opération par catégorie. Les parts financées par plusieurs revenus resteront regroupées dans la même opération.</p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" disabled={groupedExpenseSaving || groupedExpenseNeedsRetry} onClick={() => { setGroupedExpenseMode('spent'); setGroupedExpenseError(''); }} className={'min-h-11 rounded-xl border px-3 text-xs font-semibold ' + (groupedExpenseMode === 'spent' ? 'border-[#075b43] bg-emerald-50 text-[#075b43]' : 'border-slate-200 bg-white text-slate-600')}>Je connais le total dépensé</button>
+            <button type="button" disabled={groupedExpenseSaving || groupedExpenseNeedsRetry} onClick={() => { setGroupedExpenseMode('remaining'); setGroupedExpenseError(''); }} className={'min-h-11 rounded-xl border px-3 text-xs font-semibold ' + (groupedExpenseMode === 'remaining' ? 'border-[#075b43] bg-emerald-50 text-[#075b43]' : 'border-slate-200 bg-white text-slate-600')}>Je connais le solde restant</button>
+          </div>
+
+          {groupedExpenseMode === 'spent'
+            ? <label className="block text-xs font-semibold text-slate-700">Combien as-tu dépensé au total ? (FCFA)
+                <input type="number" min="1" step="1" inputMode="numeric" value={groupedExpenseAmount} onChange={(event) => { setGroupedExpenseAmount(event.target.value); setGroupedExpenseError(''); }} disabled={groupedExpenseSaving || groupedExpenseNeedsRetry} placeholder="Ex. 20 000" className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 bg-white px-3 text-base font-semibold"/>
+              </label>
+            : <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">Combien te reste-t-il réellement sur les revenus sélectionnés ? (FCFA)
+                  <input type="number" min="0" step="1" inputMode="numeric" value={groupedExpenseRemaining} onChange={(event) => { setGroupedExpenseRemaining(event.target.value); setGroupedExpenseError(''); }} disabled={groupedExpenseSaving || groupedExpenseNeedsRetry} placeholder="Ex. 8 500" className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 bg-white px-3 text-base font-semibold"/>
+                </label>
+                <p className="text-[10px] leading-4 text-slate-500">Pata comparera ce solde réel avec les soldes actuellement calculés et retrouvera automatiquement le total dépensé qui manque dans ton historique.</p>
+              </div>}
+
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-slate-800">Catégories concernées</h3>
+              <span className="text-[10px] text-slate-500">{groupedExpenseCategoryIds.length} sélectionnée(s)</span>
+            </div>
+            <div className="grid max-h-56 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-slate-200 p-3 sm:grid-cols-3">
+              {batchExpenseCategories.map((category) => <label key={category.id} className="flex min-w-0 cursor-pointer items-start gap-2 rounded-lg px-1.5 py-2 text-xs text-slate-700 hover:bg-slate-50">
+                <input type="checkbox" checked={groupedExpenseCategoryIds.includes(category.id)} onChange={() => toggleGroupedCategory(category.id)} disabled={groupedExpenseSaving || groupedExpenseNeedsRetry} className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300"/>
+                <span className="min-w-0 break-words">{category.label || category.name}</span>
+              </label>)}
+            </div>
+            <p className="text-[10px] text-slate-500">Tu peux choisir plus de dix catégories. Le total sera divisé équitablement ; les FCFA restants seront ajoutés aux premières catégories de la sélection.</p>
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-slate-800">Sources de revenus utilisées</h3>
+              <span className="text-[10px] text-slate-500">{groupedExpenseSourceIds.length} sélectionnée(s)</span>
+            </div>
+            {!balancesReady
+              ? <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">Vérification des soldes en cours…</p>
+              : availableBatchIncomeSources.length
+                ? <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">
+                    {availableBatchIncomeSources.map((income) => <label key={income.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2.5 text-xs hover:bg-slate-50">
+                      <input type="checkbox" checked={groupedExpenseSourceIds.includes(income.id)} onChange={() => toggleGroupedSource(income.id)} disabled={groupedExpenseSaving || groupedExpenseNeedsRetry} className="h-4 w-4 shrink-0 rounded border-slate-300"/>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-slate-800">{income.cashPocket ? 'Espèces · ' : ''}{income.flowType === 'debt_borrowed' ? 'Emprunt reçu · ' : ''}{income.source || income.person || 'Revenu'}</span>
+                        <span className="mt-0.5 block text-[10px] text-slate-500">{formatCurrency(income.remaining)} disponible</span>
+                      </span>
+                    </label>)}
+                  </div>
+                : <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Aucune source de revenu vérifiée ne dispose d’un solde utilisable.</p>}
+            <p className="text-[10px] leading-4 text-slate-500">Tu peux choisir un seul revenu ou en combiner plusieurs. Pata ne prélèvera rien sur les sources non cochées.</p>
+          </section>
+
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-xs font-semibold text-slate-700">Du
+              <input type="date" value={groupedExpenseStartDate} onChange={(event) => { setGroupedExpenseStartDate(event.target.value); setGroupedExpenseError(''); }} disabled={groupedExpenseSaving || groupedExpenseNeedsRetry} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-2 text-sm"/>
+            </label>
+            <label className="block text-xs font-semibold text-slate-700">Au
+              <input type="date" value={groupedExpenseEndDate} onChange={(event) => { setGroupedExpenseEndDate(event.target.value); setGroupedExpenseError(''); }} disabled={groupedExpenseSaving || groupedExpenseNeedsRetry} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-2 text-sm"/>
+            </label>
+          </div>
+          <p className="text-[10px] leading-4 text-slate-500">Comme tu ne connais pas le détail par jour, chaque opération sera datée à la fin de la période. La période complète restera inscrite dans sa note.</p>
+          <label className="block text-xs font-semibold text-slate-700">Note complémentaire (facultative)
+            <input type="text" maxLength="140" value={groupedExpenseNote} onChange={(event) => { setGroupedExpenseNote(event.target.value); setGroupedExpenseError(''); }} disabled={groupedExpenseSaving || groupedExpenseNeedsRetry} placeholder="Ex. Dépenses courantes de la semaine" className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal"/>
+          </label>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-700">Prévision de la régularisation</p>
+              <strong className="text-sm tabular-nums text-slate-900">{groupedExpensePlanForAttempt.valid ? formatCurrency(groupedExpensePlanForAttempt.total) : '—'}</strong>
+            </div>
+            {groupedExpensePlanForAttempt.valid ? <div className="mt-2 space-y-1.5">
+              {groupedExpensePlanForAttempt.rows.map((row) => {
+                const category = batchExpenseCategories.find((item) => item.id === row.categoryId);
+                return <div key={row.categoryId} className="flex items-center justify-between gap-3 text-[11px]">
+                  <span className="min-w-0 truncate text-slate-600">{category?.label || category?.name || row.categoryId}</span>
+                  <b className="shrink-0 tabular-nums text-slate-800">{formatCurrency(row.amount)}</b>
+                </div>;
+              })}
+              <div className="mt-2 flex items-center justify-between border-t border-slate-200 pt-2 text-[11px]">
+                <span className="text-slate-500">Solde restant prévisionnel sur ces sources</span>
+                <b className="tabular-nums text-emerald-800">{formatCurrency(groupedExpensePlanForAttempt.remainingAfter)}</b>
+              </div>
+            </div> : <p className="mt-1 text-[10px] leading-4 text-slate-500">{groupedExpensePlanForAttempt.error || 'Complète le montant, les catégories et les sources pour voir la répartition.'}</p>}
+          </div>
+
+          {groupedExpenseNeedsRetry && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Une partie de cette saisie a déjà été traitée. Les champs sont verrouillés pour conserver les mêmes identifiants de sécurité ; appuie de nouveau sur « Reprendre l’enregistrement » pour terminer sans doublons.</p>}
+          {groupedExpenseError && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">{groupedExpenseError}</p>}
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
+            <Button type="button" variant="outline" disabled={groupedExpenseSaving} onClick={() => setGroupedExpenseOpen(false)}>Fermer</Button>
+            <Button type="button" disabled={groupedExpenseSaving || !balancesReady || !groupedExpensePlanForAttempt.valid || (groupedExpenseNeedsRetry && !groupedExpenseError)} onClick={submitGroupedExpense}>
+              <ListPlus size={15}/>{groupedExpenseSaving ? 'Enregistrement…' : groupedExpenseNeedsRetry ? 'Reprendre l’enregistrement' : 'Enregistrer la dépense groupée'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal open={batchModalOpen} priority onClose={() => { if (!batchSaving) setBatchModalOpen(false); }} title={batchMode === 'edit' ? 'Modifier les dépenses sélectionnées' : 'Saisir plusieurs dépenses'} className="max-w-3xl">
         <div className="space-y-4">

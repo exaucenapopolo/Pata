@@ -60,3 +60,13 @@ export function sumAvailableIncomeBalances(incomes = [], balancesReady = true) {
     return sum + (Number.isFinite(remaining) && remaining > 0 ? remaining : 0);
   }, 0);
 }
+
+/**
+ * Dettes contractées pour des biens ou services ne sont pas des revenus
+ * encaissés. Seuls les emprunts effectivement reçus en argent restent dans
+ * la liste des revenus.
+ */
+export function isIncomeVisibleInIncomeList(item = {}) {
+  const borrowed = item.flowType === 'debt_borrowed' || item.categoryId === 'debt_borrowed';
+  return !borrowed || item.availableAsFunding === true;
+}

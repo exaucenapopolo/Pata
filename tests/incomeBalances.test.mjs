@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sumIncomeSpendTotals, isIncomeCountedAsSource, sumAvailableIncomeBalances } from '../src/lib/finance/incomeBalances.mjs';
+import { sumIncomeSpendTotals, isIncomeCountedAsSource, isIncomeVisibleInIncomeList, sumAvailableIncomeBalances } from '../src/lib/finance/incomeBalances.mjs';
 import { allocateLegacyLoanFunding } from '../src/lib/finance/legacyLoanAllocation.mjs';
+import { calculateDebtSettlementProjection } from '../src/lib/finance/debtSettlementForecast.mjs';
 
 test('additionne les dépenses réparties sur plusieurs lignes par revenu', () => {
   const totals = sumIncomeSpendTotals(['salary', 'side'], [
@@ -116,4 +117,26 @@ test('un ancien prêt garde sa source quand son nom correspond exactement à un 
     incomeSourceName: 'Salaire',
     amount: 3000,
   }]);
+});
+
+test('projette le solde restant après le remboursement de toutes les dettes', () => {
+  assert.deepEqual(calculateDebtSettlementProjection(80000, 55000), {
+    availableBalance: 80000, amountToSettle: 55000, projectedRemaining: 25000, shortfall: 0, canCover: true,
+  });
+  assert.deepEqual(calculateDebtSettlementProjection(30000, 55000), {
+    availableBalance: 30000, amountToSettle: 55000, projectedRemaining: -25000, shortfall: 25000, canCover: false,
+  });
+});
+
+test('ne présente pas une prévision comme fiable tant que le solde des revenus n’est pas vérifié', () => {
+  assert.equal(calculateDebtSettlementProjection(null, 5000).projectedRemaining, null);
+  assert.equal(calculateDebtSettlementProjection(undefined, 5000).canCover, null);
+});
+
+test('les dettes prises en biens ou services ne sont pas des revenus affichés', () => {
+  assert.equal(isIncomeVisibleInIncomeList({ flowType: 'debt_borrowed', availableAsFunding: false }), false);
+  assert.equal(isIncomeVisibleInIncomeList({ categoryId: 'debt_borrowed', availableAsFunding: false }), false);
+  assert.equal(isIncomeVisibleInIncomeList({ flowType: 'debt_borrowed', availableAsFunding: null }), false);
+  assert.equal(isIncomeVisibleInIncomeList({ flowType: 'debt_borrowed', availableAsFunding: true }), true);
+  assert.equal(isIncomeVisibleInIncomeList({ flowType: 'normal', amount: 5000 }), true);
 });

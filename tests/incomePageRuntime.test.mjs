@@ -346,3 +346,33 @@ test('les pourcentages des enveloppes utilisent le revenu initial tandis que le 
   assert.match(budgetsPage, /createBudgetIncome\.balanceAvailable === true \? formatCurrency\(createBudgetIncome\.remaining\) : 'À vérifier'/);
   assert.match(budgetsPage, /budgetIncomeSources\.reduce\(\(sum, income\) => sum \+ Math\.max\(0, Number\(income\.amount\)/);
 });
+
+
+test('la liste Revenus masque les dettes en nature, mais conserve les emprunts effectivement reçus en argent', () => {
+  const incomeBalances = fs.readFileSync(new URL('../src/lib/finance/incomeBalances.mjs', import.meta.url), 'utf8');
+  assert.match(incomePage, /isIncomeVisibleInIncomeList/);
+  assert.match(incomePage, /if \(!isIncomeVisibleInIncomeList\(item\)\) return false;/);
+  assert.match(incomeBalances, /return !borrowed \|\| item\.availableAsFunding === true/);
+});
+
+test('la page Dettes affiche les montants déjà remboursés et la prévision du solde après remboursement', () => {
+  const debtsPage = fs.readFileSync(new URL('../src/app/(app)/debts/page.js', import.meta.url), 'utf8');
+  const forecast = fs.readFileSync(new URL('../src/lib/finance/debtSettlementForecast.mjs', import.meta.url), 'utf8');
+  assert.match(debtsPage, /historicalPayables/);
+  assert.match(debtsPage, /totalPayableRepaid/);
+  assert.match(debtsPage, /Prévision après remboursement/);
+  assert.match(debtsPage, /calculateDebtSettlementProjection/);
+  assert.match(debtsPage, /\/businesses/);
+  assert.match(forecast, /projectedRemaining/);
+  assert.match(forecast, /shortfall/);
+});
+
+
+test('la prévision de remboursement ne compte pas les créances comme argent disponible', () => {
+  const debtsPage = fs.readFileSync(new URL('../src/app/(app)/debts/page.js', import.meta.url), 'utf8');
+  assert.match(debtsPage, /fundsAvailableForRepayment = sumAvailableIncomeBalances\(incomes, balancesReady\)/);
+  assert.doesNotMatch(debtsPage, /availableCashBalance/);
+  assert.match(debtsPage, /totalPayableRepaid/);
+  assert.match(debtsPage, /totalPayableInitial/);
+  assert.match(debtsPage, /Créer un lien de paiement pour vendre/);
+});

@@ -14,7 +14,7 @@ import { Card, CardTitle } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { isIncomeCountedAsSource } from '@/lib/finance/incomeBalances.mjs';
+import { isIncomeCountedAsSource, isIncomeVisibleInIncomeList } from '@/lib/finance/incomeBalances.mjs';
 import { CategoryManager } from '@/components/ui/CategoryManager';
 import { CategoryImage } from '@/components/ui/CategoryImage';
 import { CloudinaryImageField } from '@/components/ui/CloudinaryImageField';
@@ -439,6 +439,7 @@ export default function IncomePage() {
     const maximum = incomeMaxAmount === '' ? null : Number(incomeMaxAmount);
     const categories = [...INCOME_CATEGORIES, ...customIncomeCategories];
     const matches = incomesWithBalance.filter((item) => {
+      if (!isIncomeVisibleInIncomeList(item)) return false;
       const category = categories.find((candidate) => candidate.id === item.categoryId);
       const searchText = [item.source, item.note, item.details, item.locationLabel, category?.label, category?.name]
         .filter(Boolean).join(' ').toLocaleLowerCase();

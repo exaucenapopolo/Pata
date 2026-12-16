@@ -75,6 +75,7 @@ export function getExpenseBatchFingerprint(row = {}) {
     row.date,
     row.note,
     row.incomeSourceId || 'all',
+    Array.isArray(row.incomeSourceIds) ? row.incomeSourceIds.map(String).join(',') : '',
     row.paymentMethod || '',
   ].map((value) => String(value ?? '').trim()).join('\u001f');
   let hash = 2166136261;
@@ -83,4 +84,79 @@ export function getExpenseBatchFingerprint(row = {}) {
     hash = Math.imul(hash, 16777619);
   }
   return 'fp_' + (hash >>> 0).toString(36).padStart(7, '0');
+}
+
+/**
+ * Prépare une régularisation groupée : le total est distribué aussi également
+ * que possible entre les catégories, sans perdre les FCFA restants.
+ *
+ * amountMode="remaining" interprète le montant saisi comme le solde réel
+ * restant sur les sources sélectionnées et déduit les dépenses à régulariser.
+ */
+export function buildGroupedExpensePlan(options = {}) {
+  const categories = [...new Set((Array.isArray(options.categoryIds) ? options.categoryIds : [])
+    .map((value) => String(value || '').trim()).filter(Boolean))];
+  const sourceIds = [...new Set((Array.isArray(options.sourceIds) ? options.sourceIds : [])
+    .map((value) => String(value || '').trim()).filter(Boolean))];
+  const availableSources = Array.isArray(options.availableSources) ? options.availableSources : [];
+
+  if (!categories.length) return { valid: false, error: 'Sélectionne au moins une catégorie de dépense.' };
+  if (categories.length > 30) return { valid: false, error: 'Tu peux répartir une dépense groupée sur 30 catégories au maximum.' };
+  if (!sourceIds.length) return { valid: false, error: 'Choisis au moins une source de revenu pour financer ces dépenses.' };
+  if (sourceIds.length > 30) return { valid: false, error: 'Tu peux sélectionner au maximum 30 sources de revenus.' };
+
+  const sourcesById = new Map(availableSources.map((source) => [String(source.id), source]));
+  const selectedSources = sourceIds.map((id) => sourcesById.get(id));
+  if (selectedSources.some((source) => !source || source.balanceAvailable !== true
+    || !Number.isSafeInteger(Number(source.remaining)) || Number(source.remaining) <= 0)) {
+    return { valid: false, error: 'Une source sélectionnée n’est plus disponible. Actualise les soldes puis vérifie ta sélection.' };
+  }
+
+  const availableTotal = selectedSources.reduce((sum, source) => sum + Math.max(0, Number(source.remaining) || 0), 0);
+  const amountMode = options.amountMode === 'remaining' ? 'remaining' : 'spent';
+  const rawEnteredAmount = amountMode === 'remaining' ? options.remainingAmount : options.amount;
+  if (rawEnteredAmount == null || String(rawEnteredAmount).trim() === '') {
+    return { valid: false, error: amountMode === 'remaining'
+      ? 'Indique le solde qui te reste réellement. Saisis 0 si tu n’as plus rien.'
+      : 'Indique le montant que tu as dépensé.' };
+  }
+  const enteredAmount = Number(rawEnteredAmount);
+  if (!Number.isSafeInteger(enteredAmount) || enteredAmount < 0) {
+    return { valid: false, error: amountMode === 'remaining'
+      ? 'Indique le montant entier qui te reste réellement sur les sources sélectionnées.'
+      : 'Indique le montant entier que tu as dépensé.' };
+  }
+
+  const total = amountMode === 'remaining' ? availableTotal - enteredAmount : enteredAmount;
+  if (amountMode === 'remaining' && enteredAmount > availableTotal) {
+    return { valid: false, error: 'Le solde restant saisi dépasse le montant actuellement disponible sur les sources sélectionnées.' };
+  }
+  if (!Number.isSafeInteger(total) || total <= 0) {
+    return { valid: false, error: 'Le montant à régulariser doit être supérieur à zéro.' };
+  }
+  if (total > availableTotal) {
+    return { valid: false, error: 'Le montant à régulariser dépasse le solde disponible des sources sélectionnées (' + availableTotal.toLocaleString('fr-FR') + ' FCFA).' };
+  }
+  if (total < categories.length) {
+    return { valid: false, error: 'Le montant est trop faible pour attribuer au moins 1 FCFA à chacune des catégories sélectionnées.' };
+  }
+
+  const baseAmount = Math.floor(total / categories.length);
+  const remainder = total % categories.length;
+  const rows = categories.map((categoryId, index) => ({
+    categoryId,
+    amount: baseAmount + (index < remainder ? 1 : 0),
+  }));
+
+  return {
+    valid: true,
+    error: '',
+    amountMode,
+    total,
+    availableTotal,
+    remainingAfter: availableTotal - total,
+    sourceIds,
+    sourceNames: selectedSources.map((source) => source.source || source.person || 'Revenu'),
+    rows,
+  };
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { getExpenseOperationKeys, sortExpenseOperationsForSourceReassignment } from '../src/lib/finance/expenseOperations.mjs';
 import { getDayExpenseSelectionKeys, getSelectedExpenseOperations, toggleDayExpenseSelectionKeys, toggleExpenseSelectionKey } from '../src/lib/finance/expenseSelection.mjs';
-import { createExpenseBatchDraftRow, getExpenseBatchFingerprint, getExpenseBatchIdempotencyKey, getExpenseBatchSourceTotals, getExpenseBatchTotal, validateExpenseBatchRows } from '../src/lib/finance/expenseBatch.mjs';
+import { buildGroupedExpensePlan, createExpenseBatchDraftRow, getExpenseBatchFingerprint, getExpenseBatchIdempotencyKey, getExpenseBatchSourceTotals, getExpenseBatchTotal, validateExpenseBatchRows } from '../src/lib/finance/expenseBatch.mjs';
 
 const read = (file) => fs.readFileSync(file, 'utf8');
 
@@ -488,4 +488,76 @@ test('les alertes de proximité et de dépassement peuvent interrompre la sauveg
   assert.match(finance, /confirmationRequired: true/);
   assert.match(page, /result\.confirmationRequired/);
   assert.match(page, /confirmBudgetOverrun: true/);
+});
+
+
+test('une dépense groupée répartit le total équitablement entre plus de dix catégories et conserve chaque FCFA', () => {
+  const categories = ['food','transport','internet','health','leisure','clothing','home','education','family','fees','other'];
+  const plan = buildGroupedExpensePlan({
+    categoryIds: categories,
+    sourceIds: ['salary','sales'],
+    availableSources: [
+      { id: 'salary', source: 'Salaire', remaining: 15000, balanceAvailable: true },
+      { id: 'sales', source: 'Ventes', remaining: 10000, balanceAvailable: true },
+      { id: 'not-selected', source: 'Autre revenu', remaining: 50000, balanceAvailable: true },
+    ],
+    amountMode: 'spent',
+    amount: '20002',
+  });
+  assert.equal(plan.valid, true);
+  assert.equal(plan.rows.length, 11);
+  assert.equal(plan.total, 20002);
+  assert.equal(plan.rows.reduce((sum, row) => sum + row.amount, 0), 20002);
+  assert.deepEqual(plan.rows.slice(0, 3).map((row) => row.amount), [1819,1819,1819]);
+  assert.deepEqual(plan.sourceIds, ['salary','sales']);
+  assert.equal(plan.remainingAfter, 4998);
+});
+
+test('le mode solde restant calcule les dépenses manquantes sur les seules sources sélectionnées', () => {
+  const plan = buildGroupedExpensePlan({
+    categoryIds: ['food','transport','internet'],
+    sourceIds: ['salary','sales'],
+    availableSources: [
+      { id: 'salary', source: 'Salaire', remaining: 16000, balanceAvailable: true },
+      { id: 'sales', source: 'Ventes', remaining: 9000, balanceAvailable: true },
+      { id: 'gift', source: 'Cadeau non utilisé', remaining: 30000, balanceAvailable: true },
+    ],
+    amountMode: 'remaining',
+    remainingAmount: '7000',
+  });
+  assert.equal(plan.valid, true);
+  assert.equal(plan.availableTotal, 25000);
+  assert.equal(plan.total, 18000);
+  assert.deepEqual(plan.rows.map((row) => row.amount), [6000,6000,6000]);
+  assert.equal(plan.remainingAfter, 7000);
+  assert.deepEqual(plan.sourceIds, ['salary','sales']);
+});
+
+test('une dépense groupée refuse les sources absentes, les soldes inconnus et les montants incohérents', () => {
+  const base = {
+    categoryIds: ['food'],
+    sourceIds: ['salary'],
+    availableSources: [{ id: 'salary', source: 'Salaire', remaining: 10000, balanceAvailable: true }],
+    amountMode: 'spent',
+    amount: 5000,
+  };
+  assert.equal(buildGroupedExpensePlan({ ...base, sourceIds: [] }).valid, false);
+  assert.equal(buildGroupedExpensePlan({ ...base, sourceIds: ['missing'] }).valid, false);
+  assert.equal(buildGroupedExpensePlan({ ...base, availableSources: [{ id: 'salary', remaining: null, balanceAvailable: false }] }).valid, false);
+  assert.equal(buildGroupedExpensePlan({ ...base, amountMode: 'remaining', remainingAmount: 12000 }).valid, false);
+  assert.equal(buildGroupedExpensePlan({ ...base, amountMode: 'remaining', remainingAmount: '' }).valid, false);
+  assert.equal(buildGroupedExpensePlan({ ...base, categoryIds: Array.from({length:31},(_,i)=>'cat-'+i) }).valid, false);
+});
+
+test('la dépense groupée relie chaque opération à la sélection explicite de sources et protège les reprises', () => {
+  const page = read('src/app/(app)/expenses/page.js');
+  const finance = read('src/lib/ai/financialTools.js');
+  assert.match(page, /Dépense groupée/);
+  assert.match(page, /buildGroupedExpensePlan/);
+  assert.match(page, /incomeSourceIds: planForSubmit\.sourceIds/);
+  assert.match(page, /groupedExpensePlanSnapshot/);
+  assert.match(page, /getExpenseBatchIdempotencyKey\(stableRow\)/);
+  assert.match(finance, /const selectedIncomeSourceIds = Array\.isArray\(input\.incomeSourceIds\)/);
+  assert.match(finance, /else if \(selectedIncomeSourceIds\.length\)/);
+  assert.match(finance, /for \(const income of selectedBalances\)/);
 });

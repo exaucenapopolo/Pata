@@ -5,6 +5,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { HandCoins, ArrowDownLeft, ArrowUpRight, CalendarClock, History, ChevronDown, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useDebts } from '@/hooks/useDebts';
+import { useIncomes } from '@/hooks/useIncomes';
+import { sumAvailableIncomeBalances } from '@/lib/finance/incomeBalances.mjs';
+import { calculateDebtSettlementProjection } from '@/lib/finance/debtSettlementForecast.mjs';
 import { useProfile } from '@/hooks/useProfile';
 import { listDebtRepayments, updateDebtDueDate, deleteDebt } from '@/lib/firestore/debts';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -34,6 +37,7 @@ export default function DebtsPage() {
   const { user } = useAuth();
   const { profile } = useProfile();
   const { debts, loading } = useDebts();
+  const { incomes, balancesReady } = useIncomes();
   const [filter, setFilter] = usePersistentPageState('debts', 'filter', 'all', user?.uid);
   const [expandedDebtId, setExpandedDebtId] = usePersistentPageState('debts', 'expandedDebtId', '', user?.uid);
   const [repaymentsByDebt, setRepaymentsByDebt] = useState({});
@@ -53,6 +57,11 @@ export default function DebtsPage() {
   const payables = openDebts.filter((debt) => debt.type === 'i_owe');
   const totalReceivable = receivables.reduce((sum, debt) => sum + (Number(debt.remaining) || 0), 0);
   const totalPayable = payables.reduce((sum, debt) => sum + (Number(debt.remaining) || 0), 0);
+  const historicalPayables = debts.filter((debt) => debt.type === 'i_owe' && debt.status !== 'cancelled');
+  const totalPayableInitial = historicalPayables.reduce((sum, debt) => sum + Math.max(0, Number(debt.amount) || 0), 0);
+  const totalPayableRepaid = historicalPayables.reduce((sum, debt) => sum + Math.max(0, (Number(debt.amount) || 0) - (Number(debt.remaining) || 0)), 0);
+  const fundsAvailableForRepayment = sumAvailableIncomeBalances(incomes, balancesReady);
+  const settlementForecast = calculateDebtSettlementProjection(fundsAvailableForRepayment, totalPayable);
   const receivablePeopleCount = new Set(receivables.map((debt) => String(debt.person || '').trim().toLocaleLowerCase('fr-FR')).filter(Boolean)).size;
   const payablePeopleCount = new Set(payables.map((debt) => String(debt.person || '').trim().toLocaleLowerCase('fr-FR')).filter(Boolean)).size;
   const premiumExpiry = profile?.premiumUntil?.toDate ? profile.premiumUntil.toDate() : new Date(profile?.premiumUntil || 0);
@@ -163,7 +172,47 @@ export default function DebtsPage() {
           <p className="text-xs font-semibold text-amber-800">Je dois</p>
           <p className="mt-1 text-xl font-bold text-amber-900">{formatCurrency(totalPayable)}</p>
           <p className="mt-1 text-[11px] text-amber-800">{payablePeopleCount} créancier(s) ou banque(s) à qui tu dois</p>
+          <p className="mt-1 text-[10px] leading-4 text-amber-800">Déjà remboursé : {formatCurrency(totalPayableRepaid)} sur {formatCurrency(totalPayableInitial)}</p>
         </div>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-slate-900">Prévision après remboursement</h2>
+            <p className="mt-1 text-[11px] leading-5 text-slate-500">Simulation : combien il te resterait si tu réglais maintenant toutes les dettes encore ouvertes. Les créances que l’on te doit ne sont pas comptées comme de l’argent déjà reçu.</p>
+          </div>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><HandCoins size={18}/></span>
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-[10px] text-slate-500">Argent actuellement disponible</p>
+            <p className="mt-1 text-sm font-bold text-slate-900">{fundsAvailableForRepayment == null ? 'Vérification…' : formatCurrency(fundsAvailableForRepayment)}</p>
+          </div>
+          <div className="rounded-xl bg-amber-50 p-3">
+            <p className="text-[10px] text-amber-800">Dettes encore à rembourser</p>
+            <p className="mt-1 text-sm font-bold text-amber-900">{formatCurrency(totalPayable)}</p>
+          </div>
+          <div className={'rounded-xl p-3 ' + (settlementForecast.canCover === false ? 'bg-rose-50' : 'bg-emerald-50')}>
+            <p className={'text-[10px] ' + (settlementForecast.canCover === false ? 'text-rose-800' : 'text-emerald-800')}>Reste prévisionnel</p>
+            <p className={'mt-1 text-sm font-extrabold ' + (settlementForecast.canCover === false ? 'text-rose-900' : 'text-emerald-900')}>
+              {settlementForecast.projectedRemaining == null ? 'Indisponible' : settlementForecast.canCover
+                ? formatCurrency(settlementForecast.projectedRemaining)
+                : 'Déficit de ' + formatCurrency(settlementForecast.shortfall)}
+            </p>
+          </div>
+        </div>
+        {settlementForecast.canCover === false && <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+          <p className="text-xs font-semibold text-amber-950">Tes disponibilités ne couvriraient pas encore toutes les dettes.</p>
+          <p className="mt-1 text-[11px] leading-5 text-amber-900">Il manquerait {formatCurrency(settlementForecast.shortfall)}. Continue à développer tes revenus réels et tes ventes avant de prévoir un remboursement total.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Link href="/income?new=1" className="inline-flex min-h-9 items-center rounded-lg bg-[#075b43] px-3 text-[11px] font-semibold text-white">Enregistrer un revenu encaissé</Link>
+            <Link href="/businesses" className="inline-flex min-h-9 items-center rounded-lg border border-amber-300 bg-white px-3 text-[11px] font-semibold text-amber-900">Créer un lien de paiement pour vendre</Link>
+          </div>
+          <p className="mt-2 text-[10px] leading-4 text-amber-800">Dans l’espace Entreprise, tu peux préparer des offres et créer des liens de paiement pour vendre tes articles ou services.</p>
+        </div>}
+        {settlementForecast.canCover === true && <p className="mt-3 text-[11px] leading-5 text-emerald-800">Selon les soldes actuellement vérifiés, tu pourrais régler toutes les dettes ouvertes et conserver {formatCurrency(settlementForecast.projectedRemaining)}.</p>}
+        {settlementForecast.projectedRemaining == null && <p className="mt-3 text-[11px] text-slate-500">La prévision sera affichée dès que les soldes de tes revenus auront été vérifiés.</p>}
       </section>
 
       <ScheduledTransactionsPanel kinds={['loan_given', 'debt_borrowed', 'debt_repayment', 'repayment_received']} isPremium={isPremium} />
@@ -211,6 +260,15 @@ export default function DebtsPage() {
                 <div><p className="text-[10px] text-slate-500">Enregistré depuis</p><p className="mt-1 text-sm font-semibold text-slate-800">{since ? formatDate(since) : 'Date inconnue'}</p></div>
                 <div className="col-span-2 flex items-center gap-1.5 text-[11px] text-slate-500"><CalendarClock size={13}/> Échéance : {due ? formatDate(due) : 'Non précisée'}</div>
               </div>
+              {!isReceivable && remaining > 0 && fundsAvailableForRepayment != null && <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2">
+                <p className="text-[10px] font-semibold text-slate-600">Prévision si tu rembourses cette dette maintenant</p>
+                {(() => {
+                  const forecast = calculateDebtSettlementProjection(fundsAvailableForRepayment, remaining);
+                  return <p className={'mt-1 text-xs font-bold ' + (forecast.canCover ? 'text-emerald-700' : 'text-rose-700')}>
+                    {forecast.canCover ? 'Il te resterait ' + formatCurrency(forecast.projectedRemaining) : 'Il te manquerait ' + formatCurrency(forecast.shortfall)}
+                  </p>;
+                })()}
+              </div>}
               {debt.linkStatus === 'pending' && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800">Demande envoyée à un autre compte Pata. La dette reste enregistrée chez toi pendant l’attente de sa réponse.</p>}
               {debt.linkStatus === 'accepted' && <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] text-emerald-800">Dette synchronisée avec un autre compte Pata. Les remboursements déclarés par le débiteur devront être confirmés par le créancier.</p>}
               {debt.linkStatus === 'rejected' && <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">La demande de liaison n’a pas été acceptée. Ton suivi personnel reste actif.</p>}
