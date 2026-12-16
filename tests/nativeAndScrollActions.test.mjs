@@ -111,6 +111,8 @@ test('les messages de confirmation restent au-dessus des raccourcis et ne couvre
   const raisedToast = /bottom-\\[calc\\(10rem\\+env\\(safe-area-inset-bottom\\)\\)\\].*z-\\[110\\].*lg:bottom-24/;
   assert.match(sms, raisedToast);
   assert.match(quickCapture, raisedToast);
+  assert.ok(sms.includes('notice && pending.length === 0 && !blockingDialogOpen'));
+  assert.ok(quickCapture.includes('notice && !blockingDialogOpen'));
 });
 
 test('la fenêtre d’aide PWA reste visible même lorsque les autres boutons sont masqués', () => {

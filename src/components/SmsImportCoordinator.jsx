@@ -1032,7 +1032,7 @@ export function SmsImportCoordinator() {
       {pending.length > 0 && !modalOpen && !blockingDialogOpen && <button type="button" onClick={() => setModalOpen(true)} className="pata-sms-import-launcher fixed bottom-[calc(10rem+env(safe-area-inset-bottom))] right-3 z-[46] flex min-h-11 items-center gap-2 rounded-full bg-[#075b43] px-4 py-3 text-xs font-semibold text-white shadow-lg shadow-slate-900/10 transition-transform active:scale-[.98] lg:bottom-6 lg:left-1/2 lg:right-auto lg:-translate-x-1/2">
         <MessageSquareText size={15}/> {pending.length} import{pending.length > 1 ? 's' : ''} à confirmer
       </button>}
-      {notice && pending.length === 0 && <div role="status" className="fixed bottom-[calc(10rem+env(safe-area-inset-bottom))] left-3 right-3 z-[110] flex items-start gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-lg lg:bottom-24 lg:left-auto lg:max-w-sm">
+      {notice && pending.length === 0 && !blockingDialogOpen && <div role="status" className="fixed bottom-[calc(10rem+env(safe-area-inset-bottom))] left-3 right-3 z-[110] flex items-start gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-lg lg:bottom-24 lg:left-auto lg:max-w-sm">
         <AlertTriangle size={15} className="mt-0.5 shrink-0 text-brand-700"/>
         <div className="min-w-0 flex-1 space-y-2">
           <p>{notice}</p>
