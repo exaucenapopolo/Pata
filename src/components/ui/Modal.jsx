@@ -6,7 +6,7 @@ import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { bodyScrollLockManager } from '@/lib/ui/bodyScrollLock.mjs';
 
-export function Modal({ open, onClose, title, children, className, bodyClassName, backdropClassName, fullScreen = false, priority = false }) {
+export function Modal({ open, onClose, title, children, footer, className, bodyClassName, backdropClassName, fullScreen = false, priority = false }) {
   const [mounted, setMounted] = useState(false);
   const onCloseRef = useRef(onClose);
 
@@ -57,7 +57,8 @@ export function Modal({ open, onClose, title, children, className, bodyClassName
             <X size={18} />
           </button>
         </header>
-        <div className={cn('min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5', bodyClassName)}>{children}</div>
+        <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5', bodyClassName)}>{children}</div>
+        {footer ? <div className="pata-modal-footer flex shrink-0 items-center gap-2 border-t border-slate-100 bg-white px-4 py-3 sm:px-5">{footer}</div> : null}
       </section>
     </div>,
     document.body

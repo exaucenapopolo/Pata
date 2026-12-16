@@ -329,11 +329,13 @@ html.dark[data-pata-background="lavender"] .pata-app-shell {
 /* Fenêtres professionnelles : même feuille Android que Dépenses et Revenus. */
 .business-modal-body {
   box-sizing: border-box;
-  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+  padding: 1rem;
 }
 .business-modal-form,
 .business-modal-content {
@@ -341,15 +343,12 @@ html.dark[data-pata-background="lavender"] .pata-app-shell {
   min-width: 0;
   width: 100%;
 }
-.business-modal-form > :last-child,
-.business-modal-content > :last-child {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  background: #fff;
-  padding-top: .75rem;
-  padding-bottom: calc(.5rem + env(safe-area-inset-bottom));
+.pata-modal-footer {
+  box-sizing: border-box;
+  min-width: 0;
+  padding-bottom: max(.75rem, env(safe-area-inset-bottom));
 }
 @media (min-width: 640px) {
   .business-modal-body { padding: 1.25rem; }
+  .pata-modal-footer { padding-bottom: .75rem; }
 }
