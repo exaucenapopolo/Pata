@@ -6362,7 +6362,17 @@ async function handleUpsertBudgets(request) {
           updatedAt: FieldValue.serverTimestamp(),
         };
         if (existing) {
-          transaction.update(existing.ref, data);
+          // Les anciennes enveloppes n'avaient pas de point de départ précis.
+          // Au premier nouvel enregistrement, on démarre leur suivi maintenant
+          // pour ne pas réimporter les dépenses déjà faites avant le budget.
+          const existingData = existing.data() || {};
+          const trackingBoundary = existingData.trackingStartAt
+            ? {}
+            : {
+              trackingStartDate: getDoualaDateKey(),
+              trackingStartAt: FieldValue.serverTimestamp(),
+            };
+          transaction.update(existing.ref, { ...data, ...trackingBoundary });
         } else {
           transaction.create(budgetCollection.doc(), {
             categoryId: item.categoryId,
@@ -6419,8 +6429,15 @@ async function handleUpsertBudget(request) {
       const budgetData = { amount, value, calculationType, frequency, updatedAt: FieldValue.serverTimestamp() };
       if (!existingSnap.empty) {
         const existing = existingSnap.docs[0];
-        transaction.update(existing.ref, budgetData);
-        return { id: existing.id, updated: true };
+        const existingData = existing.data() || {};
+        const trackingBoundary = existingData.trackingStartAt
+          ? {}
+          : {
+            trackingStartDate: getDoualaDateKey(),
+            trackingStartAt: FieldValue.serverTimestamp(),
+          };
+        transaction.update(existing.ref, { ...budgetData, ...trackingBoundary });
+        return { id: existing.id, updated: true, trackingBoundaryInitialized: !existingData.trackingStartAt };
       }
       const userData = userSnap.data();
       const currentMonth = getDoualaMonthKey();
