@@ -108,9 +108,12 @@ test('les lanceurs flottants se masquent pendant une fenêtre puis reviennent à
 test('les messages de confirmation restent au-dessus des raccourcis et ne couvrent plus la croix', () => {
   const sms = read('../src/components/SmsImportCoordinator.jsx');
   const quickCapture = read('../src/components/QuickCaptureCoordinator.jsx');
-  const raisedToast = /bottom-\\[calc\\(10rem\\+env\\(safe-area-inset-bottom\\)\\)\\].*z-\\[110\\].*lg:bottom-24/;
-  assert.match(sms, raisedToast);
-  assert.match(quickCapture, raisedToast);
+  const raisedBottom = 'bottom-[calc(10rem+env(safe-area-inset-bottom))]';
+  for (const source of [sms, quickCapture]) {
+    assert.ok(source.includes(raisedBottom));
+    assert.ok(source.includes('z-[110]'));
+    assert.ok(source.includes('lg:bottom-24'));
+  }
   assert.ok(sms.includes('notice && pending.length === 0 && !blockingDialogOpen'));
   assert.ok(quickCapture.includes('notice && !blockingDialogOpen'));
 });
