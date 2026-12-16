@@ -4,11 +4,13 @@ import { useEffect, useState } from 'react';
 import { BrainCircuit } from 'lucide-react';
 import { AssistantChat } from './AssistantChat';
 import { fitAssistantPrompt } from '@/lib/ai/promptLimits.mjs';
+import { useBlockingDialog } from '@/hooks/useBlockingDialog';
 
 export function AssistantButton({ showLauncher = true }) {
   const [open, setOpen] = useState(false);
   const [initialPrompt, setInitialPrompt] = useState('');
   const [initialPromptWasTruncated, setInitialPromptWasTruncated] = useState(false);
+  const blockingDialogOpen = useBlockingDialog();
 
   useEffect(() => {
     const handleOpen = (event) => {
@@ -23,7 +25,7 @@ export function AssistantButton({ showLauncher = true }) {
 
   return (
     <>
-      {showLauncher && (
+      {showLauncher && !blockingDialogOpen && (
       <button
         onClick={() => setOpen(true)}
         data-pata-tour="assistant-entry"

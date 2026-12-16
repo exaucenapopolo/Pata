@@ -4,9 +4,11 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus } from 'lucide-react';
 import { shouldShowScrollAction } from '@/lib/ui/scrollActionVisibility.mjs';
+import { useBlockingDialog } from '@/hooks/useBlockingDialog';
 
 export function ScrollAwareAddButton({ label, ariaLabel, onClick, disabled = false, visible = true, threshold = 240 }) {
   const [scrolled, setScrolled] = useState(false);
+  const blockingDialogOpen = useBlockingDialog();
 
   useEffect(() => {
     if (!visible) {
@@ -34,7 +36,7 @@ export function ScrollAwareAddButton({ label, ariaLabel, onClick, disabled = fal
     };
   }, [threshold, visible]);
 
-  if (!visible || !scrolled || typeof document === 'undefined') return null;
+  if (!visible || blockingDialogOpen || !scrolled || typeof document === 'undefined') return null;
 
   // Sortir le bouton de <main> évite qu'un conteneur de défilement,
   // son overflow ou un contexte de transformation le colle à la liste.

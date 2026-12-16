@@ -3,10 +3,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { MessageCircle } from 'lucide-react';
+import { useBlockingDialog } from '@/hooks/useBlockingDialog';
 
 export function SupportLauncher() {
   const pathname = usePathname() || '/';
-  if (pathname.startsWith('/support') || pathname.startsWith('/admin')
+  const blockingDialogOpen = useBlockingDialog();
+  if (blockingDialogOpen || pathname.startsWith('/support') || pathname.startsWith('/admin')
     || pathname.startsWith('/login') || pathname.startsWith('/register') || pathname.startsWith('/forgot-password')) return null;
 
   return (

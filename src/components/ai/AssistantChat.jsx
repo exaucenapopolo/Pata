@@ -769,7 +769,10 @@ export function AssistantChat({ open, onClose, initialPrompt = "", initialPrompt
   if (!open) return null;
 
   return (
-    <div 
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Assistante financière Mč"
       className="fixed inset-0 z-[90] flex items-stretch justify-center bg-slate-950/35 px-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:items-center sm:px-3 sm:py-3 md:px-6 md:py-6"
       onClick={onClose}
     >

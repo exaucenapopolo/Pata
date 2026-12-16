@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { shouldShowScrollAction } from '../src/lib/ui/scrollActionVisibility.mjs';
+import { BLOCKING_DIALOG_SELECTOR, hasBlockingDialog } from '../src/lib/ui/dialogVisibility.mjs';
 
 const read = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
 
@@ -76,4 +77,44 @@ test('le bouton Ajouter est rendu hors de la zone scrollable et reste attaché a
   assert.match(component, /bottom:\s*'calc\(5\.5rem \+ env\(safe-area-inset-bottom\)\)'/);
   assert.match(component, /zIndex:\s*55/);
   assert.match(component, /document\.scrollingElement\?\.scrollTop/);
+});
+
+
+test('la détection partagée reconnaît toutes les fenêtres modales accessibles', () => {
+  assert.equal(BLOCKING_DIALOG_SELECTOR, '[role="dialog"][aria-modal="true"]');
+  assert.equal(hasBlockingDialog({ querySelector: () => null }), false);
+  assert.equal(hasBlockingDialog({ querySelector: () => ({}) }), true);
+  assert.equal(hasBlockingDialog(null), false);
+});
+
+test('les lanceurs flottants se masquent pendant une fenêtre puis reviennent à sa fermeture', () => {
+  const add = read('../src/components/layout/ScrollAwareAddButton.jsx');
+  const assistant = read('../src/components/ai/AssistantButton.jsx');
+  const support = read('../src/components/support/SupportLauncher.jsx');
+  const sms = read('../src/components/SmsImportCoordinator.jsx');
+  const pwa = read('../src/components/PWAInstallButton.jsx');
+  const chat = read('../src/components/ai/AssistantChat.jsx');
+  for (const component of [add, assistant, support, sms, pwa]) {
+    assert.ok(component.includes('useBlockingDialog'), 'un bouton flottant ne suit pas la détection commune');
+  }
+  assert.ok(add.includes('blockingDialogOpen || !scrolled'));
+  assert.ok(assistant.includes('showLauncher && !blockingDialogOpen'));
+  assert.ok(support.includes('if (blockingDialogOpen || pathname.startsWith'));
+  assert.ok(sms.includes('pending.length > 0 && !modalOpen && !blockingDialogOpen'));
+  assert.ok(pwa.includes('{!blockingDialogOpen && <button'));
+  assert.ok(chat.includes('role="dialog"') && chat.includes('aria-modal="true"'));
+});
+
+test('les messages de confirmation restent au-dessus des raccourcis et ne couvrent plus la croix', () => {
+  const sms = read('../src/components/SmsImportCoordinator.jsx');
+  const quickCapture = read('../src/components/QuickCaptureCoordinator.jsx');
+  const raisedToast = /bottom-\\[calc\\(10rem\\+env\\(safe-area-inset-bottom\\)\\)\\].*z-\\[110\\].*lg:bottom-24/;
+  assert.match(sms, raisedToast);
+  assert.match(quickCapture, raisedToast);
+});
+
+test('la fenêtre d’aide PWA reste visible même lorsque les autres boutons sont masqués', () => {
+  const pwa = read('../src/components/PWAInstallButton.jsx');
+  assert.ok(pwa.includes('role="dialog" aria-modal="true" aria-label="Installer Pata"'));
+  assert.ok(pwa.includes('{help && <div'));
 });
