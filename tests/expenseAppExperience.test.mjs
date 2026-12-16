@@ -371,7 +371,7 @@ test('le changement groupé de date conserve les répartitions et actualise les 
   assert.match(handler, /getExpenseOperationKeys/);
   assert.match(handler, /transaction\.update\(expensesRef\.doc\(part\.id\), \{\s*date: targetDate/);
   assert.match(handler, /applyBudgetSpendDelta/);
-  assert.match(handler, /getBudgetSpendAmount/);
+  assert.match(handler, /calculateBudgetEnvelopeSpent\(budget, targetRows, targetDate\.slice\(0, 7\)\)/);
   assert.match(handler, /confirmationRequired/);
   assert.match(route, /'expenses\/update-date-many': \{ POST: handleUpdateExpensesDateBulk \}/);
   assert.match(route, /updateExpenseOperationsDateForUser\(/);
@@ -457,11 +457,11 @@ test('le suivi budgétaire est calculé pour la bonne catégorie et la bonne sou
   const updateEnd = finance.indexOf('export async function reassignExpenseOperationsToSourceForUser', updateStart);
   const create = finance.slice(createStart, createEnd);
   const update = finance.slice(updateStart, updateEnd);
-  assert.match(create, /getBudgetSpendAmount\(budgetSpendSummary, categoryId, sourceId\)/);
+  assert.match(create, /calculateBudgetEnvelopeSpent\(budget, budgetExpenseRows, String\(date\)\.slice\(0, 7\)\)/);
   assert.match(create, /const planned = sourceId === 'all' \? amount : \(plannedBySource\.get\(sourceId\) \|\| 0\)/);
   assert.match(create, /status = spentAfter > limit \? 'over_limit' : percentUsed >= 90 \? 'near_limit'/);
   assert.match(create, /budgetImpact,/);
-  assert.match(update, /getBudgetSpendAmount\(summaryForBudgetCheck, categoryId, budgetSourceId\)/);
+  assert.match(update, /calculateBudgetEnvelopeSpent\(budget, baselineExpenses, newMonth\)/);
   assert.match(update, /budgetImpact,/);
   assert.match(page, /budgetFeedbackEnabled/);
   assert.match(page, /Suivi automatique des enveloppes/);
