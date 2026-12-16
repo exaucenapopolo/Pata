@@ -158,6 +158,28 @@ export function calculateBudgetEnvelopeSpent(budget = {}, expenses = [], month =
  * only the still-unspent part of other envelopes; spent envelope amounts must
  * not be reserved a second time.
  */
+
+/**
+ * Summarize only active budget envelopes.
+ * Expense categories without an envelope can contain historical spending,
+ * but those operations must never reduce the remaining amount of this plan.
+ */
+export function calculateBudgetEnvelopeTotals(categories = []) {
+  return (Array.isArray(categories) ? categories : []).reduce((totals, category) => {
+    const hasActiveEnvelope = Boolean(category?.budgetId)
+      && Number.isFinite(Number(category?.allocated))
+      && Number(category.allocated) > 0;
+    if (!hasActiveEnvelope) return totals;
+
+    const allocated = Math.round(Number(category.allocated));
+    const spent = Math.round(Math.max(0, Number(category.spent) || 0));
+    totals.allocated += allocated;
+    totals.spent += spent;
+    totals.remaining += allocated - spent;
+    return totals;
+  }, { allocated: 0, spent: 0, remaining: 0 });
+}
+
 export function calculateBudgetAvailableToAllocate({
   sourceRemaining = 0,
   budgets = [],

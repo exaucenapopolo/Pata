@@ -7,6 +7,7 @@ import {
   restoreBudgetPlannerLine,
   calculateBudgetEnvelopeSpent,
   calculateBudgetAvailableToAllocate,
+  calculateBudgetEnvelopeTotals,
   isExpenseInBudgetTrackingPeriod,
 } from '../src/lib/finance/budgetPlanner.mjs';
 
@@ -167,4 +168,31 @@ test('les dépenses passées réduisent le solde source mais pas la nouvelle env
   ];
   const available = calculateBudgetAvailableToAllocate({ sourceRemaining: 18000, budgets: [budget], expenses, month: '2026-12' });
   assert.equal(available, 14500);
+});
+
+test('les compteurs du tableau de bord ignorent les dépenses des catégories sans enveloppe active', () => {
+  const totals = calculateBudgetEnvelopeTotals([
+    { budgetId: 'food-budget', allocated: 18000, spent: 0 },
+    { budgetId: 'transport-budget', allocated: 5000, spent: 1200 },
+    // These were spent before budgeting, or belong to categories not allocated.
+    { allocated: 0, spent: 8000 },
+    { budgetId: null, allocated: 9000, spent: 4000 },
+    { budgetId: 'deleted-envelope', allocated: 0, spent: 600 },
+  ]);
+
+  assert.deepEqual(totals, {
+    allocated: 23000,
+    spent: 1200,
+    remaining: 21800,
+  });
+});
+
+test('le compteur restant des enveloppes reprend le solde intégralement alloué', () => {
+  const totals = calculateBudgetEnvelopeTotals([
+    { budgetId: 'food-budget', allocated: 18000, spent: 0 },
+  ]);
+
+  assert.equal(totals.allocated, 18000);
+  assert.equal(totals.spent, 0);
+  assert.equal(totals.remaining, 18000);
 });

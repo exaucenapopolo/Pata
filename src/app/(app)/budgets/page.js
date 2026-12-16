@@ -30,7 +30,7 @@ import { usePersistentPageState } from '@/hooks/usePersistentPageState';
 import { NextBestAction } from '@/components/NextBestAction';
 import { useAppDialog } from '@/hooks/useAppDialog';
 import { CalculatorLauncher } from '@/components/finance/CalculatorPanel';
-import { calculateBudgetPlan, restoreBudgetPlannerLine, calculateBudgetAvailableToAllocate, isExpenseInBudgetTrackingPeriod } from '@/lib/finance/budgetPlanner.mjs';
+import { calculateBudgetPlan, restoreBudgetPlannerLine, calculateBudgetAvailableToAllocate, calculateBudgetEnvelopeTotals, isExpenseInBudgetTrackingPeriod } from '@/lib/finance/budgetPlanner.mjs';
 import { buildBudgetRecommendations } from '@/lib/finance/budgetRecommendations.mjs';
 
 const todayMonth = () => getLocalMonth();
@@ -234,9 +234,13 @@ export default function BudgetsPage() {
     [enriched]
   );
 
-  const totalAllocated = enriched.reduce((s, c) => s + c.allocated, 0);
-  const totalSpent = enriched.reduce((s, c) => s + c.spent, 0);
-  const budgetRemaining = totalAllocated - totalSpent;
+  const budgetTotals = useMemo(
+    () => calculateBudgetEnvelopeTotals(budgetedCategories),
+    [budgetedCategories],
+  );
+  const totalAllocated = budgetTotals.allocated;
+  const totalSpent = budgetTotals.spent;
+  const budgetRemaining = budgetTotals.remaining;
   const selectedBudgetIncome = budgetIncomeSources.find((income) => income.id === selectedIncome) || null;
   const liveDetails = details ? (enriched.find((category) => category.id === details.id) || details) : null;
   const detailsRunway = useMemo(() => {
@@ -264,11 +268,11 @@ export default function BudgetsPage() {
   const createBudgetItemsTotal = createBudgetPlan.total;
   const templatePlan = calculateBudgetPlan(templateItems, templateBaseAmount);
   const spendingInsights = useMemo(
-    () => enriched
+    () => budgetedCategories
       .filter((category) => Number(category.spent) > 0)
       .sort((a, b) => Number(b.spent) - Number(a.spent))
       .slice(0, 6),
-    [enriched],
+    [budgetedCategories],
   );
   const highestCategorySpend = spendingInsights.length
     ? Math.max(...spendingInsights.map((category) => Number(category.spent) || 0))
