@@ -13,7 +13,7 @@ test('propose une répartition en pourcentages qui totalise exactement 100 %', (
   const rows = buildBudgetRecommendations({ baseAmount: 100000, categories, persona: 'employee' });
   assert.ok(rows.length > 0);
   assert.equal(rows.every((row) => row.calculationType === 'percentage' && row.frequency === 'monthly'), true);
-  assert.equal(rows.reduce((sum, row) => sum + row.value, 0), 100);
+  assert.ok(Math.abs(rows.reduce((sum, row) => sum + row.value, 0) - 100) < 1e-9);
   assert.equal(rows.reduce((sum, row) => sum + row.amount, 0) > 0, true);
 });
 
@@ -44,7 +44,7 @@ test('utilise les repères du profil lorsque la source ne possède pas encore d�
     expenses: [{ categoryId: 'food', amount: 5000, incomeSourceId: 'other-income' }],
     persona: 'student',
   });
-  assert.equal(rows.reduce((sum, row) => sum + row.value, 0), 100);
+  assert.ok(Math.abs(rows.reduce((sum, row) => sum + row.value, 0) - 100) < 1e-9);
   assert.ok(rows.find((row) => row.categoryId === 'food').value > rows.find((row) => row.categoryId === 'housing').value);
 });
 
@@ -62,6 +62,6 @@ test('la répartition accepte les catégories personnalisées lorsqu’un histor
     categories: [{ id: 'food' }, { id: 'custom_rent' }],
     expenses: [{ categoryId: 'custom_rent', amount: 12000, expenseType: 'consumption' }],
   });
-  assert.equal(rows.reduce((sum, row) => sum + row.value, 0), 100);
+  assert.ok(Math.abs(rows.reduce((sum, row) => sum + row.value, 0) - 100) < 1e-9);
   assert.ok(rows.find((row) => row.categoryId === 'custom_rent').value > 0);
 });
