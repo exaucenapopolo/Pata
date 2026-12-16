@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Plus, Trash2, TrendingUp, CheckCircle2, Save, RotateCcw, Percent,
-  PiggyBank, Target, Pencil, AlertTriangle, Calculator, ArrowRight, Clock3, MapPin, Pin, Building2, Wallet
+  PiggyBank, Target, Pencil, AlertTriangle, Calculator, ArrowRight, Clock3, MapPin, Pin, Building2, Wallet, Sparkles
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -34,6 +34,7 @@ import { createIncome, updateIncome, deleteIncome, setIncomePinned } from '@/lib
 import { createBusinessTransaction } from '@/lib/business/client';
 import { upsertBudget, upsertBudgets } from '@/lib/firestore/budgets';
 import { calculateBudgetPlan, calculateBudgetLine } from '@/lib/finance/budgetPlanner.mjs';
+import { buildBudgetRecommendations } from '@/lib/finance/budgetRecommendations.mjs';
 import { computeBudgetBreakdown } from '@/lib/budgetRules';
 import { INCOME_CATEGORIES, EXPENSE_CATEGORIES, CAMEROON_BANKS } from '@/lib/constants';
 import { formatCurrency, formatDate, normalizeExpenseCategoryId } from '@/lib/utils';
@@ -249,6 +250,8 @@ export default function IncomePage() {
   const [vitalApplyError, setVitalApplyError] = useState('');
   const [vitalApplyBusy, setVitalApplyBusy] = useState(false);
   const [vitalError, setVitalError] = useState('');
+  const [vitalBudgetPersona, setVitalBudgetPersona] = usePersistentPageState('income', 'vitalBudgetPersona', 'employee', user?.uid);
+  const [vitalSuggestionMessage, setVitalSuggestionMessage] = useState('');
   const [durationName, setDurationName] = useState('');
   const [durationCapital, setDurationCapital] = useState('');
   const [durationExpense, setDurationExpense] = useState('');
@@ -530,7 +533,47 @@ export default function IncomePage() {
     setBudgetName(profile?.vitalBudgetName || 'Budget mensuel');
     setTotalBudget(String(profile?.vitalTotalBudget || ''));
     setShowVerification(false);
+    setVitalSuggestionMessage('');
     setVitalOpen(true);
+  };
+
+  const suggestVitalForecast = () => {
+    const baseAmount = Math.round(Number(totalBudget) || 0);
+    if (!Number.isSafeInteger(baseAmount) || baseAmount <= 0) {
+      setVitalError(isEnglish
+        ? 'Enter the reference income first so Pata can calculate the percentages.'
+        : 'Indique d’abord le revenu de référence pour que Pata puisse calculer les pourcentages.');
+      return;
+    }
+    const recommendations = buildBudgetRecommendations({
+      baseAmount,
+      categories: allCategories,
+      expenses,
+      persona: vitalBudgetPersona,
+    });
+    if (!recommendations.length) {
+      setVitalSuggestionMessage(isEnglish
+        ? 'Pata could not prepare a useful allocation from this information. You can enter your own amounts or percentages.'
+        : 'Pata ne peut pas encore proposer une répartition exploitable avec ces informations. Tu peux saisir tes propres montants ou pourcentages.');
+      return;
+    }
+    setVitalForm((current) => {
+      const next = { ...current };
+      recommendations.forEach((item) => {
+        next[item.categoryId] = {
+          ...(next[item.categoryId] || {}),
+          value: String(item.value),
+          calculationType: 'percentage',
+          frequency: 'monthly',
+        };
+      });
+      return next;
+    });
+    setVitalSuggestionMessage(isEnglish
+      ? 'Pata combined common budgeting guidelines with your recent recorded spending. These are suggestions only: edit every percentage and frequency before saving.'
+      : 'Pata a combiné des repères budgétaires courants avec tes dépenses récentes enregistrées. Ce sont des suggestions : modifie les pourcentages et les fréquences avant d’enregistrer.');
+    setVitalError('');
+    setShowVerification(false);
   };
   
   useEffect(() => {
@@ -1683,7 +1726,31 @@ export default function IncomePage() {
             />
           </div>
 
-          <p className="text-xs leading-5 text-slate-500">Pour chaque catégorie, choisis un montant fixe ou un pourcentage du revenu, puis sa fréquence. Pata calcule automatiquement l’équivalent mensuel.</p>
+          <p className="text-xs leading-5 text-slate-500">Pour chaque catégorie, choisis un montant fixe ou un pourcentage de ton revenu de référence, puis sa fréquence. Pata calcule automatiquement le montant correspondant et son équivalent mensuel.</p>
+
+          <div className="rounded-xl border border-brand-100 bg-brand-50/60 p-3">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <label className="min-w-0 flex-1 text-xs font-semibold text-slate-700">
+                Profil utilisé pour la suggestion
+                <select value={vitalBudgetPersona} onChange={(event) => setVitalBudgetPersona(event.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                  <option value="employee">Salarié</option>
+                  <option value="student">Élève / étudiant</option>
+                  <option value="self_employed">Indépendant</option>
+                  <option value="family">Foyer / famille</option>
+                  <option value="retired">Retraité</option>
+                </select>
+              </label>
+              <Button type="button" variant="outline" onClick={suggestVitalForecast}
+                disabled={!Number.isSafeInteger(Math.round(Number(totalBudget))) || Number(totalBudget) <= 0 || savingVital}>
+                <Sparkles size={14}/> Proposer une répartition
+              </Button>
+            </div>
+            <p className="mt-2 text-[11px] leading-4 text-slate-600">
+              La proposition tient compte de ce profil et des dépenses récentes disponibles. Tu gardes le contrôle : elle ne sera enregistrée qu’après ta validation.
+            </p>
+            {vitalSuggestionMessage && <p role="status" className="mt-2 rounded-lg bg-white/80 px-3 py-2 text-[11px] leading-5 text-brand-900">{vitalSuggestionMessage}</p>}
+          </div>
 
           <div className="max-h-[42vh] space-y-3 overflow-y-auto pr-1">
             {allCategories.map((category, index) => {
@@ -1694,6 +1761,11 @@ export default function IncomePage() {
                 calculationType: value.calculationType || 'amount',
                 frequency: value.frequency || 'monthly',
               }, Number(totalBudget) || 0);
+              const selectedValue = Number(value.value ?? value.amount) || 0;
+              const selectedFrequency = FREQUENCIES.find((frequency) => frequency.id === (value.frequency || 'monthly'));
+              const perPeriodAmount = value.calculationType === 'percentage'
+                ? Math.round((Number(totalBudget) || 0) * selectedValue / 100)
+                : selectedValue;
               return (
                 <section key={category.id} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
                   <div className="flex items-center gap-2">
@@ -1740,8 +1812,12 @@ export default function IncomePage() {
                     {value.calculationType !== 'percentage' && <CalculatorLauncher onApply={(result) => { setVitalForm((current) => ({ ...current, [category.id]: { ...current[category.id], value: result } })); setShowVerification(false); setVitalError(''); }}/>}
                   </div>
                   <div className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-xs">
-                    <span className="text-slate-500">Équivalent mensuel</span>
-                    <strong className="tabular-nums text-slate-800">{formatCurrency(preview.amount)}</strong>
+                    <span className="min-w-0 text-slate-500">
+                      {value.calculationType === 'percentage'
+                        ? selectedValue + '% de ' + formatCurrency(totalBudget) + ' · ' + formatCurrency(perPeriodAmount) + ' ' + (selectedFrequency?.label?.toLowerCase() || 'par mois')
+                        : formatCurrency(perPeriodAmount) + ' ' + (selectedFrequency?.label?.toLowerCase() || 'par mois')}
+                    </span>
+                    <strong className="shrink-0 text-right tabular-nums text-slate-800">{formatCurrency(preview.amount)} / mois</strong>
                   </div>
                 </section>
               );

@@ -48,3 +48,22 @@ test('les catégories personnalisées exposent leur nom aux enveloppes du budget
   assert.match(customCategoriesHook, /label: c\.label \|\| c\.name \|\| c\.id/);
   assert.match(budgetsPage, /translateText\(c\.label, language\)/);
 });
+
+
+test('les enveloppes par revenu proposent des pourcentages modifiables avec aperçu du montant calculé', () => {
+  assert.match(budgetsPage, /buildBudgetRecommendations\(/);
+  assert.match(budgetsPage, /incomeSourceId: source\.id/);
+  assert.match(budgetsPage, /Me proposer une répartition/);
+  assert.match(budgetsPage, /calculés? .*FCFA|formatCurrency\(perPeriodAmount\)/);
+  assert.match(budgetsPage, /calculationType: 'percentage'/);
+  assert.match(budgetsPage, /frequency: 'monthly'/);
+});
+
+test('les prévisions depuis Revenus proposent une répartition fondée sur le revenu de référence', () => {
+  const incomePage = fs.readFileSync(new URL('../src/app/(app)/income/page.js', import.meta.url), 'utf8');
+  assert.match(incomePage, /buildBudgetRecommendations\(/);
+  assert.match(incomePage, /suggestVitalForecast/);
+  assert.match(incomePage, /Proposer une répartition/);
+  assert.match(incomePage, /vitalBudgetPersona/);
+  assert.match(incomePage, /formatCurrency\(perPeriodAmount\)/);
+});

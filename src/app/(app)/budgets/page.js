@@ -2,7 +2,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PiggyBank, Pencil, Landmark, ChevronRight, MessageCircle, BookmarkPlus, Trash2, Layers3, Pin, Plus } from 'lucide-react';
+import { PiggyBank, Pencil, Landmark, ChevronRight, MessageCircle, BookmarkPlus, Trash2, Layers3, Pin, Plus, Sparkles } from 'lucide-react';
 import { Card, CardTitle } from '@/components/ui/Card';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Button } from '@/components/ui/Button';
@@ -31,6 +31,7 @@ import { NextBestAction } from '@/components/NextBestAction';
 import { useAppDialog } from '@/hooks/useAppDialog';
 import { CalculatorLauncher } from '@/components/finance/CalculatorPanel';
 import { calculateBudgetPlan, restoreBudgetPlannerLine } from '@/lib/finance/budgetPlanner.mjs';
+import { buildBudgetRecommendations } from '@/lib/finance/budgetRecommendations.mjs';
 
 const todayMonth = () => getLocalMonth();
 const todayIso = () => {
@@ -113,6 +114,7 @@ export default function BudgetsPage() {
   const [savingTarget, setSavingTarget] = useState(false);
   const [targetMessage, setTargetMessage] = useState('');
   const [creatingBudget, setCreatingBudget] = useState(false);
+  const [createBudgetSuggestionMessage, setCreateBudgetSuggestionMessage] = useState('');
   const [deleteCompleteBudgetOpen, setDeleteCompleteBudgetOpen] = useState(false);
   const [deletingCompleteBudget, setDeletingCompleteBudget] = useState(false);
   const [deleteCompleteBudgetFeedback, setDeleteCompleteBudgetFeedback] = useState('');
@@ -314,6 +316,7 @@ export default function BudgetsPage() {
       return;
     }
     setCreateBudgetMode('create');
+    setCreateBudgetSuggestionMessage('');
     setCreateBudgetIncomeSourceId(chosenSource.id);
     setSelectedIncome(chosenSource.id);
     setCreateBudgetItems([{ categoryId: expenseCategories[0]?.id || '', value: '', calculationType: 'amount', frequency: 'monthly' }]);
@@ -324,10 +327,45 @@ export default function BudgetsPage() {
   const openEditBudgetPlan = () => {
     if (selectedIncome === 'all' || !budgetIncomeSources.some((income) => income.id === selectedIncome)) return;
     setCreateBudgetMode('edit');
+    setCreateBudgetSuggestionMessage('');
     setCreateBudgetIncomeSourceId(selectedIncome);
     setCreateBudgetItems(budgets.map((budget) => restoreBudgetPlannerLine(budget)));
     setSaveError('');
     setCreateBudgetOpen(true);
+  };
+
+  const suggestCreateBudgetPlan = () => {
+    const source = budgetIncomeSources.find((income) => income.id === createBudgetIncomeSourceId);
+    const baseAmount = Math.round(Number(source?.amount) || 0);
+    if (!source || !Number.isSafeInteger(baseAmount) || baseAmount <= 0) {
+      setCreateBudgetSuggestionMessage(isEnglish
+        ? 'This income does not have a usable reference amount yet.'
+        : 'Cette source ne possède pas encore de montant de référence exploitable.');
+      return;
+    }
+    const recommendations = buildBudgetRecommendations({
+      baseAmount,
+      categories: expenseCategories,
+      expenses,
+      incomeSourceId: source.id,
+      persona: budgetPersona,
+    });
+    if (!recommendations.length) {
+      setCreateBudgetSuggestionMessage(isEnglish
+        ? 'Pata cannot prepare a useful allocation for this amount. Enter your envelopes manually.'
+        : 'Pata ne peut pas encore proposer une répartition exploitable pour ce montant. Tu peux saisir tes enveloppes manuellement.');
+      return;
+    }
+    setCreateBudgetItems(recommendations.map((item) => ({
+      categoryId: item.categoryId,
+      value: String(item.value),
+      calculationType: 'percentage',
+      frequency: 'monthly',
+    })));
+    setCreateBudgetSuggestionMessage(isEnglish
+      ? 'Suggested percentages combine this profile’s financial guidelines with expenses recorded against this income only. Review or change every line before saving.'
+      : 'Les pourcentages proposés combinent des repères financiers de ce profil et les dépenses enregistrées sur cette source uniquement. Tu peux modifier chaque ligne avant de valider.');
+    setSaveError('');
   };
 
   const onCreateBudget = async (event) => {
@@ -1200,28 +1238,43 @@ export default function BudgetsPage() {
           )}
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
                 <p className="text-sm font-bold text-slate-800">Enveloppes par catégorie</p>
-                <p className="mt-0.5 text-[11px] leading-4 text-slate-500">Pour chaque catégorie, choisis un montant ou un pourcentage et sa fréquence. Le montant mensuel est calculé automatiquement.</p>
+                <p className="mt-0.5 text-[11px] leading-4 text-slate-500">Pour chaque catégorie, choisis un montant ou un pourcentage du revenu, puis une fréquence. Pata affiche l’équivalent en FCFA avant validation.</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setCreateBudgetItems((current) => [...current, {
-                  categoryId: expenseCategories.find((category) => !current.some((item) => item.categoryId === category.id))?.id || '',
-                  value: '',
-                  calculationType: 'amount',
-                  frequency: 'monthly',
-                }])}
-                disabled={createBudgetItems.length >= expenseCategories.length || createBudgetItems.length >= 30}
-                className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold text-brand-700 hover:bg-brand-50 disabled:opacity-40"
-              >
-                <Plus size={14}/> Ajouter
-              </button>
+              <div className="flex shrink-0 flex-wrap gap-1">
+                <Button type="button" size="sm" variant="outline" onClick={suggestCreateBudgetPlan}
+                  disabled={creatingBudget || !createBudgetIncome || Number(createBudgetIncome.amount) <= 0}>
+                  <Sparkles size={14}/> Me proposer une répartition
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setCreateBudgetItems((current) => [...current, {
+                    categoryId: expenseCategories.find((category) => !current.some((item) => item.categoryId === category.id))?.id || '',
+                    value: '',
+                    calculationType: 'amount',
+                    frequency: 'monthly',
+                  }])}
+                  disabled={createBudgetItems.length >= expenseCategories.length || createBudgetItems.length >= 30}
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold text-brand-700 hover:bg-brand-50 disabled:opacity-40"
+                >
+                  <Plus size={14}/> Ajouter
+                </button>
+              </div>
             </div>
+            {createBudgetSuggestionMessage && (
+              <p role="status" className="rounded-lg border border-brand-100 bg-brand-50/70 px-3 py-2 text-[11px] leading-5 text-brand-900">
+                {createBudgetSuggestionMessage} La proposition reste modifiable et rien n’est enregistré avant ton clic sur « Enregistrer les enveloppes ».
+              </p>
+            )}
             <div className="max-h-[48dvh] space-y-2 overflow-y-auto pr-1">
               {createBudgetItems.map((item, index) => {
                 const calculated = createBudgetPlan.rows[index];
+                const frequencyLabel = item.frequency === 'daily' ? 'par jour' : item.frequency === 'weekly' ? 'par semaine' : 'par mois';
+                const perPeriodAmount = item.calculationType === 'percentage'
+                  ? Math.round((Number(createBudgetIncome?.amount) || 0) * (Number(item.value) || 0) / 100)
+                  : Number(item.value) || 0;
                 return (
                   <section key={index} className="space-y-2 rounded-xl border border-slate-200 p-3">
                     <div className="flex items-center gap-2">
@@ -1297,8 +1350,12 @@ export default function BudgetsPage() {
 
                     </div>
                     <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                      <span className="text-slate-500">Prévision mensuelle calculée</span>
-                      <strong className="tabular-nums text-slate-900">{formatCurrency(calculated?.amount || 0)}</strong>
+                      <span className="min-w-0 text-slate-500">
+                        {item.calculationType === 'percentage'
+                          ? (Number(item.value) || 0) + '% de ' + formatCurrency(createBudgetIncome?.amount || 0) + ' · ' + formatCurrency(perPeriodAmount) + ' ' + frequencyLabel
+                          : formatCurrency(perPeriodAmount) + ' ' + frequencyLabel}
+                      </span>
+                      <strong className="shrink-0 text-right tabular-nums text-slate-900">{formatCurrency(calculated?.amount || 0)} / mois</strong>
                     </div>
                   </section>
                 );
