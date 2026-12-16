@@ -19,4 +19,5 @@ test('les prévisions dans Revenus proposent une répartition modifiable et affi
   assert.match(incomePage, /vitalBudgetPersona/);
   assert.match(incomePage, /Proposer une répartition/);
   assert.match(incomePage, /formatCurrency\(perPeriodAmount\)/);
+  assert.match(incomePage, /allCategories\.forEach\(\(category\) => \{/);
 });

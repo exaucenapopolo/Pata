@@ -557,11 +557,13 @@ export default function IncomePage() {
         : 'Pata ne peut pas encore proposer une répartition exploitable avec ces informations. Tu peux saisir tes propres montants ou pourcentages.');
       return;
     }
-    setVitalForm((current) => {
-      const next = { ...current };
+    setVitalForm(() => {
+      const next = {};
+      allCategories.forEach((category) => {
+        next[category.id] = { value: '', calculationType: 'percentage', frequency: 'monthly' };
+      });
       recommendations.forEach((item) => {
         next[item.categoryId] = {
-          ...(next[item.categoryId] || {}),
           value: String(item.value),
           calculationType: 'percentage',
           frequency: 'monthly',
