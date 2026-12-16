@@ -67,3 +67,21 @@ test('les prévisions depuis Revenus proposent une répartition fondée sur le r
   assert.match(incomePage, /vitalBudgetPersona/);
   assert.match(incomePage, /formatCurrency\(perPeriodAmount\)/);
 });
+
+
+test('les enveloppes sont calculées sur le solde restant et leur suivi commence à leur création', () => {
+  assert.ok(budgetsPage.includes('calculateBudgetAvailableToAllocate({'));
+  assert.ok(budgetsPage.includes('sourceRemaining: createBudgetIncome?.balanceAvailable === true'));
+  assert.ok(budgetsPage.includes('calculateBudgetPlan(createBudgetItems, createBudgetAvailableToAllocate)'));
+  assert.ok(budgetsPage.includes('isExpenseInBudgetTrackingPeriod(expense, budget, month)'));
+  const multiStart = apiRoute.indexOf('async function handleUpsertBudgets(request) {');
+  const multiEnd = apiRoute.indexOf('async function handleUpsertBudget(request) {', multiStart);
+  const multiHandler = apiRoute.slice(multiStart, multiEnd);
+  assert.ok(multiHandler.includes('trackingStartDate: getDoualaDateKey()'));
+  const templateStart = apiRoute.indexOf("if (body.action === 'apply') {", apiRoute.indexOf('async function handleBudgetTemplates'));
+  const templateEnd = apiRoute.indexOf("const name = String(body.name", templateStart);
+  const templateHandler = apiRoute.slice(templateStart, templateEnd);
+  assert.ok(templateHandler.includes('sourceRemaining'));
+  assert.ok(templateHandler.includes('remainingReservations'));
+  assert.ok(templateHandler.includes('trackingStartDate: getDoualaDateKey()'));
+});

@@ -6367,6 +6367,7 @@ async function handleUpsertBudgets(request) {
             categoryId: item.categoryId,
             month,
             incomeSourceId,
+            trackingStartDate: getDoualaDateKey(),
             createdAt: FieldValue.serverTimestamp(),
             ...data,
           });
@@ -6429,7 +6430,7 @@ async function handleUpsertBudget(request) {
       stats.budgets = current + 1;
       stats.lastResetMonth = currentMonth;
       const budgetRef = userRef.collection('budgets').doc();
-      transaction.create(budgetRef, { categoryId, month, incomeSourceId, createdAt: FieldValue.serverTimestamp(), ...budgetData });
+      transaction.create(budgetRef, { categoryId, month, incomeSourceId, trackingStartDate: getDoualaDateKey(), createdAt: FieldValue.serverTimestamp(), ...budgetData });
       transaction.update(userRef, { monthlyStats: stats });
       return { id: budgetRef.id, created: true, current: stats.budgets, limit: PLAN_LIMITS.FREE.budgets };
     });
@@ -6724,6 +6725,7 @@ async function handleBudgetTemplates(request) {
       }
       const budgetsRef = userRef.collection('budgets');
       const incomesRef = userRef.collection('incomes');
+      const expensesRef = userRef.collection('expenses');
 
       const result = await adminDb.runTransaction(async (transaction) => {
         const [userSnapshot, templateSnapshot, budgetsSnapshot, incomesSnapshot] = await Promise.all([
@@ -6737,14 +6739,42 @@ async function handleBudgetTemplates(request) {
 
         const monthSources = incomesSnapshot.docs
           .map((document) => ({ id: document.id, ...(document.data() || {}) }))
-          .filter((income) => String(income.month || income.date || '').slice(0, 7) === month && isIncomeCountedAsSource(income));
-        const sourceBase = incomeSourceId === 'all'
-          ? monthSources.reduce((sum, income) => sum + Math.max(0, Number(income.amount) || 0), 0)
-          : (() => {
-            const source = monthSources.find((income) => income.id === incomeSourceId);
-            if (!source) throw new Error('Cette source de revenu n’existe plus pour la période choisie.');
-            return Math.max(0, Number(source.amount) || 0);
-          })();
+          .filter((income) => String(income.month || income.date || '').slice(0, 7) === month
+            && isIncomeCountedAsSource(income)
+            && !income.cashPocket
+            && income.flowType !== 'repayment_received'
+            && income.categoryId !== 'debt_repayment_received');
+        const selectedSources = incomeSourceId === 'all'
+          ? monthSources
+          : monthSources.filter((income) => income.id === incomeSourceId);
+        if (incomeSourceId !== 'all' && !selectedSources.length) {
+          throw new Error('Cette source de revenu n’existe plus pour la période choisie.');
+        }
+        const selectedSourceIds = selectedSources.map((income) => income.id);
+        const expenseQueries = [];
+        for (let offset = 0; offset < selectedSourceIds.length; offset += 30) {
+          const group = selectedSourceIds.slice(offset, offset + 30);
+          if (group.length === 1) expenseQueries.push(transaction.get(expensesRef.where('incomeSourceId', '==', group[0])));
+          else if (group.length > 1) expenseQueries.push(transaction.get(expensesRef.where('incomeSourceId', 'in', group)));
+        }
+        const expenseSnapshots = await Promise.all(expenseQueries);
+        const selectedSourceSet = new Set(selectedSourceIds);
+        const sourceExpenses = expenseSnapshots.flatMap((snapshot) => snapshot.docs.map((document) => ({
+          id: document.id,
+          ...(document.data() || {}),
+        }))).filter((expense) => selectedSourceSet.has(String(expense.incomeSourceId || '')));
+        const spentBySource = new Map();
+        sourceExpenses.forEach((expense) => {
+          const sourceId = String(expense.incomeSourceId || '');
+          const amount = Number(expense.amount);
+          if (sourceId && Number.isFinite(amount) && amount > 0) {
+            spentBySource.set(sourceId, (spentBySource.get(sourceId) || 0) + amount);
+          }
+        });
+        const sourceRemaining = selectedSources.reduce((sum, income) => {
+          const balance = Math.max(0, (Number(income.amount) || 0) - (Number(spentBySource.get(income.id)) || 0));
+          return sum + balance;
+        }, 0);
 
         const sourceItems = Array.isArray(templateSnapshot.data()?.items) ? templateSnapshot.data().items.slice(0, 100) : [];
         if (!sourceItems.length) throw new Error('Ce modèle ne contient aucune catégorie.');
@@ -6755,6 +6785,28 @@ async function handleBudgetTemplates(request) {
           const key = `${String(data.categoryId || '')}::${String(data.incomeSourceId || 'all')}`;
           if (!existingByCategory.has(key)) existingByCategory.set(key, document);
         });
+
+        const templateCategoryIds = new Set(sourceItems.map((item) => String(item?.categoryId || '').trim()).filter(Boolean));
+        const remainingReservations = budgetsSnapshot.docs.reduce((sum, document) => {
+          const budget = document.data() || {};
+          if (String(budget.incomeSourceId || 'all') !== incomeSourceId
+            || templateCategoryIds.has(String(budget.categoryId || ''))) return sum;
+          const categoryId = String(budget.categoryId || '').trim();
+          const amount = Number(budget.amount);
+          if (!categoryId || !Number.isFinite(amount) || amount <= 0) return sum;
+          const storedStart = String(budget.trackingStartDate || '').slice(0, 10);
+          const startDate = /^\d{4}-\d{2}-\d{2}$/.test(storedStart) ? storedStart : month + '-01';
+          const spentAfterStart = sourceExpenses.reduce((spent, expense) => {
+            if (String(expense.categoryId || '').trim() !== categoryId) return spent;
+            if (incomeSourceId !== 'all' && String(expense.incomeSourceId || '') !== incomeSourceId) return spent;
+            const expenseDate = String(expense.date || '').slice(0, 10);
+            const expenseAmount = Number(expense.amount);
+            return expenseDate >= startDate && Number.isFinite(expenseAmount) && expenseAmount > 0
+              ? spent + expenseAmount : spent;
+          }, 0);
+          return sum + Math.max(0, amount - spentAfterStart);
+        }, 0);
+        const sourceBase = Math.max(0, Math.round(sourceRemaining - remainingReservations));
 
         const multipliers = { daily: 30, weekly: 4, monthly: 1 };
         const seen = new Set();
@@ -6816,6 +6868,7 @@ async function handleBudgetTemplates(request) {
               frequency: item.frequency,
               month,
               incomeSourceId,
+              trackingStartDate: getDoualaDateKey(),
               createdAt: FieldValue.serverTimestamp(),
             });
             createdCount += 1;

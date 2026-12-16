@@ -30,7 +30,7 @@ import { usePersistentPageState } from '@/hooks/usePersistentPageState';
 import { NextBestAction } from '@/components/NextBestAction';
 import { useAppDialog } from '@/hooks/useAppDialog';
 import { CalculatorLauncher } from '@/components/finance/CalculatorPanel';
-import { calculateBudgetPlan, restoreBudgetPlannerLine } from '@/lib/finance/budgetPlanner.mjs';
+import { calculateBudgetPlan, restoreBudgetPlannerLine, calculateBudgetAvailableToAllocate, isExpenseInBudgetTrackingPeriod } from '@/lib/finance/budgetPlanner.mjs';
 import { buildBudgetRecommendations } from '@/lib/finance/budgetRecommendations.mjs';
 
 const todayMonth = () => getLocalMonth();
@@ -173,8 +173,11 @@ export default function BudgetsPage() {
   ), [monthIncomes]);
 
   const templateBaseAmount = selectedIncome === 'all'
-    ? budgetIncomeSources.reduce((sum, income) => sum + Math.max(0, Number(income.amount) || 0), 0)
-    : Math.max(0, Number(budgetIncomeSources.find((income) => income.id === selectedIncome)?.amount) || 0);
+    ? budgetIncomeSources.reduce((sum, income) => sum + (income.balanceAvailable === true ? Math.max(0, Number(income.remaining) || 0) : 0), 0)
+    : (() => {
+      const source = budgetIncomeSources.find((income) => income.id === selectedIncome);
+      return source?.balanceAvailable === true ? Math.max(0, Number(source.remaining) || 0) : 0;
+    })();
 
   const monthExpenses = useMemo(() => {
     let filtered = expenses.filter((e) =>
@@ -187,19 +190,14 @@ export default function BudgetsPage() {
     return filtered;
   }, [expenses, month, selectedIncome]);
 
-  const spentByCategory = useMemo(() => {
-    const map = {};
-    monthExpenses.forEach((e) => {
-      const categoryId = normalizeExpenseCategoryId(e.categoryId);
-      map[categoryId] = (map[categoryId] || 0) + (Number(e.amount) || 0);
-    });
-    return map;
-  }, [monthExpenses]);
-
   const enriched = useMemo(() => {
     return expenseCategories.map((c) => {
       const budget = budgets.find((b) => normalizeExpenseCategoryId(b.categoryId) === c.id);
-      const spent = Number(spentByCategory[c.id]) || 0;
+      const categoryExpenses = monthExpenses.filter((expense) => normalizeExpenseCategoryId(expense.categoryId) === c.id);
+      const trackedExpenses = budget
+        ? categoryExpenses.filter((expense) => isExpenseInBudgetTrackingPeriod(expense, budget, month))
+        : categoryExpenses;
+      const spent = trackedExpenses.reduce((sum, expense) => sum + Math.max(0, Number(expense.amount) || 0), 0);
       const allocated = budget?.amount || 0;
       const usage = allocated > 0 ? (spent / allocated) * 100 : spent > 0 ? 100 : 0;
       return {
@@ -213,10 +211,10 @@ export default function BudgetsPage() {
         spent,
         usage,
         remaining: allocated - spent,
-        expenses: monthExpenses.filter((expense) => normalizeExpenseCategoryId(expense.categoryId) === c.id),
+        expenses: trackedExpenses,
       };
     });
-  }, [budgets, spentByCategory, monthExpenses, expenseCategories]);
+  }, [budgets, monthExpenses, expenseCategories, month]);
 
   const currentMonthKey = todayMonth();
   const budgetExpiry = profile?.premiumUntil?.toDate ? profile.premiumUntil.toDate() : new Date(profile?.premiumUntil || 0);
@@ -250,15 +248,16 @@ export default function BudgetsPage() {
   const isCurrentBudgetMonth = month === todayMonth();
   const createBudgetIncome = budgetIncomeSources.find((income) => income.id === createBudgetIncomeSourceId);
   const createBudgetSelectedCategoryIds = new Set(createBudgetItems.map((item) => item.categoryId).filter(Boolean));
-  const createBudgetExistingTotal = budgets.reduce((sum, budget) => sum + Math.max(0, Number(budget.amount) || 0), 0);
-  const createBudgetReplacementTotal = createBudgetMode === 'edit'
-    ? createBudgetExistingTotal
-    : budgets
-      .filter((budget) => createBudgetSelectedCategoryIds.has(String(budget.categoryId || '')))
-      .reduce((sum, budget) => sum + Math.max(0, Number(budget.amount) || 0), 0);
-  const createBudgetOtherAllocated = Math.max(0, createBudgetExistingTotal - createBudgetReplacementTotal);
-  const createBudgetAvailableToAllocate = Math.max(0, Number(createBudgetIncome?.remaining || 0) - createBudgetOtherAllocated);
-  const createBudgetPlan = calculateBudgetPlan(createBudgetItems, Number(createBudgetIncome?.amount) || 0);
+  const createBudgetAvailableToAllocate = calculateBudgetAvailableToAllocate({
+    sourceRemaining: createBudgetIncome?.balanceAvailable === true ? Number(createBudgetIncome.remaining) || 0 : 0,
+    budgets: createBudgetMode === 'edit' ? [] : budgets,
+    expenses: monthExpenses,
+    month,
+    excludeCategoryIds: createBudgetMode === 'edit'
+      ? budgets.map((budget) => String(budget.categoryId || ''))
+      : [...createBudgetSelectedCategoryIds],
+  });
+  const createBudgetPlan = calculateBudgetPlan(createBudgetItems, createBudgetAvailableToAllocate);
   const createBudgetItemsTotal = createBudgetPlan.total;
   const templatePlan = calculateBudgetPlan(templateItems, templateBaseAmount);
   const spendingInsights = useMemo(
@@ -336,8 +335,8 @@ export default function BudgetsPage() {
 
   const suggestCreateBudgetPlan = () => {
     const source = budgetIncomeSources.find((income) => income.id === createBudgetIncomeSourceId);
-    const baseAmount = Math.round(Number(source?.amount) || 0);
-    if (!source || !Number.isSafeInteger(baseAmount) || baseAmount <= 0) {
+    const baseAmount = Math.round(Number(source?.balanceAvailable === true ? createBudgetAvailableToAllocate : 0) || 0);
+    if (!source || source.balanceAvailable !== true || !Number.isSafeInteger(baseAmount) || baseAmount <= 0) {
       setCreateBudgetSuggestionMessage(isEnglish
         ? 'This income does not have a usable reference amount yet.'
         : 'Cette source ne possède pas encore de montant de référence exploitable.');
@@ -1217,7 +1216,7 @@ export default function BudgetsPage() {
           {createBudgetIncome && (
             <div className="rounded-xl border border-brand-100 bg-brand-50/70 p-3">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-medium text-slate-600">Solde réellement disponible</span>
+                <span className="text-xs font-medium text-slate-600">Solde réellement restant après les dépenses</span>
                 <strong className="text-sm font-extrabold tabular-nums text-slate-900">{createBudgetIncome.balanceAvailable === true ? formatCurrency(createBudgetIncome.remaining) : 'À vérifier'}</strong>
               </div>
               {budgetsLoading || selectedIncome !== createBudgetIncomeSourceId ? (
@@ -1225,8 +1224,8 @@ export default function BudgetsPage() {
               ) : (
                 <>
                   <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-slate-500">
-                    <span>Déjà réparti dans les autres catégories</span>
-                    <strong className="tabular-nums text-slate-700">{createBudgetIncome.balanceAvailable === true ? formatCurrency(createBudgetOtherAllocated) : 'À vérifier'}</strong>
+                    <span>Réservé dans les autres enveloppes (non dépensé)</span>
+                    <strong className="tabular-nums text-slate-700">{createBudgetIncome.balanceAvailable === true ? formatCurrency(Math.max(0, Number(createBudgetIncome.remaining) - createBudgetAvailableToAllocate)) : 'À vérifier'}</strong>
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-3 border-t border-brand-100 pt-2 text-xs">
                     <span className="font-semibold text-slate-700">Disponible pour ce plan</span>
@@ -1273,7 +1272,7 @@ export default function BudgetsPage() {
                 const calculated = createBudgetPlan.rows[index];
                 const frequencyLabel = item.frequency === 'daily' ? 'par jour' : item.frequency === 'weekly' ? 'par semaine' : 'par mois';
                 const perPeriodAmount = item.calculationType === 'percentage'
-                  ? Math.round((Number(createBudgetIncome?.amount) || 0) * (Number(item.value) || 0) / 100)
+                  ? Math.round(createBudgetAvailableToAllocate * (Number(item.value) || 0) / 100)
                   : Number(item.value) || 0;
                 return (
                   <section key={index} className="space-y-2 rounded-xl border border-slate-200 p-3">
@@ -1352,7 +1351,7 @@ export default function BudgetsPage() {
                     <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs">
                       <span className="min-w-0 text-slate-500">
                         {item.calculationType === 'percentage'
-                          ? (Number(item.value) || 0) + '% de ' + formatCurrency(createBudgetIncome?.amount || 0) + ' · ' + formatCurrency(perPeriodAmount) + ' ' + frequencyLabel
+                          ? (Number(item.value) || 0) + '% de ' + formatCurrency(createBudgetAvailableToAllocate) + ' · ' + formatCurrency(perPeriodAmount) + ' ' + frequencyLabel
                           : formatCurrency(perPeriodAmount) + ' ' + frequencyLabel}
                       </span>
                       <strong className="shrink-0 text-right tabular-nums text-slate-900">{formatCurrency(calculated?.amount || 0)} / mois</strong>

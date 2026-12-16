@@ -5,6 +5,9 @@ import {
   calculateBudgetLine,
   calculateBudgetPlan,
   restoreBudgetPlannerLine,
+  calculateBudgetEnvelopeSpent,
+  calculateBudgetAvailableToAllocate,
+  isExpenseInBudgetTrackingPeriod,
 } from '../src/lib/finance/budgetPlanner.mjs';
 
 test('calculates monthly envelopes from fixed daily, weekly and monthly amounts', () => {
@@ -71,4 +74,54 @@ test('restores legacy monthly budgets and new percentage-based templates into th
 
 test('exposes the same supported frequency choices to both planner pages', () => {
   assert.deepEqual(BUDGET_FREQUENCIES.map((item) => item.id), ['daily', 'weekly', 'monthly']);
+});
+
+
+test('calcule les nouvelles enveloppes sur le solde restant et non sur le revenu initial', () => {
+  const remaining = 18000; // 30 000 reçus moins 12 000 déjà dépensés.
+  const plan = calculateBudgetPlan([
+    { categoryId: 'food', value: 20, calculationType: 'percentage', frequency: 'monthly' },
+    { categoryId: 'transport', value: 30, calculationType: 'percentage', frequency: 'monthly' },
+  ], remaining);
+  assert.equal(plan.rows[0].amount, 3600);
+  assert.equal(plan.rows[1].amount, 5400);
+  assert.equal(plan.total, 9000);
+});
+
+test('une nouvelle enveloppe ne compte que les dépenses effectuées depuis son activation', () => {
+  const budget = { categoryId: 'food', amount: 5000, trackingStartDate: '2026-12-16' };
+  const expenses = [
+    { categoryId: 'food', amount: 7000, date: '2026-12-15', incomeSourceId: 'salary-1' },
+    { categoryId: 'food', amount: 1200, date: '2026-12-16', incomeSourceId: 'salary-1' },
+    { categoryId: 'transport', amount: 500, date: '2026-12-17', incomeSourceId: 'salary-1' },
+  ];
+  assert.equal(isExpenseInBudgetTrackingPeriod(expenses[0], budget, '2026-12'), false);
+  assert.equal(isExpenseInBudgetTrackingPeriod(expenses[1], budget, '2026-12'), true);
+  assert.equal(calculateBudgetEnvelopeSpent(budget, expenses, '2026-12'), 1200);
+});
+
+test('réserve uniquement le montant non dépensé des autres enveloppes', () => {
+  const budgets = [
+    { categoryId: 'food', amount: 5000, trackingStartDate: '2026-12-01' },
+    { categoryId: 'transport', amount: 4000, trackingStartDate: '2026-12-16' },
+  ];
+  const expenses = [
+    { categoryId: 'food', amount: 3000, date: '2026-12-05' },
+    { categoryId: 'transport', amount: 1500, date: '2026-12-15' },
+  ];
+  const available = calculateBudgetAvailableToAllocate({
+    sourceRemaining: 18000,
+    budgets,
+    expenses,
+    month: '2026-12',
+    excludeCategoryIds: ['food'],
+  });
+  assert.equal(available, 14000);
+});
+
+test('les anciennes enveloppes sans date de démarrage conservent le suivi depuis le début du mois', () => {
+  const legacy = { categoryId: 'food', amount: 5000 };
+  assert.equal(calculateBudgetEnvelopeSpent(legacy, [
+    { categoryId: 'food', amount: 1000, date: '2026-12-02' },
+  ], '2026-12'), 1000);
 });

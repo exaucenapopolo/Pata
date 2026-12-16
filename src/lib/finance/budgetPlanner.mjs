@@ -62,3 +62,70 @@ export function restoreBudgetPlannerLine(budget = {}) {
       ? budget.frequency : 'monthly',
   };
 }
+
+
+const BUDGET_DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+function validBudgetDate(value) {
+  const key = String(value || '').slice(0, 10);
+  if (!BUDGET_DATE_KEY.test(key)) return '';
+  const [year, month, day] = key.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
+    ? key
+    : '';
+}
+
+export function getBudgetTrackingStartDate(budget = {}, month = '') {
+  const stored = validBudgetDate(budget.trackingStartDate);
+  if (stored) return stored;
+  const monthKey = String(month || '').slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(monthKey) ? monthKey + '-01' : '';
+}
+
+export function isExpenseInBudgetTrackingPeriod(expense = {}, budget = {}, month = '') {
+  const expenseDate = validBudgetDate(expense.date);
+  if (!expenseDate) return false;
+  const monthKey = String(month || '').slice(0, 7);
+  if (monthKey && expenseDate.slice(0, 7) !== monthKey) return false;
+  const startDate = getBudgetTrackingStartDate(budget, monthKey);
+  return !startDate || expenseDate >= startDate;
+}
+
+export function calculateBudgetEnvelopeSpent(budget = {}, expenses = [], month = '') {
+  const categoryId = String(budget.categoryId || '').trim();
+  if (!categoryId) return 0;
+  return (Array.isArray(expenses) ? expenses : []).reduce((sum, expense) => {
+    if (String(expense?.categoryId || '').trim() !== categoryId
+      || !isExpenseInBudgetTrackingPeriod(expense, budget, month)) return sum;
+    const amount = Number(expense?.amount);
+    return sum + (Number.isFinite(amount) && amount > 0 ? Math.round(amount) : 0);
+  }, 0);
+}
+
+/**
+ * The source balance already excludes money spent before today. Keep aside
+ * only the still-unspent part of other envelopes; spent envelope amounts must
+ * not be reserved a second time.
+ */
+export function calculateBudgetAvailableToAllocate({
+  sourceRemaining = 0,
+  budgets = [],
+  expenses = [],
+  month = '',
+  excludeCategoryIds = [],
+} = {}) {
+  const remaining = Number(sourceRemaining);
+  if (!Number.isFinite(remaining) || remaining <= 0) return 0;
+  const excluded = new Set((Array.isArray(excludeCategoryIds) ? excludeCategoryIds : [])
+    .map((id) => String(id || '').trim()).filter(Boolean));
+  const reserved = (Array.isArray(budgets) ? budgets : []).reduce((sum, budget) => {
+    const categoryId = String(budget?.categoryId || '').trim();
+    if (!categoryId || excluded.has(categoryId)) return sum;
+    const amount = Number(budget?.amount);
+    if (!Number.isFinite(amount) || amount <= 0) return sum;
+    const spent = calculateBudgetEnvelopeSpent(budget, expenses, month);
+    return sum + Math.max(0, amount - spent);
+  }, 0);
+  return Math.max(0, Math.round(remaining) - Math.round(reserved));
+}
