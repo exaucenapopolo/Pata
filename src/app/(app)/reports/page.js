@@ -62,6 +62,8 @@ export default function ReportsPage() {
   const [selectedWeekDate, setSelectedWeekDate] = usePersistentPageState('reports', 'selectedWeekDate', iso(new Date()), user?.uid);
   const [comparePeriods, setComparePeriods] = usePersistentPageState('reports', 'comparePeriods', false, user?.uid);
   const [selectedAnalysisCategoryId, setSelectedAnalysisCategoryId] = usePersistentPageState('reports', 'selectedAnalysisCategoryId', '', user?.uid);
+  const [smsSummary, setSmsSummary] = useState(null);
+  const [smsSummaryLoading, setSmsSummaryLoading] = useState(false);
   const [goalDepositTotals, setGoalDepositTotals] = useState({});
   const [weekendReport, setWeekendReport] = useState(null);
   const [weekendReportLoading, setWeekendReportLoading] = useState(true);
@@ -129,6 +131,38 @@ export default function ReportsPage() {
   const rangeValid = Boolean(range.start && range.end && range.start <= range.end);
   useEffect(() => {
     let active = true;
+    if (!user || !rangeValid) {
+      setSmsSummary(null);
+      setSmsSummaryLoading(false);
+      return () => { active = false; };
+    }
+    setSmsSummary(null);
+    setSmsSummaryLoading(true);
+    const loadSmsSummary = async () => {
+      try {
+        const token = await user.getIdToken();
+        const response = await fetch('/api/sms-import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ action: 'summary', startDate: range.start, endDate: range.end }),
+          cache: 'no-store',
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) throw new Error(result.error || 'Le bilan des imports SMS est indisponible.');
+        if (active) setSmsSummary(result.summary || null);
+      } catch (error) {
+        console.warn('[PATA REPORT SMS SUMMARY]', error?.message || error);
+        if (active) setSmsSummary(null);
+      } finally {
+        if (active) setSmsSummaryLoading(false);
+      }
+    };
+    void loadSmsSummary();
+    return () => { active = false; };
+  }, [user, range.start, range.end, rangeValid]);
+
+  useEffect(() => {
+    let active = true;
     if (!goals.length || !user || !rangeValid) {
       setGoalDepositTotals({});
       return () => { active = false; };
@@ -177,6 +211,11 @@ export default function ReportsPage() {
   }) : [], [incomes, comparisonRange]);
   const comparisonFinancialIncomes = comparisonIncomes.filter(isIncomeCountedAsSource);
   const comparisonFinancialExpenses = comparisonExpenses.filter((item) => !item.neutralFlow);
+  const smsImportCount = Math.max(0, Number(smsSummary?.transactionCount) || 0);
+  const smsIncomeTotal = Math.max(0, Number(smsSummary?.income) || 0);
+  const smsExpenseTotal = Math.max(0, Number(smsSummary?.expenses) || 0);
+  const smsFeesTotal = Math.max(0, Number(smsSummary?.fees) || 0);
+
   const comparisonTotalIncome = comparisonFinancialIncomes.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   const comparisonTotalExpense = comparisonFinancialExpenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   const comparisonNet = comparisonTotalIncome - comparisonTotalExpense;
@@ -446,6 +485,35 @@ export default function ReportsPage() {
         <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-3"><p className="text-[10px] leading-4 text-slate-500">Variation du solde</p><p className={`mt-1 break-words text-sm font-extrabold tabular-nums sm:text-base ${cashBalanceMovement>=0?'text-slate-900':'text-red-600'}`}>{formatCurrency(cashBalanceMovement)}</p></div>
         <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-3"><p className="text-[10px] leading-4 text-slate-500">Dépense moyenne / jour</p><p className="mt-1 break-words text-sm font-extrabold tabular-nums text-slate-950 sm:text-base">{formatCurrency(averageDailyExpense)}</p></div>
       </div>
+      <Card>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle>Importations SMS Mobile Money</CardTitle>
+            <p className="mt-1 text-[11px] text-slate-500">Opérations confirmées pendant la période sélectionnée.</p>
+          </div>
+          <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{smsSummaryLoading ? '…' : smsImportCount} transaction(s)</span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="rounded-lg bg-slate-50 p-3">
+            <p className="text-[10px] leading-4 text-slate-500">Transactions détectées</p>
+            <p className="mt-1 text-lg font-bold tabular-nums text-slate-900">{smsSummaryLoading ? '…' : smsImportCount}</p>
+          </div>
+          <div className="rounded-lg bg-slate-50 p-3">
+            <p className="text-[10px] leading-4 text-slate-500">Revenus importés</p>
+            <p className="mt-1 text-sm font-bold tabular-nums text-emerald-700">{formatCurrency(smsIncomeTotal)}</p>
+          </div>
+          <div className="rounded-lg bg-slate-50 p-3">
+            <p className="text-[10px] leading-4 text-slate-500">Dépenses importées</p>
+            <p className="mt-1 text-sm font-bold tabular-nums text-red-600">{formatCurrency(smsExpenseTotal)}</p>
+          </div>
+          <div className="rounded-lg bg-slate-50 p-3">
+            <p className="text-[10px] leading-4 text-slate-500">Frais Mobile Money</p>
+            <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">{formatCurrency(smsFeesTotal)}</p>
+          </div>
+        </div>
+        <p className="mt-2 text-[10px] leading-4 text-slate-500">Les frais sont inclus dans les dépenses comptabilisées ou enregistrés comme une sortie distincte lorsqu’ils accompagnent un revenu ou un retrait d’espèces.</p>
+      </Card>
+
       {comparePeriods && comparisonRange && (
         <Card>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

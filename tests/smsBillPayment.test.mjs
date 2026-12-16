@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeSmsBillPayment } from '../src/lib/bills/smsBillPayment.mjs';
 import { resolveSmsBillChoice, getAvailableSmsBillsForPayment } from '../src/lib/sms/smsBillChoice.mjs';
+import { calculateSmsAccountingAmounts, buildSmsImportSummary } from '../src/lib/finance/smsTransactionAmounts.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -235,4 +236,43 @@ test('les imports SMS interrompus redeviennent visibles après le délai de séc
   assert.match(route, /item\.status !== 'PROCESSING'/);
   assert.match(route, /Date\.now\(\) - processingAt >= 120000/);
   assert.match(route, /billDueDate: billDueDate \|\| null/);
+});
+
+
+test('les frais SMS sont inclus dans les sorties et séparés des revenus', () => {
+  const expense = calculateSmsAccountingAmounts({ amount: 2500, feeAmount: 50, direction: 'expense', eventType: 'send' });
+  assert.equal(expense.expenseAmount, 2550);
+  assert.equal(expense.principalAmount, 2500);
+  assert.equal(expense.feeAmount, 50);
+
+  const income = calculateSmsAccountingAmounts({ amount: 5000, feeAmount: 25, direction: 'income', eventType: 'receive' });
+  assert.equal(income.incomeAmount, 5000);
+  assert.equal(income.expenseAmount, 0);
+  assert.equal(income.feeAmount, 25);
+});
+
+test('le rapport présente le nombre de transactions SMS, leurs volumes et leurs frais', () => {
+  const report = fs.readFileSync('src/app/(app)/reports/page.js', 'utf8');
+  assert.match(report, /smsImportIds\.size/);
+  assert.match(report, /smsIncomeTotal/);
+  assert.match(report, /smsExpenseTotal/);
+  assert.match(report, /smsFeesTotal/);
+});
+
+
+test('le bilan SMS compte les imports confirmés, les frais et les transferts entreprise sans doublons', () => {
+  const summary = buildSmsImportSummary([
+    { status: 'CONFIRMED', amount: 5000, feeAmount: 25, direction: 'income', scope: 'personal' },
+    { status: 'CONFIRMED', amount: 2500, feeAmount: 50, direction: 'expense', eventType: 'send', scope: 'personal' },
+    { status: 'CONFIRMED', amount: 10000, feeAmount: 100, direction: 'withdrawal', eventType: 'withdrawal', scope: 'business' },
+    { status: 'PENDING', amount: 9000, feeAmount: 90, direction: 'expense' },
+  ]);
+  assert.deepEqual(summary, {
+    transactionCount: 3,
+    personalTransactionCount: 2,
+    businessTransactionCount: 1,
+    income: 5000,
+    expenses: 2675,
+    fees: 175,
+  });
 });

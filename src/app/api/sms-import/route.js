@@ -13,6 +13,7 @@ import { sendPataEmail, renderPataEmail, escapeEmailHtml } from '@/lib/email/res
 import { sendPataWebPush } from '@/lib/notifications/webPush.mjs';
 import { dispatchPushNotification } from '@/lib/notifications/dispatcher.mjs';
 import { buildIncomeBudgetRecommendation } from '@/lib/finance/incomeBudgetRecommendation.mjs';
+import { calculateSmsAccountingAmounts, buildSmsImportSummary } from '@/lib/finance/smsTransactionAmounts.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -62,6 +63,36 @@ function formatSmsFeeNote(value) {
   return ' · Frais opérateur : ' + amount.toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' FCFA';
 }
 
+async function createPersonalSmsFeeExpense(uid, item, {
+  incomeSourceId = 'external',
+  externalFunding = true,
+  smsImportId = '',
+  providerName = '',
+} = {}) {
+  const amounts = calculateSmsAccountingAmounts(item);
+  if (amounts.feeAmount <= 0) return null;
+  const sourceId = String(incomeSourceId || 'external');
+  return createExpenseForUser(uid, {
+    amount: amounts.feeAmount,
+    categoryId: 'other',
+    expenseType: 'consumption',
+    date: item.date,
+    time: item.time,
+    note: 'Frais de transaction ' + (providerName || (item.provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money')),
+    paymentMethod: item.provider,
+    details: item.counterparty || '',
+    incomeSourceId: sourceId,
+    incomeSourceName: sourceId === 'external' ? 'Solde Mobile Money' : '',
+    smsImportId,
+    smsFeeRecord: true,
+  }, {
+    idempotencyKey: 'sms_fee_' + String(smsImportId).replace(/^sms_/, ''),
+    externalFunding,
+    skipBudgetConfirmation: true,
+    countQuota: false,
+  });
+}
+
 function validateParsedPayload(body = {}) {
   const provider = String(body.provider || '');
   const eventType = String(body.eventType || '');
@@ -99,6 +130,7 @@ async function getUserAndPremium(uid) {
 }
 
 async function createBillRecordFromSms(uid, transactionHash, billDetails, item, providerName, expenseId) {
+  const accounting = calculateSmsAccountingAmounts(item);
   const userRef = adminDb.collection('users').doc(uid);
   const billId = 'sms_' + transactionHash;
   const billRef = userRef.collection('bills').doc(billId);
@@ -130,7 +162,7 @@ async function createBillRecordFromSms(uid, transactionHash, billDetails, item, 
       transaction.create(billRef, {
         name: billDetails.name,
         billType: billDetails.billType,
-        amount: item.amount,
+        amount: accounting.expenseAmount,
         isVariable: false,
         frequency: billDetails.frequency,
         nextDueDate: billDetails.nextDueDate,
@@ -145,7 +177,9 @@ async function createBillRecordFromSms(uid, transactionHash, billDetails, item, 
         note: 'Facture payée via ' + providerName + ' · import SMS',
         active: billDetails.active,
         lastPaidDueDate: item.date,
-        lastPaidAmount: item.amount,
+        lastPaidAmount: accounting.expenseAmount,
+        smsPrincipalAmount: accounting.principalAmount,
+        smsFeeAmount: accounting.feeAmount,
         lastPaidAt: FieldValue.serverTimestamp(),
         lastReminderKey: null,
         smsImportId: transactionHash,
@@ -166,7 +200,9 @@ async function createBillRecordFromSms(uid, transactionHash, billDetails, item, 
     }
     if (!paymentSnap.exists) {
       transaction.create(paymentRef, {
-        amount: item.amount,
+        amount: accounting.expenseAmount,
+        smsPrincipalAmount: accounting.principalAmount,
+        smsFeeAmount: accounting.feeAmount,
         paidDate: item.date,
         dueDate: item.date,
         paymentSource: item.provider,
@@ -201,6 +237,7 @@ function inferExpenseCategory(counterparty, eventType, suggestedCategoryId = nul
 }
 
 async function createSmsIncome(uid, transactionHash, item, providerName) {
+  const accounting = calculateSmsAccountingAmounts(item);
   const userRef = adminDb.collection('users').doc(uid);
   const incomeId = 'sms_' + transactionHash;
   const incomeRef = userRef.collection('incomes').doc(incomeId);
@@ -221,7 +258,7 @@ async function createSmsIncome(uid, transactionHash, item, providerName) {
     const note = item.eventType === 'receive' ? 'Réception Mobile Money' : 'Revenu Mobile Money';
     const operationNote = (item.counterparty ? note + ' · ' + item.counterparty : note) + formatSmsFeeNote(item.feeAmount);
     transaction.create(incomeRef, {
-      amount: item.amount,
+      amount: accounting.incomeAmount,
       source: providerName,
       categoryId: 'other_income',
       month: item.date.slice(0, 7),
@@ -231,11 +268,13 @@ async function createSmsIncome(uid, transactionHash, item, providerName) {
       paymentMethod: item.provider,
       details: item.counterparty || '',
       smsImportId: 'sms_' + transactionHash,
+      smsPrincipalAmount: accounting.principalAmount,
+      smsFeeAmount: accounting.feeAmount,
       createdAt: FieldValue.serverTimestamp(),
     });
     transaction.update(userRef, {
       monthlyStats: stats,
-      lifetimeIncomeAmount: FieldValue.increment(item.amount),
+      lifetimeIncomeAmount: FieldValue.increment(accounting.incomeAmount),
       lifetimeIncomeCount: FieldValue.increment(1),
     });
     return { id: incomeId, duplicate: false };
@@ -245,7 +284,7 @@ async function createSmsIncome(uid, transactionHash, item, providerName) {
     ...(!result.duplicate ? {
       budgetRecommendation: buildIncomeBudgetRecommendation({
         incomeId: result.id,
-        amount: item.amount,
+        amount: accounting.incomeAmount,
         source: providerName,
         categoryId: 'other_income',
         date: item.date,
@@ -619,11 +658,21 @@ async function handleAutomaticDeviceImport(body) {
     if (parsed.direction === 'income') {
       const result = await createSmsIncome(uid, hash, parsed, providerName);
       operationId = result.id;
+      if (Number(parsed.feeAmount) > 0) {
+        await createPersonalSmsFeeExpense(uid, parsed, {
+          incomeSourceId: repaymentDebtId ? 'external' : result.id,
+          externalFunding: Boolean(repaymentDebtId),
+          smsImportId,
+          providerName,
+        });
+      }
       budgetRecommendation = result.budgetRecommendation || null;
     } else {
       const categoryId = inferExpenseCategory(counterparty, parsed.eventType, parsed.suggestedCategoryId);
       const result = await createExpenseForUser(uid, {
-        amount: parsed.amount,
+        amount: calculateSmsAccountingAmounts(parsed).expenseAmount,
+        smsPrincipalAmount: calculateSmsAccountingAmounts(parsed).principalAmount,
+        smsFeeAmount: calculateSmsAccountingAmounts(parsed).feeAmount,
         categoryId,
         expenseType: 'consumption',
         date: parsed.date,
@@ -770,6 +819,25 @@ export async function POST(request) {
     }
 
     const { uid } = await authenticate(request);
+
+    if (action === 'summary') {
+      const startDate = String(body.startDate || '').slice(0, 10);
+      const endDate = String(body.endDate || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)
+        || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+        || startDate > endDate) {
+        return responseError('La période du rapport SMS est invalide.', 400);
+      }
+      const userRef = adminDb.collection('users').doc(uid);
+      const snapshot = await userRef.collection('smsImports')
+        .where('date', '>=', startDate)
+        .where('date', '<=', endDate)
+        .get();
+      const summary = buildSmsImportSummary(
+        snapshot.docs.map((document) => ({ id: document.id, ...(document.data() || {}) }))
+      );
+      return NextResponse.json({ success: true, summary });
+    }
 
     if (action === 'device-token') {
       const { userRef, profile, premium, expiry } = await getUserAndPremium(uid);
@@ -1038,6 +1106,7 @@ export async function POST(request) {
       if (claim.duplicate) return NextResponse.json({ success: true, duplicate: true, operationId: claim.item.operationId || null });
 
       const item = claim.item;
+      const accounting = calculateSmsAccountingAmounts(item);
       const effectiveScope = claim.scope || scope;
       const effectiveBusinessId = claim.businessId || businessId;
       const effectiveBusinessAccountId = claim.businessAccountId || businessAccountId;
@@ -1068,7 +1137,10 @@ export async function POST(request) {
       }
       const payload = isExpense
         ? {
-            amount: item.amount,
+            amount: isCashWithdrawal ? accounting.principalAmount : accounting.expenseAmount,
+            smsPrincipalAmount: accounting.principalAmount,
+            smsFeeAmount: accounting.feeAmount,
+            cashPocketAmount: accounting.cashReceivedAmount || accounting.principalAmount,
             categoryId,
             expenseType: effectiveExpenseType,
             projectId: effectiveExpenseType === 'project' ? projectId : '',
@@ -1087,7 +1159,9 @@ export async function POST(request) {
             confirmBudgetOverrun,
           }
         : {
-            amount: item.amount,
+            amount: accounting.incomeAmount,
+            smsPrincipalAmount: accounting.principalAmount,
+            smsFeeAmount: accounting.feeAmount,
             categoryId,
             date: item.date,
             month: item.date.slice(0, 7),
@@ -1108,24 +1182,31 @@ export async function POST(request) {
           const isCompanyCashWithdrawal = item.eventType === 'withdrawal' || item.direction === 'withdrawal';
           const businessResult = isCompanyCashWithdrawal
             ? await recordBusinessCashWithdrawal(uid, effectiveBusinessId, {
-              amount: item.amount, date: item.date, sourceAccountId: effectiveBusinessAccountId,
+              amount: accounting.principalAmount, feeAmount: accounting.feeAmount,
+              smsImportId: smsImportId,
+              date: item.date, sourceAccountId: effectiveBusinessAccountId,
               destinationAccountId: effectiveBusinessDestinationAccountId, provider: item.provider,
               note, requestId: 'sms_' + ref.id,
             })
             : claim.obligationId
               ? await recordBusinessDocumentPayment(uid, effectiveBusinessId, 'obligations', claim.obligationId, {
-                amount: item.amount, date: item.date, accountId: effectiveBusinessAccountId,
+                amount: accounting.principalAmount,
+                smsImportId, smsPrincipalAmount: accounting.principalAmount, smsFeeAmount: accounting.feeAmount,
+                date: item.date, accountId: effectiveBusinessAccountId,
                 requestId: 'sms_' + ref.id, note, supplierId: claim.supplierId, personId: claim.personId,
                 paymentMethod: item.provider,
               })
               : claim.businessInvoiceId
                 ? await recordBusinessDocumentPayment(uid, effectiveBusinessId, 'invoices', claim.businessInvoiceId, {
-                  amount: item.amount, date: item.date, accountId: effectiveBusinessAccountId,
+                  amount: accounting.principalAmount,
+                  smsImportId, smsPrincipalAmount: accounting.principalAmount, smsFeeAmount: accounting.feeAmount,
+                  date: item.date, accountId: effectiveBusinessAccountId,
                   requestId: 'sms_' + ref.id, note, paymentMethod: item.provider,
                 })
                 : await createBusinessTransaction(uid, effectiveBusinessId, {
                   type: operationType,
-                  amount: item.amount,
+                  amount: accounting.principalAmount,
+                  smsImportId, smsPrincipalAmount: accounting.principalAmount, smsFeeAmount: accounting.feeAmount,
                   date: item.date,
                   title: note,
                   source: providerName,
@@ -1147,7 +1228,8 @@ export async function POST(request) {
             body: JSON.stringify({
               billId: claim.existingBillId,
               dueDate: claim.billDueDate,
-              amount: item.amount,
+              amount: accounting.expenseAmount,
+              smsImportId, smsPrincipalAmount: accounting.principalAmount, smsFeeAmount: accounting.feeAmount,
               paidDate: item.date,
               paymentSource: item.provider,
               confirmBudgetOverrun,
@@ -1220,6 +1302,39 @@ export async function POST(request) {
         return responseError('Pata n’a pas retourné l’identifiant de l’opération. Actualise et réessaie.', 500);
       }
       let billId = claim.existingBillId || '';
+      if (!alreadyPaid && accounting.feeAmount > 0
+        && (effectiveScope === 'business' || isIncome || isCashWithdrawal)) {
+        if (effectiveScope === 'business') {
+          if (!isCashWithdrawal) {
+            const feeResult = await createBusinessTransaction(uid, effectiveBusinessId, {
+              type: 'expense',
+              amount: accounting.feeAmount,
+              date: item.date,
+              title: 'Frais de transaction ' + providerName,
+              categoryId: 'bank_fees',
+              categoryLabel: 'Frais bancaires et Mobile Money',
+              accountId: effectiveBusinessAccountId,
+              paymentMethod: item.provider,
+              note,
+              smsImportId,
+              smsFeeRecord: true,
+              requestId: 'sms_fee_' + ref.id,
+            });
+            if (feeResult?.success === false) throw new Error('Les frais Mobile Money de cette opération n’ont pas pu être comptabilisés.');
+          }
+          // Les frais d'un retrait professionnel sont déjà enregistrés par recordBusinessCashWithdrawal.
+        } else if (isIncome || isCashWithdrawal) {
+          const feeSourceId = isIncome && !repaymentDebtId
+            ? operationId : String(item.withdrawalSourceIncomeId || 'external');
+          await createPersonalSmsFeeExpense(uid, item, {
+            incomeSourceId: feeSourceId,
+            externalFunding: (!isIncome || Boolean(repaymentDebtId)) && feeSourceId === 'external',
+            smsImportId,
+            providerName,
+          });
+        }
+      }
+
       if (billDetails) {
         try {
           billId = await createBillRecordFromSms(uid, ref.id, billDetails, item, providerName, operationId);

@@ -569,3 +569,14 @@ test('les anciennes saisies multiples gardent leur empreinte lorsqu’aucune lis
   assert.equal(getExpenseBatchFingerprint({ ...row, incomeSourceIds: [] }), legacyFingerprint);
   assert.notEqual(getExpenseBatchFingerprint({ ...row, incomeSourceIds: ['salary'] }), legacyFingerprint);
 });
+
+
+test('le suivi après dépense affiche la prévision de durée et la date estimée dans la fenêtre existante', () => {
+  const page = read('src/app/(app)/expenses/page.js');
+  const finance = read('src/lib/ai/financialTools.js');
+  assert.match(page, /<Modal open=\{budgetFeedback\.length > 0\} priority/);
+  assert.match(page, /item\.runway\.daysUntilEmpty/);
+  assert.match(page, /Date estimée d’épuisement/);
+  assert.match(finance, /buildBudgetImpactRunway\(budget, budgetExpenseRows, planned, remaining, date\)/);
+  assert.match(finance, /buildBudgetImpactRunway\(budget, baselineExpenses, planned, remaining, date\)/);
+});

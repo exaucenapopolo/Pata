@@ -1947,6 +1947,29 @@ export default function ExpensesPage() {
                     <span>Enveloppe : {formatCurrency(item.allocated || 0)}</span>
                     <strong className="tabular-nums">{Number(item.percentUsed || 0).toLocaleString('fr-FR')} % utilisé</strong>
                   </div>
+                  {item.runway?.hasUsablePace ? (
+                    <div className="mt-3 rounded-lg border border-slate-200 bg-white/80 p-2.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Prévision selon ton rythme</p>
+                      <p className="mt-1 text-xs leading-5 text-slate-700">
+                        {Number(item.runway.daysUntilEmpty) <= 0
+                          ? 'Cette enveloppe est déjà épuisée.'
+                          : 'Au rythme moyen de ' + formatCurrency(item.runway.averageDailySpend || 0) + ' par jour, elle devrait encore durer environ '
+                            + item.runway.daysUntilEmpty + ' jour' + (item.runway.daysUntilEmpty > 1 ? 's' : '') + '.'}
+                      </p>
+                      {item.runway.estimatedExhaustionDate && (
+                        <p className="mt-1 text-xs font-semibold text-slate-800">
+                          Date estimée d’épuisement : {formatDate(item.runway.estimatedExhaustionDate)}
+                        </p>
+                      )}
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        Fiabilité {item.runway.confidence === 'high' ? 'bonne' : item.runway.confidence === 'medium' ? 'moyenne' : 'faible'} · estimation indicative, basée sur les dépenses enregistrées.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                      La date d’épuisement sera estimée dès que Pata disposera de suffisamment d’historique sur cette enveloppe.
+                    </p>
+                  )}
                 </section>
               );
             })}

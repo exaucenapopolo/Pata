@@ -38,7 +38,10 @@ test('les retraits Mobile Money peuvent être transférés entre deux comptes de
   assert.match(route, /recordBusinessCashWithdrawal\(uid, effectiveBusinessId/);
   assert.match(route, /effectiveBusinessDestinationAccountId/);
   assert.match(server, /export async function recordBusinessCashWithdrawal/);
-  assert.match(server, /Internal company cash transfer: income, expenses, budgets and total cash stay unchanged/);
+  assert.match(server, /if \(sourceBalance < totalDebit\)/);
+  assert.match(server, /feeTransactionRef/);
+  assert.match(server, /cashBalance: FieldValue\.increment\(-feeAmount\)/);
+  assert.match(server, /cashWithdrawals: FieldValue\.increment\(amount\)/);
   assert.doesNotMatch(route, /Un retrait Mobile Money est un transfert vers les espèces et reste dans le parcours personnel/);
   assert.match(route, /recordBill \|\| item\.billPayment === true \|\| repaymentDebtId/);
   assert.match(route, /categoryId === 'debt_repayment'/);
@@ -123,4 +126,15 @@ test('les imports SMS conservent les tiers choisis et les réutilisent lors d’
   assert.match(route, /effectivePartnerId/);
   assert.match(route, /businessInvoiceId: effectiveBusinessInvoiceId/);
   assert.match(route, /recordBusinessDocumentPayment\(uid, effectiveBusinessId, 'invoices'/);
+});
+
+
+test('les frais SMS professionnels sont comptabilisés à part sans gonfler les règlements de factures ou obligations', () => {
+  const route = read('src/app/api/sms-import/route.js');
+  const server = read('src/lib/business/server.js');
+  assert.match(route, /amount: accounting\.principalAmount/);
+  assert.match(route, /categoryId: 'bank_fees'/);
+  assert.match(route, /smsFeeRecord: true/);
+  assert.match(server, /smsFeeAmount/);
+  assert.match(server, /feeTransactionRef/);
 });

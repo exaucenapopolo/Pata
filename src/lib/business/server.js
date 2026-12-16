@@ -403,6 +403,12 @@ export async function createBusinessTransaction(uid, businessId, input = {}) {
       linkedEntityType: supplierRef ? 'supplier' : personRef ? 'person' : partnerRef ? 'partner' : clientRef ? 'client' : normalized.investmentName ? 'investment' : '',
       linkedEntityId: normalized.supplierId || normalized.personId || normalized.partnerId || normalized.clientId || '',
       investmentName: normalized.investmentName || '',
+      ...(input.smsImportId ? {
+        smsImportId: cleanText(input.smsImportId, 100),
+        ...(input.smsPrincipalAmount != null ? { smsPrincipalAmount: Math.max(0, Math.round(Number(input.smsPrincipalAmount) || 0)) } : {}),
+        ...(input.smsFeeAmount != null ? { smsFeeAmount: Math.max(0, Math.round(Number(input.smsFeeAmount) || 0)) } : {}),
+        ...(input.smsFeeRecord === true ? { smsFeeRecord: true } : {}),
+      } : {}),
       ...(receiptAllocation ? {
         allocationSummary: {
           percentAssigned: receiptAllocation.percentAssigned,
@@ -468,6 +474,8 @@ export async function recordBusinessCashWithdrawal(uid, businessId, input = {}) 
   const context = await getBusinessContext(uid, businessId);
   requireWritable(context);
   const amount = parseAmount(input.amount, 'Montant du retrait Mobile Money');
+  const feeAmount = input.feeAmount == null || input.feeAmount === '' ? 0 : parseAmount(input.feeAmount, 'Frais du retrait Mobile Money');
+  const totalDebit = amount + feeAmount;
   const date = parseDate(input.date);
   const month = date.slice(0, 7);
   const sourceAccountId = validId(input.sourceAccountId || '');
@@ -500,12 +508,13 @@ export async function recordBusinessCashWithdrawal(uid, businessId, input = {}) 
     const sourceData = source.data() || {};
     const destinationData = destination.data() || {};
     const sourceBalance = Math.max(0, Number(sourceData.balance) || 0);
-    if (sourceBalance < amount) {
+    if (sourceBalance < totalDebit) {
       throw new BusinessError('Le solde enregistré du compte Mobile Money est insuffisant pour ce retrait. Vérifie le solde du compte avant de confirmer.', 409, 'INSUFFICIENT_MOBILE_MONEY_BALANCE');
     }
     const note = cleanText(input.note, 300) || 'Retrait ' + (provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money') + ' transféré vers ' + cleanText(destinationData.name, 80);
     transaction.create(transactionRef, {
       type: 'outflow', direction: 'outflow', flowType: 'cash_withdrawal',
+      ...(input.smsImportId ? { smsImportId: cleanText(input.smsImportId, 100), smsPrincipalAmount: amount, smsFeeAmount: feeAmount } : {}),
       title: 'Retrait ' + (provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money') + ' vers ' + cleanText(destinationData.name, 80),
       categoryId: 'cash_withdrawal', categoryLabel: 'Transfert interne de trésorerie',
       amount, date, month, accountId: sourceAccountId,
@@ -514,13 +523,40 @@ export async function recordBusinessCashWithdrawal(uid, businessId, input = {}) 
       paymentMethod: provider, note, status: 'posted', createdBy: uid,
       createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     });
-    transaction.update(sourceRef, { balance: FieldValue.increment(-amount), updatedAt: FieldValue.serverTimestamp() });
+    transaction.update(sourceRef, { balance: FieldValue.increment(-totalDebit), updatedAt: FieldValue.serverTimestamp() });
     transaction.update(destinationRef, { balance: FieldValue.increment(amount), updatedAt: FieldValue.serverTimestamp() });
-    // Internal company cash transfer: income, expenses, budgets and total cash stay unchanged.
-    transaction.update(businessRef, { updatedAt: FieldValue.serverTimestamp(), lastActivityAt: FieldValue.serverTimestamp() });
+    // Le principal est un transfert interne ; seuls les frais réduisent réellement la trésorerie.
+    if (feeAmount > 0) {
+      const feeTransactionRef = businessRef.collection('transactions').doc('cash_withdrawal_fee_' + requestId);
+      transaction.create(feeTransactionRef, {
+        type: 'expense', direction: 'outflow', flowType: 'normal',
+        title: 'Frais de retrait ' + (provider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money'),
+        categoryId: 'bank_fees', categoryLabel: 'Frais bancaires et Mobile Money',
+        amount: feeAmount, date, month, accountId: sourceAccountId,
+        sourceAccountId, sourceAccountName: cleanText(sourceData.name, 100),
+        paymentMethod: provider, note: cleanText(input.note, 300),
+        ...(input.smsImportId ? {
+          smsImportId: cleanText(input.smsImportId, 100),
+          smsPrincipalAmount: amount,
+          smsFeeAmount: feeAmount,
+          smsFeeRecord: true,
+        } : {}),
+        status: 'posted', createdBy: uid,
+        createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    transaction.update(businessRef, {
+      ...(feeAmount > 0 ? {
+        cashBalance: FieldValue.increment(-feeAmount),
+        totalExpense: FieldValue.increment(feeAmount),
+      } : {}),
+      updatedAt: FieldValue.serverTimestamp(), lastActivityAt: FieldValue.serverTimestamp(),
+    });
     transaction.set(monthRef, {
       month, cashWithdrawals: FieldValue.increment(amount),
-      transactionCount: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp(),
+      ...(feeAmount > 0 ? { expense: FieldValue.increment(feeAmount) } : {}),
+      transactionCount: FieldValue.increment(feeAmount > 0 ? 2 : 1),
+      updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
   });
   return { success: true, id: transactionRef.id, duplicate };
@@ -1233,7 +1269,14 @@ export async function recordBusinessDocumentPayment(uid,businessId,resource,item
       personId:!isInvoice?personId:'',
       personName:!isInvoice?personName:'',
       payrollType:!isInvoice?cleanText(item.payrollType,30):'',
-      note:cleanText(input.note,300),status:'posted',createdBy:uid,createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp(),
+      note:cleanText(input.note,300),
+      ...(input.smsImportId ? {
+        smsImportId: cleanText(input.smsImportId,100),
+        ...(input.smsPrincipalAmount != null ? { smsPrincipalAmount: Math.max(0,Math.round(Number(input.smsPrincipalAmount)||0)) } : {}),
+        ...(input.smsFeeAmount != null ? { smsFeeAmount: Math.max(0,Math.round(Number(input.smsFeeAmount)||0)) } : {}),
+        ...(input.smsFeeRecord === true ? { smsFeeRecord: true } : {}),
+      } : {}),
+      status:'posted',createdBy:uid,createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp(),
     });
     const isLoan = !isInvoice && ['loan_received','loan_granted'].includes(item.type);
     const loanGranted = item.type === 'loan_granted';

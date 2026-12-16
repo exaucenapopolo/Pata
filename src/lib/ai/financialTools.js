@@ -3,7 +3,8 @@ import { adminDb } from '@/lib/firebase/admin';
 import { incomeMatchesMobileMoneyProvider } from '@/lib/finance/cashWithdrawal.mjs';
 import { buildRecurringExpensePatterns } from '@/lib/notifications/recurringExpenses.mjs';
 import { BUDGET_SPEND_SUMMARY_VERSION, applyBudgetSpendDelta, buildBudgetSpendSummary, normalizeBudgetSpendSummary } from '@/lib/finance/budgetSpendSummary.mjs';
-import { calculateBudgetEnvelopeSpent } from '@/lib/finance/budgetPlanner.mjs';
+import { calculateBudgetEnvelopeSpent, isExpenseInBudgetTrackingPeriod } from '@/lib/finance/budgetPlanner.mjs';
+import { buildBudgetRunway } from '@/lib/finance/budgetRunway.mjs';
 import { getExpenseOperationKeys } from '@/lib/finance/expenseOperations.mjs';
 import { isIncomeCountedAsSource } from '@/lib/finance/incomeBalances.mjs';
 
@@ -38,6 +39,27 @@ function incrementFreeQuota(userData, type, count = 1) {
 const todayDouala = () => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Africa/Douala', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(new Date());
+
+function buildBudgetImpactRunway(budget = {}, expenseRows = [], planned = 0, remaining = 0, transactionDate = '') {
+  const today = todayDouala();
+  const expenseDate = String(transactionDate || today).slice(0, 10);
+  const asOfDate = expenseDate > today ? expenseDate : today;
+  const month = asOfDate.slice(0, 7);
+  if (String(budget.month || expenseDate).slice(0, 7) !== month) return null;
+  const categoryId = String(budget.categoryId || '').trim();
+  const sourceId = String(budget.incomeSourceId || 'all');
+  if (!categoryId) return null;
+  const history = (Array.isArray(expenseRows) ? expenseRows : []).filter((expense) =>
+    String(expense?.categoryId || '').trim() === categoryId
+    && (sourceId === 'all' || String(expense?.incomeSourceId || '') === sourceId)
+    && isExpenseInBudgetTrackingPeriod(expense, budget, month)
+  );
+  if (Number(planned) > 0) history.push({
+    amount: Number(planned), categoryId, incomeSourceId: sourceId,
+    date: expenseDate, expenseType: 'consumption', flowType: 'normal', neutralFlow: false,
+  });
+  return buildBudgetRunway({ expenses: history, remaining, asOfDate });
+}
 
 const asPositiveMoney = (value, label = 'Montant') => {
   const amount = Math.round(Number(value));
@@ -245,6 +267,9 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
   const newDebtRef = flowType === 'loan_given' ? subcol(uid, 'debts').doc() : null;
   const repaymentDebtRef = flowType === 'repayment' ? subcol(uid, 'debts').doc(repaymentDebtId) : null;
   const smsImportId = cleanText(input.smsImportId, 80);
+  const cashPocketAmount = cashWithdrawal
+    ? asPositiveMoney(input.cashPocketAmount === undefined ? amount : input.cashPocketAmount, 'Montant reçu en espèces')
+    : amount;
   const cashWalletRef = cashWithdrawal ? (smsImportId ? subcol(uid, 'incomes').doc('cash_' + smsImportId) : subcol(uid, 'incomes').doc()) : null;
   const idempotencyRef = idempotencyKey
     ? subcol(uid, 'ai_actions').doc(String(idempotencyKey).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 140))
@@ -558,6 +583,7 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
         remaining,
         percentUsed: Math.round(percentUsed * 10) / 10,
         status,
+        runway: buildBudgetImpactRunway(budget, budgetExpenseRows, planned, remaining, date),
       });
       if (status !== 'on_track') {
         warnings.push({
@@ -612,7 +638,7 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
     const sharedExpenseId = allocations.length > 1 ? expenseCollection.doc().id : '';
     const created = [];
     allocations.forEach(({ income, amount: allocated }, index) => {
-      const expenseRef = externalFunding && smsImportId
+      const expenseRef = externalFunding && smsImportId && input.smsFeeRecord !== true
         ? expenseCollection.doc(smsImportId)
         : (sharedExpenseId && index === 0 ? expenseCollection.doc(sharedExpenseId) : expenseCollection.doc());
       transaction.create(expenseRef, {
@@ -630,7 +656,12 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
         ...(flowType === 'repayment' ? { repaymentDebtId } : {}),
         projectId: expenseType === 'project' ? projectId : null,
         projectName: expenseType === 'project' ? projectName : null,
-        ...(smsImportId ? { smsImportId } : {}),
+        ...(smsImportId ? {
+          smsImportId,
+          ...(index === 0 && input.smsPrincipalAmount != null ? { smsPrincipalAmount: Math.max(0, Math.round(Number(input.smsPrincipalAmount) || 0)) } : {}),
+          ...(index === 0 && input.smsFeeAmount != null ? { smsFeeAmount: Math.max(0, Math.round(Number(input.smsFeeAmount) || 0)) } : {}),
+          ...(index === 0 && input.smsFeeRecord === true ? { smsFeeRecord: true } : {}),
+        } : {}),
         ...(sharedExpenseId ? {
           sharedExpenseId,
           sharedExpensePart: index + 1,
@@ -646,12 +677,13 @@ export async function createExpenseForUser(uid, input, { countQuota = true, sour
     if (cashWithdrawal) {
       const providerLabel = cashWithdrawalProvider === 'mtn_momo' ? 'MTN MoMo' : 'Orange Money';
       transaction.create(cashWalletRef, {
-        amount, source: 'Espèces · ' + providerLabel, categoryId: 'other_income',
+        amount: cashPocketAmount, source: 'Espèces · ' + providerLabel, categoryId: 'other_income',
         month: String(date).slice(0, 7), date, time: optionalMetadata.time || '',
         note: 'Espèces reçues après un retrait ' + providerLabel,
         details: 'Conversion du solde Mobile Money vers les espèces', paymentMethod: 'cash',
         neutralFlow: true, flowType: 'cash_withdrawal', cashPocket: true,
         cashPocketProvider: cashWithdrawalProvider,
+        ...(smsImportId ? { smsImportId } : {}),
         cashPocketSourceIncomeIds: allocations.filter(({ income }) => income.id !== 'external').map(({ income }) => income.id),
         cashWithdrawalExpenseIds: created.map((item) => item.expenseId),
         createdAt: FieldValue.serverTimestamp(),
@@ -978,6 +1010,7 @@ export async function updateExpenseForUser(uid, expenseId, input) {
         remaining,
         percentUsed: Math.round(percentUsed * 10) / 10,
         status,
+        runway: buildBudgetImpactRunway(budget, baselineExpenses, planned, remaining, date),
       });
       if (status !== 'on_track') {
         budgetWarnings.push({

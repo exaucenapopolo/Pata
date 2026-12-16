@@ -5830,7 +5830,11 @@ async function handleCreateIncome(request) {
           repaymentDebtId, repaymentCompleted, remaining: repaymentRemaining,
         } : {}),
         ...(projectId ? { projectId, projectName } : {}),
-        ...(smsImportId ? { smsImportId } : {}),
+        ...(smsImportId ? {
+          smsImportId,
+          ...(body.smsPrincipalAmount != null ? { smsPrincipalAmount: Math.max(0, Math.round(Number(body.smsPrincipalAmount) || 0)) } : {}),
+          ...(body.smsFeeAmount != null ? { smsFeeAmount: Math.max(0, Math.round(Number(body.smsFeeAmount) || 0)) } : {}),
+        } : {}),
         ...(quickCaptureId ? { quickCaptureId } : {}),
         ...optionalMetadata,
         createdAt: FieldValue.serverTimestamp(),
@@ -13867,6 +13871,9 @@ async function handleBillsPay(request) {
     const paidDate = String(body.paidDate || getDoualaToday());
     if (!/^\d{4}-\d{2}-\d{2}$/.test(paidDate)) return errorResponse('La date de paiement est invalide.', 400);
     const amount = Math.round(Number(body.amount));
+    const smsImportId = /^sms_[a-f0-9]{64}$/.test(String(body.smsImportId || '')) ? String(body.smsImportId) : null;
+    const smsPrincipalAmount = body.smsPrincipalAmount == null ? null : Math.max(0, Math.round(Number(body.smsPrincipalAmount) || 0));
+    const smsFeeAmount = body.smsFeeAmount == null ? null : Math.max(0, Math.round(Number(body.smsFeeAmount) || 0));
     if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1000000000) return errorResponse('Indique le montant réellement payé.', 400);
     const categoryId = String(bill.expenseCategoryId || 'other');
     if (!PATA_BILL_EXPENSE_CATEGORIES.has(categoryId)) return errorResponse('La catégorie de cette facture est invalide.', 400);
@@ -13890,6 +13897,7 @@ async function handleBillsPay(request) {
     const idempotencyKey = ('bill_pay_' + billId + '_' + dueDate).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 140);
     const expenseResult = await createExpenseForUser(uid, {
       amount,
+      ...(smsImportId ? { smsImportId, smsPrincipalAmount, smsFeeAmount } : {}),
       categoryId,
       note: ('Facture payée : ' + String(bill.name || 'Facture') + (bill.providerName ? ' · ' + bill.providerName : '')).slice(0, 250),
       date: paidDate,
@@ -13928,6 +13936,7 @@ async function handleBillsPay(request) {
       }
       transaction.set(paymentRef, {
         amount,
+        ...(smsImportId ? { smsImportId, smsPrincipalAmount, smsFeeAmount } : {}),
         paidDate,
         dueDate,
         paymentSource,
