@@ -76,6 +76,9 @@ export function readProviderPaymentStatus(payload) {
     payload?.data?.paymentStatus,
     payload?.data?.transaction_status,
     payload?.data?.state,
+    payload?.data?.data?.attributes?.status,
+    payload?.data?.attributes?.status,
+    payload?.attributes?.status,
     payload?.event,
   ];
   for (const candidate of candidates) {
