@@ -8,7 +8,7 @@ import { getNextAdminPremiumUntil, validateAdminPremiumAmount } from '@/lib/admi
 import { calculatePremiumPricing } from '@/lib/premiumPricing.mjs';
 import { calculateLocalPaymentAmount, calculateServiceFee } from '@/lib/payments/ashtechPricing.mjs';
 import { buildFapshiInitiatePayload } from '@/lib/payments/fapshi.mjs';
-import { isFailedPaymentStatus, isTerminalPaymentStatus, normalizePaymentStatus, readProviderPaymentStatus } from '@/lib/payments/paymentStatus.mjs';
+import { isFailedPaymentStatus, isPaymentClaimableStatus, isTerminalPaymentStatus, normalizePaymentStatus, readProviderPaymentStatus, resolvePaymentStatus } from '@/lib/payments/paymentStatus.mjs';
 import { callSasPayApi, formatSasPayMoney, normalizeSasPayStatus, quoteSasPayPayin, quoteSasPayPayout, resolvePataPaymentProvider, roundSasPayMoney, sasPayRows, selectSasPayRate, unwrapSasPayPayload, verifySasPayWebhookSignature } from '@/lib/payments/saspay.mjs';
 import { completeWithGroq } from '@/lib/ai/groqClient';
 import { normalizeWebPushSubscription, webPushSubscriptionId, sendPataWebPush, isExpiredWebPushError } from '@/lib/notifications/webPush.mjs';
@@ -1554,7 +1554,7 @@ async function applySasPayPayment(reference, providerData) {
         transaction.get(paymentRef), transaction.get(depositRef), transaction.get(userRef),
       ]);
       if (!fresh.exists || fresh.data()?.status === 'CONFIRMED') return;
-      if (!depositSnap.exists || !userSnap.exists || depositSnap.data()?.status !== 'PENDING') throw new Error('Recharge ou profil introuvable.');
+      if (!depositSnap.exists || !userSnap.exists || isTerminalPaymentStatus(depositSnap.data()?.status)) throw new Error('Recharge ou profil introuvable.');
       transaction.update(userRef, { balance: (Number(userSnap.data()?.balance) || 0) + Number(depositSnap.data()?.amount || 0) });
       transaction.update(depositRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
       transaction.update(paymentRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp(), providerStatus: providerData.status, updatedAt: FieldValue.serverTimestamp() });
@@ -1886,7 +1886,7 @@ async function updateAshtechPaymentUnlessFinal(reference, updates) {
     const snapshot = await transaction.get(paymentRef);
     if (!snapshot.exists) throw new Error('Transaction AshTechPay introuvable.');
     const current = snapshot.data() || {};
-    if (isTerminalPaymentStatus(current.status) || current.status === 'RECONCILIATION_REQUIRED') return normalizePaymentStatus(current.status);
+    if (isTerminalPaymentStatus(current.status)) return normalizePaymentStatus(current.status);
     transaction.update(paymentRef, updates);
     return updates.status || current.status || 'PENDING';
   });
@@ -2133,7 +2133,7 @@ async function applyAshtechPayment(reference, providerData) {
         transaction.get(paymentRef), transaction.get(depositRef), transaction.get(userRef),
       ]);
       if (!freshPayment.exists || freshPayment.data()?.status === 'CONFIRMED') return;
-      if (!freshDeposit.exists || freshDeposit.data()?.status !== 'PENDING' || !userSnap.exists) throw new Error('Recharge ou profil introuvable.');
+      if (!freshDeposit.exists || isTerminalPaymentStatus(freshDeposit.data()?.status) || !userSnap.exists) throw new Error('Recharge ou profil introuvable.');
       const deposit = freshDeposit.data() || {};
       transaction.update(userRef, { balance: (Number(userSnap.data()?.balance) || 0) + Number(deposit.amount || 0) });
       transaction.update(depositRef, { status: 'CONFIRMED', confirmedAt: FieldValue.serverTimestamp() });
@@ -2291,33 +2291,58 @@ async function handleUnifiedPaymentStatus(request) {
     if (sasPaySnapshot.exists) {
       const sasPayment = sasPaySnapshot.data() || {};
       if (sasPayment.userId !== decoded.uid) return errorResponse('Transaction introuvable.', 404);
-      const storedStatus = normalizePaymentStatus(sasPayment.status);
-      if (isTerminalPaymentStatus(storedStatus) || storedStatus === 'RECONCILIATION_REQUIRED') {
+      const storedStatus = resolvePaymentStatus(sasPayment.status, sasPayment.createdAt);
+      if (isTerminalPaymentStatus(storedStatus)) {
         return NextResponse.json({ success: true, status: storedStatus, reference });
+      }
+      if (storedStatus !== normalizePaymentStatus(sasPayment.status)) {
+        await sasPayRef.set({
+          status: storedStatus,
+          providerStatus: sasPayment.providerStatus || sasPayment.status || null,
+          reconciliationRequiredAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+        if (sasPayment.kind === 'wallet') {
+          await adminDb.collection('deposits').doc(reference).set({
+            status: storedStatus,
+            providerStatus: sasPayment.providerStatus || sasPayment.status || null,
+            reconciliationRequiredAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }, { merge: true });
+        }
       }
       if (!sasPayment.providerTransactionId) {
         return NextResponse.json({ success: true, status: storedStatus, reference, checkoutUrl: sasPayment.checkoutUrl || null });
       }
       const checked = await callSasPayApi('/payments/' + encodeURIComponent(sasPayment.providerTransactionId) + '/verify/');
-      if (!checked.ok) return NextResponse.json({ success: true, status: storedStatus === 'UNKNOWN' ? 'UNKNOWN' : storedStatus, reference });
+      if (!checked.ok) return NextResponse.json({ success: true, status: storedStatus, reference });
       const providerData = unwrapSasPayPayload(checked.data) || {};
+      const rawProviderStatus = providerData.status || providerData.payment_status || providerData.state || null;
       const providerStatus = readProviderPaymentStatus(providerData);
       if (providerStatus === 'CONFIRMED') {
         const applied = await applySasPayPayment(reference, providerData);
         return NextResponse.json({ success: true, status: applied.status, reference });
       }
       if (isFailedPaymentStatus(providerStatus)) {
-        await markSasPayPaymentFailed(reference, providerData.message || 'Paiement arrêté par le prestataire.', providerStatus);
+        await markSasPayPaymentFailed(reference, providerData.message || 'Paiement arrêté par le prestataire.', rawProviderStatus || providerStatus);
         return NextResponse.json({ success: true, status: providerStatus, reference });
       }
-      if (providerStatus !== storedStatus) {
-        await sasPayRef.set({
-          status: providerStatus,
-          providerStatus: providerData.status || providerData.payment_status || providerData.state || null,
+      const effectiveStatus = resolvePaymentStatus(providerStatus, sasPayment.createdAt);
+      await sasPayRef.set({
+        status: effectiveStatus,
+        providerStatus: rawProviderStatus,
+        ...(effectiveStatus === 'RECONCILIATION_REQUIRED' ? { reconciliationRequiredAt: FieldValue.serverTimestamp() } : {}),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      if (sasPayment.kind === 'wallet') {
+        await adminDb.collection('deposits').doc(reference).set({
+          status: effectiveStatus,
+          providerStatus: rawProviderStatus,
+          ...(effectiveStatus === 'RECONCILIATION_REQUIRED' ? { reconciliationRequiredAt: FieldValue.serverTimestamp() } : {}),
           updatedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
       }
-      return NextResponse.json({ success: true, status: providerStatus, reference, checkoutUrl: sasPayment.checkoutUrl || null });
+      return NextResponse.json({ success: true, status: effectiveStatus, reference, checkoutUrl: sasPayment.checkoutUrl || null });
     }
 
     const paymentRef = adminDb.collection('ashtechPayTransactions').doc(reference);
@@ -2327,9 +2352,25 @@ async function handleUnifiedPaymentStatus(request) {
     }));
     const payment = snapshot.data() || {};
     if (payment.userId !== decoded.uid) return errorResponse('Transaction introuvable.', 404);
-    const storedStatus = normalizePaymentStatus(payment.status);
-    if (isTerminalPaymentStatus(storedStatus) || storedStatus === 'RECONCILIATION_REQUIRED') {
+    const storedStatus = resolvePaymentStatus(payment.status, payment.createdAt);
+    if (isTerminalPaymentStatus(storedStatus)) {
       return NextResponse.json({ success: true, status: storedStatus, reference });
+    }
+    if (storedStatus !== normalizePaymentStatus(payment.status)) {
+      await updateAshtechPaymentUnlessFinal(reference, {
+        status: storedStatus,
+        providerStatus: payment.providerStatus || payment.status || null,
+        reconciliationRequiredAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      if (payment.kind === 'wallet') {
+        await adminDb.collection('deposits').doc(reference).set({
+          status: storedStatus,
+          providerStatus: payment.providerStatus || payment.status || null,
+          reconciliationRequiredAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+      }
     }
     if (!payment.providerTransactionId) {
       return NextResponse.json({ success: true, status: storedStatus, reference, ussdCode: payment.ussdCode || null, waveUrl: payment.waveUrl || null });
@@ -2337,23 +2378,32 @@ async function handleUnifiedPaymentStatus(request) {
     const result = await callAshtechPaymentApi('/v1/transaction/' + encodeURIComponent(payment.providerTransactionId));
     if (!result.ok) return NextResponse.json({ success: true, status: storedStatus, reference });
     const providerData = normalizeAshtechPayload(result.data);
-    const status = readProviderPaymentStatus(providerData);
-    if (status === 'CONFIRMED') {
+    const rawProviderStatus = providerData.status || providerData.payment_status || providerData.state || null;
+    const providerStatus = readProviderPaymentStatus(providerData);
+    if (providerStatus === 'CONFIRMED') {
       const applied = await applyAshtechPayment(reference, providerData);
       return NextResponse.json({ success: true, status: applied.status, reference });
     }
-    if (isFailedPaymentStatus(status)) {
-      await markAshtechPaymentFailed(reference, providerData.message || 'Paiement arrêté par le prestataire.', status);
-      return NextResponse.json({ success: true, status, reference });
+    if (isFailedPaymentStatus(providerStatus)) {
+      await markAshtechPaymentFailed(reference, providerData.message || 'Paiement arrêté par le prestataire.', rawProviderStatus || providerStatus);
+      return NextResponse.json({ success: true, status: providerStatus, reference });
     }
-    if (status !== storedStatus) {
-      await updateAshtechPaymentUnlessFinal(reference, {
-        status,
-        providerStatus: providerData.status || providerData.payment_status || providerData.state || null,
+    const effectiveStatus = resolvePaymentStatus(providerStatus, payment.createdAt);
+    await updateAshtechPaymentUnlessFinal(reference, {
+      status: effectiveStatus,
+      providerStatus: rawProviderStatus,
+      ...(effectiveStatus === 'RECONCILIATION_REQUIRED' ? { reconciliationRequiredAt: FieldValue.serverTimestamp() } : {}),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    if (payment.kind === 'wallet') {
+      await adminDb.collection('deposits').doc(reference).set({
+        status: effectiveStatus,
+        providerStatus: rawProviderStatus,
+        ...(effectiveStatus === 'RECONCILIATION_REQUIRED' ? { reconciliationRequiredAt: FieldValue.serverTimestamp() } : {}),
         updatedAt: FieldValue.serverTimestamp(),
-      });
+      }, { merge: true });
     }
-    return NextResponse.json({ success: true, status, reference, ussdCode: payment.ussdCode || null, waveUrl: payment.waveUrl || null });
+    return NextResponse.json({ success: true, status: effectiveStatus, reference, ussdCode: payment.ussdCode || null, waveUrl: payment.waveUrl || null });
   } catch (error) {
     return errorResponse(error.message || 'Impossible de vérifier le paiement.', 502);
   }
@@ -2778,9 +2828,18 @@ async function handleFapshiStatus(request) {
     else if (goalDirectDoc.exists && goalDirectDoc.data()?.userId === decoded.uid) { record = goalDirectDoc.data() || {}; kind = 'goal'; }
     else return errorResponse('Transaction introuvable.', 404);
 
-    const storedStatus = normalizePaymentStatus(record.status);
-    if (isTerminalPaymentStatus(storedStatus) || storedStatus === 'RECONCILIATION_REQUIRED') {
+    const storedStatus = resolvePaymentStatus(record.status, record.createdAt);
+    const targetRef = kind === 'wallet' ? depositRef : kind === 'cotisation' ? cotisationRef : goalDirectRef;
+    if (isTerminalPaymentStatus(storedStatus)) {
       return NextResponse.json({ success: true, status: storedStatus, reference: transId });
+    }
+    if (storedStatus !== normalizePaymentStatus(record.status)) {
+      await targetRef.set({
+        status: storedStatus,
+        providerStatus: record.providerStatus || record.status || null,
+        reconciliationRequiredAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
     }
 
     const API_USER = process.env.FAPSHI_API_USER;
@@ -2859,11 +2918,11 @@ async function handleFapshiStatus(request) {
       return NextResponse.json({ success: true, status: providerStatus, reference: transId });
     }
 
-    const nextStatus = providerStatus;
-    const targetRef = kind === 'wallet' ? depositRef : kind === 'cotisation' ? cotisationRef : goalDirectRef;
+    const nextStatus = resolvePaymentStatus(providerStatus, record.createdAt);
     await targetRef.set({
       status: nextStatus,
       providerStatus: rawProviderStatus,
+      ...(nextStatus === 'RECONCILIATION_REQUIRED' ? { reconciliationRequiredAt: FieldValue.serverTimestamp() } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
     return NextResponse.json({ success: true, status: nextStatus, reference: transId });
@@ -14750,8 +14809,8 @@ async function handleSupportSend(request) {
       if (!depositSnap.exists || depositSnap.data()?.userId !== decoded.uid) return errorResponse('Cette transaction ne correspond pas à ton compte.', 404);
       const deposit = depositSnap.data() || {};
       const canonicalStatus = normalizePaymentStatus(deposit.status);
-      if (!['FAILED', 'CANCELLED', 'EXPIRED'].includes(canonicalStatus)) {
-        return errorResponse('Seuls les paiements échoués, annulés ou expirés peuvent faire l’objet de ce signalement.', 409);
+      if (!isPaymentClaimableStatus(canonicalStatus)) {
+        return errorResponse('Seuls les paiements échoués, annulés, expirés ou en vérification peuvent faire l’objet de ce signalement.', 409);
       }
       paymentClaimData = {
         reference,
