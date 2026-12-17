@@ -14808,7 +14808,7 @@ async function handleSupportSend(request) {
       const depositSnap = await adminDb.collection('deposits').doc(reference).get();
       if (!depositSnap.exists || depositSnap.data()?.userId !== decoded.uid) return errorResponse('Cette transaction ne correspond pas à ton compte.', 404);
       const deposit = depositSnap.data() || {};
-      const canonicalStatus = normalizePaymentStatus(deposit.status);
+      const canonicalStatus = resolvePaymentStatus(deposit.status, deposit.createdAt);
       if (!isPaymentClaimableStatus(canonicalStatus)) {
         return errorResponse('Seuls les paiements échoués, annulés, expirés ou en vérification peuvent faire l’objet de ce signalement.', 409);
       }
