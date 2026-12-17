@@ -1989,7 +1989,7 @@ async function createAshtechPayment(request, options) {
         requestedAmount, currency: selectedCurrency, countryName: country.name };
     }
 
-    const initialStatus = needsOtp ? 'OTP_REQUIRED' : (providerStatus === 'UNKNOWN' ? 'UNKNOWN' : providerStatus);
+    const initialStatus = needsOtp ? 'OTP_REQUIRED' : providerStatus === 'PROCESSING' ? 'PROCESSING' : providerStatus === 'UNKNOWN' ? 'UNKNOWN' : 'PENDING';
     const savedStatus = await updateAshtechPaymentUnlessFinal(reference, {
       status: initialStatus,
       providerReference: providerReference || reference,
@@ -2254,7 +2254,7 @@ async function handleAshtechPaymentOtp(request) {
       return NextResponse.json({ success: true, reference, status });
     }
     const savedStatus = await updateAshtechPaymentUnlessFinal(reference, {
-      status: status === 'OTP_REQUIRED' ? 'OTP_REQUIRED' : status,
+      status: status === 'OTP_REQUIRED' ? 'OTP_REQUIRED' : status === 'CONFIRMED' ? 'PENDING' : status,
       providerTransactionId: providerId || null,
       providerReference: data.reference || payment.providerReference || reference,
       ussdCode: data.ussd_code || payment.ussdCode || null,
@@ -2491,7 +2491,7 @@ async function handlePublicBusinessAshtechOtp(request){
   if(isFailedPaymentStatus(status)){await markAshtechPaymentFailed(reference,data.message||'Paiement arrêté par le prestataire.',status);return NextResponse.json({success:true,reference,status});}
   if(!result.ok&&status!=='OTP_REQUIRED'&&status!=='CONFIRMED'&&status!=='UNKNOWN')return errorResponse(data.message||'Code de validation refusé.',400);
   const providerId=String(data.transaction_id||data.id||payment.providerTransactionId||'').trim();
-  await ref.set({status:status==='OTP_REQUIRED'?'OTP_REQUIRED':status,providerStatus:data.status||data.payment_status||null,providerTransactionId:providerId||null,providerReference:data.reference||payment.providerReference||reference,ussdCode:data.ussd_code||payment.ussdCode||null,waveUrl:data.wave_url||payment.waveUrl||null,providerResponse:JSON.stringify(data).slice(0,1800),updatedAt:FieldValue.serverTimestamp()},{merge:true});
+  await ref.set({status:status==='OTP_REQUIRED'?'OTP_REQUIRED':status==='CONFIRMED'?'PENDING':status,providerStatus:data.status||data.payment_status||null,providerTransactionId:providerId||null,providerReference:data.reference||payment.providerReference||reference,ussdCode:data.ussd_code||payment.ussdCode||null,waveUrl:data.wave_url||payment.waveUrl||null,providerResponse:JSON.stringify(data).slice(0,1800),updatedAt:FieldValue.serverTimestamp()},{merge:true});
   if(status==='CONFIRMED'&&providerId){
    const verification=await callAshtechPaymentApi('/v1/transaction/'+encodeURIComponent(providerId));
    if(verification.ok){const verified=normalizeAshtechPayload(verification.data);if(ashtechPaymentStatus(verified.status||verified.payment_status)==='CONFIRMED'){const applied=await applyAshtechPayment(reference,{...verified,transaction_id:providerId});return NextResponse.json({success:true,reference,status:applied.status||'CONFIRMED'});}}
