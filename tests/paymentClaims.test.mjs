@@ -67,3 +67,11 @@ test('SasPay exige la vérification distante avant de créditer une réponse de 
   assert.match(api, /callSasPayApi\('\/payments\/' \+ encodeURIComponent\(String\(data\.id\)\) \+ '\/verify\/'\)/);
   assert.match(api, /const applied = await applySasPayPayment\(reference, verified\)/);
 });
+
+
+test('le portefeuille affiche les décisions et le message envoyé par le support', () => {
+  assert.match(wallet, /Messages du support/);
+  assert.match(wallet, /fetch\('\/api\/support\/conversations\?limit=50'/);
+  assert.match(wallet, /claim\.decisionMessage/);
+  assert.match(wallet, /Voir toute la conversation/);
+});
