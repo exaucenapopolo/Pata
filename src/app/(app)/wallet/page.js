@@ -14,12 +14,12 @@ import { AssistantShortcut } from '@/components/ai/AssistantShortcut';
 import { usePersistentPageState } from '@/hooks/usePersistentPageState';
 import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus, getPaymentQuote } from '@/components/payments/PaymentMethodFields';
 import { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from '@/lib/profile/cloudinaryAvatar.mjs';
-import { isPaymentClaimableStatus, normalizePaymentStatus } from '@/lib/payments/paymentStatus.mjs';
+import { isPaymentClaimableStatus, normalizePaymentStatus, resolvePaymentStatus } from '@/lib/payments/paymentStatus.mjs';
 
 const QUICK_AMOUNTS = [500, 1000, 2000, 5000, 10000, 25000];
 
-function statusInfo(value) {
-  switch (normalizePaymentStatus(value)) {
+function statusInfo(value, createdAt) {
+  switch (resolvePaymentStatus(value, createdAt)) {
     case 'CONFIRMED': return { Icon: CheckCircle2, color: 'text-emerald-700', label: 'Réussi' };
     case 'FAILED': return { Icon: XCircle, color: 'text-red-600', label: 'Échoué' };
     case 'CANCELLED': return { Icon: Ban, color: 'text-slate-600', label: 'Annulé' };
@@ -134,7 +134,7 @@ export default function WalletPage() {
   }, [user, validAmount, parsedAmount, paymentSelection.countryCode, paymentSelection.currency, paymentSelection.operator, paymentSelection.operatorCode, paymentSelection.phone]);
 
   const pendingDeposits = useMemo(
-    () => deposits.filter((d) => ['PENDING', 'PROCESSING', 'OTP_REQUIRED', 'UNKNOWN'].includes(normalizePaymentStatus(d.status))),
+    () => deposits.filter((d) => ['PENDING', 'PROCESSING', 'OTP_REQUIRED', 'UNKNOWN'].includes(resolvePaymentStatus(d.status, d.createdAt))),
     [deposits]
   );
   const pendingKey = pendingDeposits.map((d) => d.id).sort().join(',');
@@ -359,7 +359,7 @@ export default function WalletPage() {
         ) : (
           <ul className="divide-y divide-slate-100">
             {deposits.map((d) => {
-              const { Icon, color, label } = statusInfo(d.status);
+              const { Icon, color, label } = statusInfo(d.status, d.createdAt);
               return (
                 <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div>
@@ -374,12 +374,12 @@ export default function WalletPage() {
                     <span className={`flex items-center gap-1 text-xs font-medium ${color}`}>
                       <Icon size={14} /> {label}
                     </span>
-                    {['PENDING', 'PROCESSING', 'OTP_REQUIRED', 'UNKNOWN', 'RECONCILIATION_REQUIRED'].includes(normalizePaymentStatus(d.status)) && (
+                    {['PENDING', 'PROCESSING', 'OTP_REQUIRED', 'UNKNOWN', 'RECONCILIATION_REQUIRED'].includes(resolvePaymentStatus(d.status, d.createdAt)) && (
                       <button type="button" onClick={() => verifyTransaction(d.id)} className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
                         Vérifier
                       </button>
                     )}
-                    {isPaymentClaimableStatus(d.status) && (
+                    {isPaymentClaimableStatus(resolvePaymentStatus(d.status, d.createdAt)) && (
                       <button type="button" onClick={() => openPaymentClaim(d)} className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">
                         Signaler
                       </button>
@@ -405,7 +405,7 @@ export default function WalletPage() {
             <form onSubmit={submitPaymentClaim} className="mt-4 space-y-3">
               <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
                 <p><strong>Compte utilisé :</strong> {user?.email || 'Ton adresse de compte sera jointe automatiquement.'}</p>
-                <p className="mt-1"><strong>Statut enregistré :</strong> {statusInfo(claimFor.status).label}</p>
+                <p className="mt-1"><strong>Statut enregistré :</strong> {statusInfo(claimFor.status, claimFor.createdAt).label}</p>
               </div>
               <label className="block text-xs font-semibold text-slate-700">Explique le problème
                 <textarea value={claimText} onChange={(event) => setClaimText(event.target.value)} maxLength={2000} rows={4} className="mt-1.5 w-full rounded-xl border border-slate-200 p-3 text-sm font-normal outline-none focus:border-emerald-600" placeholder="Décris ce qui s’est passé pendant le paiement…"/>
