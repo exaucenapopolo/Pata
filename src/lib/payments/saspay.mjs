@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { normalizePaymentStatus } from './paymentStatus.mjs';
 
 export const SASPAY_LIVE_BASE_URL = 'https://api.saspay.me/api/v1';
 export const SASPAY_SANDBOX_BASE_URL = 'https://sandbox-api.saspay.me/api/v1';
@@ -184,10 +185,7 @@ export function verifySasPayWebhookSignature({ rawBody, timestamp, signature, se
 }
 
 export function normalizeSasPayStatus(value) {
-  const status = String(value || '').trim().toUpperCase();
-  if (['SUCCESS', 'SUCCEEDED', 'COMPLETED', 'SUCCESSFUL', 'PAID'].includes(status)) return 'CONFIRMED';
-  if (['FAILED', 'FAILURE', 'CANCELLED', 'CANCELED', 'EXPIRED', 'REJECTED'].includes(status)) return 'FAILED';
-  return 'PENDING';
+  return normalizePaymentStatus(value);
 }
 
 export function selectSasPayRate(rates, countryCode, networkCode) {
