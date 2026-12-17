@@ -56,7 +56,8 @@
     "test:goals-page": "node --test tests/goalsPageRuntime.test.mjs",
     "test:business-ashtech-payment": "node --test tests/businessAshtechPayment.test.mjs",
     "test:saspay": "node --test tests/saspayPayments.test.mjs",
-    "test:fapshi-payments": "node --test tests/fapshiPayments.test.mjs"
+    "test:fapshi-payments": "node --test tests/fapshiPayments.test.mjs",
+    "test:payment-status": "node --test tests/paymentStatus.test.mjs tests/paymentClaims.test.mjs"
   },
   "dependencies": {
     "@capacitor-firebase/authentication": "6.3.1",
