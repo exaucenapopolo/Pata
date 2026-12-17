@@ -45,6 +45,7 @@ test('lit les différents champs de statut d’une réponse API imbriquée', () 
   assert.equal(readProviderPaymentStatus({ transactionStatus: 'SUCCESSFUL' }), 'CONFIRMED');
   assert.equal(readProviderPaymentStatus({ event: 'payment.success' }), 'CONFIRMED');
   assert.equal(readProviderPaymentStatus({ event: 'payment.failed' }), 'FAILED');
+  assert.equal(readProviderPaymentStatus({ status: 'pending', event: 'payment.failed' }), 'FAILED');
   assert.equal(readProviderPaymentStatus({ data: { data: { attributes: { status: 'successful' } } } }), 'CONFIRMED');
   assert.equal(readProviderPaymentStatus({ data: { status: 'processing' } }), 'PROCESSING');
   assert.equal(readProviderPaymentStatus({ data: { status: 'completed' } }), 'CONFIRMED');
