@@ -1,0 +1,92 @@
+const SUCCESS = new Set([
+  'SUCCESS', 'SUCCESSFUL', 'SUCCEEDED', 'SUCCESSFULL', 'SUCCES', 'REUSSITE',
+  'REUSSI', 'REUSSIE', 'PAID', 'PAYE', 'CONFIRMED', 'CONFIRME', 'CONFIRMEE',
+  'COMPLETED', 'COMPLETE', 'SETTLED', 'APPROVED', 'VALIDATED', 'VALIDE',
+  'VALIDEE', 'DONE', 'OK',
+]);
+const FAILED = new Set([
+  'FAILED', 'FAIL', 'FAILE D', 'FALEID', 'FAIELD', 'FAILLED', 'FAILURE',
+  'UNSUCCESSFUL', 'UNSUCCESS', 'DECLINED', 'REJECTED', 'REFUSED', 'DENIED',
+  'ERROR', 'ERREUR', 'ECHEC', 'ECHEC_PAIEMENT', 'NOT_SUCCESSFUL',
+]);
+const CANCELLED = new Set([
+  'CANCELLED', 'CANCELED', 'CANCEL', 'CANCELATION', 'CANCELLATION',
+  'CANCELLED_BY_USER', 'CANCELED_BY_USER', 'USER_CANCELLED', 'USER_CANCELED',
+  'ABORTED', 'ANNULLED', 'ANNULE', 'ANNULEE', 'ABANDONNE', 'ABANDONNEE',
+]);
+const EXPIRED = new Set([
+  'EXPIRED', 'EXPIRY', 'TIMEOUT', 'TIMED_OUT', 'PAYMENT_EXPIRED',
+  'EXPIRE', 'EXPIREE', 'DELAI_DEPASSE',
+]);
+const PENDING = new Set([
+  'PENDING', 'PENDING_PAYMENT', 'WAITING', 'WAITING_FOR_PAYMENT', 'AWAITING',
+  'AWAITING_PAYMENT', 'INITIATED', 'INITIALIZED', 'CREATED', 'NEW', 'PROCESSING',
+  'IN_PROGRESS', 'INPROGRESS', 'SUBMITTED', 'QUEUED', 'STARTED', 'UNDER_REVIEW',
+  'ON_HOLD', 'HOLD', 'NOT_PAID', 'UNPAID', 'EN_ATTENTE', 'EN_COURS',
+  'ATTENTE', 'EN_TRAITEMENT', 'STARTING', 'REQUIRES_ACTION',
+]);
+const REFUNDED = new Set(['REFUNDED', 'REFUND', 'REMBOURSE', 'REMBOURSEE']);
+const REVERSED = new Set(['REVERSED', 'CHARGEBACK', 'CHARGED_BACK', 'RETOURNE', 'RETOURNEE']);
+const TERMINAL = new Set(['CONFIRMED', 'FAILED', 'CANCELLED', 'EXPIRED', 'REFUNDED', 'REVERSED']);
+
+function statusToken(value) {
+  return String(value ?? '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+/**
+ * Converts provider-specific status strings to Pata's stable status vocabulary.
+ * Unknown values deliberately remain UNKNOWN; they must never be presented as
+ * pending or treated as a successful payment without provider confirmation.
+ */
+export function normalizePaymentStatus(value) {
+  const token = statusToken(value);
+  if (!token) return 'UNKNOWN';
+  if (SUCCESS.has(token)) return 'CONFIRMED';
+  if (FAILED.has(token)) return 'FAILED';
+  if (CANCELLED.has(token)) return 'CANCELLED';
+  if (EXPIRED.has(token)) return 'EXPIRED';
+  if (REFUNDED.has(token)) return 'REFUNDED';
+  if (REVERSED.has(token)) return 'REVERSED';
+  if (token === 'OTP_REQUIRED' || token === 'OTP_PENDING' || token === 'OTP') return 'OTP_REQUIRED';
+  if (token === 'RECONCILIATION_REQUIRED' || token === 'MANUAL_REVIEW' || token === 'REVIEW_REQUIRED') return 'RECONCILIATION_REQUIRED';
+  if (PENDING.has(token)) return token === 'PROCESSING' || token === 'IN_PROGRESS' || token === 'INPROGRESS' || token === 'EN_COURS' || token === 'EN_TRAITEMENT' ? 'PROCESSING' : 'PENDING';
+  return 'UNKNOWN';
+}
+
+/** Reads the common status fields returned by payment APIs and webhooks. */
+export function readProviderPaymentStatus(payload) {
+  if (typeof payload === 'string' || typeof payload === 'number') return normalizePaymentStatus(payload);
+  const candidates = [
+    payload?.status,
+    payload?.payment_status,
+    payload?.paymentStatus,
+    payload?.transaction_status,
+    payload?.transactionStatus,
+    payload?.state,
+    payload?.data?.status,
+    payload?.data?.payment_status,
+    payload?.data?.paymentStatus,
+    payload?.data?.transaction_status,
+    payload?.data?.state,
+  ];
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate === null || String(candidate).trim() === '') continue;
+    const normalized = normalizePaymentStatus(candidate);
+    if (normalized !== 'UNKNOWN') return normalized;
+  }
+  return 'UNKNOWN';
+}
+
+export function isTerminalPaymentStatus(value) {
+  return TERMINAL.has(normalizePaymentStatus(value));
+}
+
+export function isFailedPaymentStatus(value) {
+  return ['FAILED', 'CANCELLED', 'EXPIRED'].includes(normalizePaymentStatus(value));
+}
