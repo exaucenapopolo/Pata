@@ -11,11 +11,11 @@ const FAILED = new Set([
 ]);
 const CANCELLED = new Set([
   'CANCELLED', 'CANCELED', 'CANCEL', 'CANCELATION', 'CANCELLATION',
-  'CANCELLED_BY_USER', 'CANCELED_BY_USER', 'USER_CANCELLED', 'USER_CANCELED',
+  'CANCELLED_BY_USER', 'CANCELED_BY_USER', 'USER_CANCELLED', 'USER_CANCELED', 'PAYMENT_CANCELLED', 'PAYMENT_CANCELED', 'TRANSACTION_CANCELLED', 'TRANSACTION_CANCELED',
   'ABORTED', 'ANNULLED', 'ANNULE', 'ANNULEE', 'ABANDONNE', 'ABANDONNEE',
 ]);
 const EXPIRED = new Set([
-  'EXPIRED', 'EXPIRY', 'TIMEOUT', 'TIMED_OUT', 'PAYMENT_EXPIRED',
+  'EXPIRED', 'EXPIRY', 'TIMEOUT', 'TIMED_OUT', 'PAYMENT_EXPIRED', 'TRANSACTION_EXPIRED',
   'EXPIRE', 'EXPIREE', 'DELAI_DEPASSE',
 ]);
 const PENDING = new Set([
@@ -47,15 +47,17 @@ function statusToken(value) {
 export function normalizePaymentStatus(value) {
   const token = statusToken(value);
   if (!token) return 'UNKNOWN';
-  if (SUCCESS.has(token)) return 'CONFIRMED';
-  if (FAILED.has(token)) return 'FAILED';
-  if (CANCELLED.has(token)) return 'CANCELLED';
-  if (EXPIRED.has(token)) return 'EXPIRED';
-  if (REFUNDED.has(token)) return 'REFUNDED';
-  if (REVERSED.has(token)) return 'REVERSED';
+  if (SUCCESS.has(token) || /(^|_)(SUCCESS|SUCCESSFUL|SUCCEEDED|COMPLETED|PAID|CONFIRMED|VALIDATED|REUSSITE)(_|$)/.test(token)) return 'CONFIRMED';
+  if (FAILED.has(token) || /(^|_)(FAILED|FAILURE|DECLINED|REJECTED|REFUSED|DENIED|ERROR|ERREUR|ECHEC)(_|$)/.test(token)) return 'FAILED';
+  if (CANCELLED.has(token) || /(^|_)(CANCELLED|CANCELED|CANCEL|ANNUL|ANNULLED|ANNULLED)(_|$)/.test(token)) return 'CANCELLED';
+  if (EXPIRED.has(token) || /(^|_)(EXPIRED|EXPIRY|TIMEOUT|TIMED_OUT)(_|$)/.test(token)) return 'EXPIRED';
+  if (REFUNDED.has(token) || /(^|_)(REFUNDED|REFUND_SUCCESSFUL)(_|$)/.test(token)) return 'REFUNDED';
+  if (REVERSED.has(token) || /(^|_)(REVERSED|CHARGEBACK|CHARGED_BACK)(_|$)/.test(token)) return 'REVERSED';
   if (token === 'OTP_REQUIRED' || token === 'OTP_PENDING' || token === 'OTP') return 'OTP_REQUIRED';
   if (token === 'RECONCILIATION_REQUIRED' || token === 'MANUAL_REVIEW' || token === 'REVIEW_REQUIRED') return 'RECONCILIATION_REQUIRED';
-  if (PENDING.has(token)) return token === 'PROCESSING' || token === 'IN_PROGRESS' || token === 'INPROGRESS' || token === 'EN_COURS' || token === 'EN_TRAITEMENT' ? 'PROCESSING' : 'PENDING';
+  if (PENDING.has(token) || /(^|_)(PENDING|PROCESSING|IN_PROGRESS|INPROGRESS|WAITING|AWAITING)(_|$)/.test(token)) {
+    return /(^|_)(PROCESSING|IN_PROGRESS|INPROGRESS|EN_COURS|EN_TRAITEMENT)(_|$)/.test(token) ? 'PROCESSING' : 'PENDING';
+  }
   return 'UNKNOWN';
 }
 
@@ -74,6 +76,7 @@ export function readProviderPaymentStatus(payload) {
     payload?.data?.paymentStatus,
     payload?.data?.transaction_status,
     payload?.data?.state,
+    payload?.event,
   ];
   for (const candidate of candidates) {
     if (candidate === undefined || candidate === null || String(candidate).trim() === '') continue;
