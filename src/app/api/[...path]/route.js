@@ -14252,6 +14252,18 @@ function serializeSupportConversation(document) {
     unreadForAdmin: data.unreadForAdmin === true,
     unreadForUser: data.unreadForUser === true,
     messageCount: Math.max(0, Number(data.messageCount) || 0),
+    category: data.category === 'payment_claim' ? 'payment_claim' : 'general',
+    paymentClaim: data.paymentClaim && typeof data.paymentClaim === 'object' ? {
+      reference: String(data.paymentClaim.reference || '').slice(0, 150),
+      amount: Math.max(0, Number(data.paymentClaim.amount) || 0),
+      currency: String(data.paymentClaim.currency || 'XAF').slice(0, 3),
+      provider: String(data.paymentClaim.provider || 'Prestataire de paiement').slice(0, 60),
+      providerStatus: String(data.paymentClaim.providerStatus || '').slice(0, 80),
+      canonicalStatus: normalizePaymentStatus(data.paymentClaim.canonicalStatus),
+      status: ['accepted', 'rejected'].includes(data.paymentClaim.status) ? data.paymentClaim.status : 'pending',
+      decisionMessage: String(data.paymentClaim.decisionMessage || '').slice(0, 1000),
+      decidedAt: supportTimestamp(data.paymentClaim.decidedAt),
+    } : null,
   };
 }
 
@@ -14718,6 +14730,30 @@ async function handleSupportSend(request) {
 
     const text = sanitizeSupportText(body.text);
     const attachments = sanitizeSupportAttachments(body.attachments);
+    let paymentClaimData = null;
+    if (body.category === 'payment_claim') {
+      if (adminMode || conversationIdInput || body.targetUserId) return errorResponse('Une réclamation de paiement doit être envoyée depuis le compte du client.', 403);
+      if (attachments.length > 2) return errorResponse('Tu peux joindre au maximum deux captures à une réclamation de paiement.', 400);
+      const reference = String(body.paymentClaim?.reference || '').trim();
+      if (!reference || reference.includes('/')) return errorResponse('Référence de paiement invalide.', 400);
+      const depositSnap = await adminDb.collection('deposits').doc(reference).get();
+      if (!depositSnap.exists || depositSnap.data()?.userId !== decoded.uid) return errorResponse('Cette transaction ne correspond pas à ton compte.', 404);
+      const deposit = depositSnap.data() || {};
+      const canonicalStatus = normalizePaymentStatus(deposit.status);
+      if (!['FAILED', 'CANCELLED', 'EXPIRED'].includes(canonicalStatus)) {
+        return errorResponse('Seuls les paiements échoués, annulés ou expirés peuvent faire l’objet de ce signalement.', 409);
+      }
+      paymentClaimData = {
+        reference,
+        amount: Math.max(0, Number(deposit.amount) || 0),
+        currency: String(deposit.currency || 'XAF').toUpperCase().slice(0, 3),
+        provider: String(deposit.provider || deposit.method || 'Prestataire de paiement').slice(0, 60),
+        providerStatus: String(deposit.providerStatus || deposit.status || '').slice(0, 80),
+        canonicalStatus,
+        status: 'pending',
+        createdAt: FieldValue.serverTimestamp(),
+      };
+    }
     const replyToMessageId = String(body.replyToMessageId || '').trim().slice(0, 150);
     if (replyToMessageId && !/^[A-Za-z0-9_-]{1,150}$/.test(replyToMessageId)) return errorResponse('Message cité invalide.', 400);
     const requestedWallpaper = ['savings', 'wallet', 'growth'].includes(body.wallpaper) ? body.wallpaper : '';
@@ -14804,6 +14840,8 @@ async function handleSupportSend(request) {
         wallpaper: adminMode
           ? (['savings', 'wallet', 'growth'].includes(current.wallpaper) ? current.wallpaper : 'savings')
           : (requestedWallpaper || (['savings', 'wallet', 'growth'].includes(current.wallpaper) ? current.wallpaper : 'savings')),
+        category: paymentClaimData ? 'payment_claim' : (current.category === 'payment_claim' ? 'payment_claim' : 'general'),
+        paymentClaim: paymentClaimData || current.paymentClaim || null,
         // Any new message reopens a previously closed thread so it returns to the active inbox.
         status: 'open',
         lastMessagePreview: preview,
@@ -15104,6 +15142,112 @@ async function handleSupportAssign(request) {
   }
 }
 
+async function handleSupportPaymentClaimDecision(request) {
+  try {
+    const decoded = await authenticate(request);
+    const staffContext = await getSupportStaffContext(decoded);
+    if (!staffContext) return errorResponse('Accès réservé à l’équipe du support.', 403);
+    const body = await request.json().catch(() => ({}));
+    const conversationId = supportConversationId(body.conversationId);
+    const decision = String(body.decision || '').trim().toLowerCase();
+    if (!['accepted', 'rejected'].includes(decision)) return errorResponse('Choisis une décision valide.', 400);
+    const decisionMessage = sanitizeSupportText(body.message || (
+      decision === 'accepted'
+        ? 'Ta réclamation de paiement a été acceptée par le support Pata. Consulte le message du support pour connaître la suite.'
+        : 'Après vérification, le support Pata n’a pas pu accepter ta réclamation. Consulte le message du support pour connaître les détails.'
+    ));
+    if (!decisionMessage) return errorResponse('Ajoute un message pour expliquer la décision.', 400);
+
+    const conversationRef = adminDb.collection('supportConversations').doc(conversationId);
+    const messageRef = conversationRef.collection('messages').doc();
+    const now = Timestamp.now();
+    const assignedAgent = SUPPORT_AGENTS.find((agent) => agent.id === String(body.supportAgentId || ''))
+      || getSupportAgent(conversationId);
+    let conversationData = null;
+    await adminDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(conversationRef);
+      if (!snapshot.exists) throw new Error('Cette réclamation n’existe plus.');
+      const current = snapshot.data() || {};
+      if (current.category !== 'payment_claim' || !current.paymentClaim) throw new Error('Cette conversation n’est pas une réclamation de paiement.');
+      const currentDecision = String(current.paymentClaim.status || 'pending');
+      if (['accepted', 'rejected'].includes(currentDecision)) throw new Error('Cette réclamation a déjà été traitée.');
+      const nextClaim = {
+        ...current.paymentClaim,
+        status: decision,
+        decisionMessage,
+        decidedAt: now,
+        decidedByUid: decoded.uid,
+        decidedByEmail: normalizeSupportStaffEmail(decoded.email),
+      };
+      transaction.update(conversationRef, {
+        paymentClaim: nextClaim,
+        status: 'closed',
+        lastMessagePreview: decisionMessage.slice(0, 160),
+        lastMessageSender: 'admin',
+        lastMessageAt: now,
+        updatedAt: now,
+        unreadForAdmin: false,
+        unreadForUser: true,
+        lastSeenByAdminAt: now,
+        messageCount: Math.max(0, Number(current.messageCount) || 0) + 1,
+      });
+      transaction.create(messageRef, {
+        senderUid: decoded.uid,
+        senderRole: 'admin',
+        senderName: assignedAgent.name,
+        senderPhotoURL: assignedAgent.avatar,
+        senderAgentId: assignedAgent.id,
+        senderEmail: normalizeSupportStaffEmail(decoded.email),
+        text: decisionMessage,
+        attachments: [],
+        replyTo: null,
+        createdAt: now,
+        deliveredAt: null,
+        readAt: null,
+      });
+      conversationData = { ...current, paymentClaim: nextClaim, status: 'closed', userId: String(current.userId || ''), userName: String(current.userName || 'Utilisateur Pata'), userEmail: String(current.userEmail || ''), id: conversationId };
+    });
+
+    const userRef = adminDb.collection('users').doc(conversationData.userId);
+    const userSnap = await userRef.get();
+    const userProfile = userSnap.exists ? userSnap.data() || {} : {};
+    const title = decision === 'accepted' ? 'Réclamation de paiement acceptée' : 'Réclamation de paiement refusée';
+    const notificationBody = decision === 'accepted'
+      ? 'Le support Pata a accepté ta réclamation. Ouvre la conversation pour lire sa réponse.'
+      : 'Le support Pata a traité ta réclamation. Ouvre la conversation pour lire sa réponse.';
+    if (userSnap.exists) {
+      await persistSupportNotification(userRef, userProfile, {
+        title,
+        body: notificationBody,
+        conversationId,
+        messageId: messageRef.id,
+      }, request);
+    }
+
+    const recipientEmail = normalizeSupportStaffEmail(conversationData.userEmail || userProfile.email);
+    if (recipientEmail.includes('@')) {
+      const safe = (value) => String(value || '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+      const appUrl = getPataAppUrl(request);
+      const emailHtml = '<div style="font-family:Arial,sans-serif;color:#17231f;max-width:600px;margin:auto;padding:24px"><p style="color:#0b5c46;font-weight:700">PATA · SERVICE CLIENT</p><h2>' + safe(title) + '</h2><p>Bonjour ' + safe(conversationData.userName) + ',</p><div style="background:#f3f7f4;padding:16px;border-radius:12px;white-space:pre-wrap">' + safe(decisionMessage) + '</div><p>Référence de paiement : ' + safe(conversationData.paymentClaim?.reference || '') + '</p><p><a href="' + appUrl + '/support?conversation=' + encodeURIComponent(conversationId) + '" style="display:inline-block;padding:13px 18px;background:#0b5c46;color:#fff;text-decoration:none;border-radius:8px;font-weight:700">Lire la réponse dans Pata</a></p></div>';
+      await sendPataEmail({
+        to: recipientEmail,
+        subject: 'Pata · ' + title,
+        html: emailHtml,
+        idempotencyKey: 'pata-payment-claim-decision-' + conversationId + '-' + decision,
+      }).catch((emailError) => console.warn('[PATA PAYMENT CLAIM EMAIL]', emailError?.message || emailError));
+    }
+    return NextResponse.json({
+      success: true,
+      decision,
+      conversationId,
+      messageId: messageRef.id,
+      notificationStored: userSnap.exists,
+    });
+  } catch (error) {
+    return errorResponse(error.message || 'Impossible de traiter cette réclamation.', 400);
+  }
+}
+
 async function handleSupportClose(request) {
   try {
     const decoded = await authenticate(request);
@@ -15189,6 +15333,7 @@ const ROUTES = {
   'support/presence': { GET: handleSupportPresence, POST: handleSupportPresence },
   'support/close': { POST: handleSupportClose },
   'support/reopen': { POST: handleSupportReopen },
+  'support/payment-claim/decision': { POST: handleSupportPaymentClaimDecision },
   'admin/support/team-requests': { GET: handleAdminSupportTeamRequests },
   'admin/support/team-requests/approve': { POST: handleAdminSupportTeamRequestDecision },
   'admin/support/team-requests/reject': { POST: handleAdminSupportTeamRequestDecision },
