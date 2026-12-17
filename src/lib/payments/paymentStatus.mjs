@@ -86,6 +86,37 @@ export function readProviderPaymentStatus(payload) {
   return 'UNKNOWN';
 }
 
+
+export const PAYMENT_PENDING_REVIEW_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Old transactions left in a non-final provider state are escalated for manual
+ * reconciliation instead of being displayed as indefinitely pending.
+ * This does not mark them as failed and never authorizes a wallet credit.
+ */
+export function resolvePaymentStatus(status, createdAt, nowMs = Date.now(), staleAfterMs = PAYMENT_PENDING_REVIEW_AFTER_MS) {
+  const normalized = normalizePaymentStatus(status);
+  if (!['PENDING', 'PROCESSING', 'OTP_REQUIRED', 'UNKNOWN'].includes(normalized)) return normalized;
+  let createdAtMs = NaN;
+  try {
+    if (createdAt && typeof createdAt.toDate === 'function') createdAtMs = createdAt.toDate().getTime();
+    else if (createdAt instanceof Date) createdAtMs = createdAt.getTime();
+    else if (createdAt && typeof createdAt === 'object' && Number.isFinite(Number(createdAt.seconds))) {
+      createdAtMs = Number(createdAt.seconds) * 1000 + (Number(createdAt.nanoseconds) || 0) / 1e6;
+    } else if (typeof createdAt === 'number') createdAtMs = createdAt;
+    else if (createdAt) createdAtMs = new Date(createdAt).getTime();
+  } catch {
+    createdAtMs = NaN;
+  }
+  if (!Number.isFinite(createdAtMs) || !Number.isFinite(nowMs) || nowMs < createdAtMs) return normalized;
+  return nowMs - createdAtMs > staleAfterMs ? 'RECONCILIATION_REQUIRED' : normalized;
+}
+
+export function isPaymentClaimableStatus(value) {
+  const status = normalizePaymentStatus(value);
+  return ['FAILED', 'CANCELLED', 'EXPIRED', 'RECONCILIATION_REQUIRED'].includes(status);
+}
+
 export function isTerminalPaymentStatus(value) {
   return TERMINAL.has(normalizePaymentStatus(value));
 }
