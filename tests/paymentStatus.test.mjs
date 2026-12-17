@@ -31,12 +31,18 @@ test('conserve les statuts intermédiaires distincts et ne transforme pas un sta
   assert.equal(normalizePaymentStatus('OTP_REQUIRED'), 'OTP_REQUIRED');
   assert.equal(normalizePaymentStatus('RECONCILIATION_REQUIRED'), 'RECONCILIATION_REQUIRED');
   assert.equal(normalizePaymentStatus('PROVIDER_NEW_STATE_X'), 'UNKNOWN');
+  assert.equal(normalizePaymentStatus('INITIATING'), 'PENDING');
+  assert.equal(normalizePaymentStatus('transaction.failed'), 'FAILED');
+  assert.equal(normalizePaymentStatus('payment.cancelled'), 'CANCELLED');
+  assert.equal(normalizePaymentStatus('transaction.expired'), 'EXPIRED');
   assert.equal(normalizePaymentStatus(''), 'UNKNOWN');
 });
 
 test('lit les différents champs de statut d’une réponse API imbriquée', () => {
   assert.equal(readProviderPaymentStatus({ data: { payment_status: 'CANCELLED' } }), 'CANCELLED');
   assert.equal(readProviderPaymentStatus({ transactionStatus: 'SUCCESSFUL' }), 'CONFIRMED');
+  assert.equal(readProviderPaymentStatus({ event: 'payment.success' }), 'CONFIRMED');
+  assert.equal(readProviderPaymentStatus({ event: 'payment.failed' }), 'FAILED');
   assert.equal(readProviderPaymentStatus({ status: 'vendor_extension', state: 'PROCESSING' }), 'PROCESSING');
 });
 
