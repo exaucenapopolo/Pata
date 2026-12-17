@@ -2737,7 +2737,7 @@ async function handleFapshiWebhook(request) {
     const cotisationPaymentRef = adminDb.collection('cotisationPayments').doc(transId);
     const goalDirectRef = adminDb.collection('goalDirectPayments').doc(transId);
     const [depDoc, cotisationDoc, goalDirectDoc] = await Promise.all([depositRef.get(), cotisationPaymentRef.get(), goalDirectRef.get()]);
-    if ((!depDoc.exists || depDoc.data()?.status === 'CONFIRMED') && (!cotisationDoc.exists || cotisationDoc.data()?.status === 'CONFIRMED') && (!goalDirectDoc.exists || goalDirectDoc.data()?.status === 'CONFIRMED')) {
+    if ((!depDoc.exists || isTerminalPaymentStatus(depDoc.data()?.status)) && (!cotisationDoc.exists || isTerminalPaymentStatus(cotisationDoc.data()?.status)) && (!goalDirectDoc.exists || isTerminalPaymentStatus(goalDirectDoc.data()?.status))) {
       return NextResponse.json({ received: true });
     }
     const API_USER = process.env.FAPSHI_API_USER;
@@ -2754,7 +2754,7 @@ async function handleFapshiWebhook(request) {
         validateWalletProviderPayment(verifyData, depDoc.data() || {}, transId);
         await adminDb.runTransaction(async (transaction) => {
           const fresh = await transaction.get(depositRef);
-          if (!fresh.exists || fresh.data().status === 'CONFIRMED') return;
+          if (!fresh.exists || isTerminalPaymentStatus(fresh.data()?.status)) return;
           const userRef = adminDb.collection('users').doc(fresh.data().userId);
           const userDoc = await transaction.get(userRef);
           if (!userDoc.exists) throw new Error('Utilisateur introuvable pour cette recharge.');
@@ -2776,7 +2776,7 @@ async function handleFapshiWebhook(request) {
           const [fresh, goalSnap, depositSnap] = await Promise.all([
             transaction.get(goalDirectRef), transaction.get(goalRef), transaction.get(goalDepositRef),
           ]);
-          if (!fresh.exists || fresh.data()?.status === 'CONFIRMED') return;
+          if (!fresh.exists || isTerminalPaymentStatus(fresh.data()?.status)) return;
           if (!goalSnap.exists) throw new Error('Objectif d’épargne introuvable.');
           if (!depositSnap.exists) transaction.create(goalDepositRef, {
             amount: Number(fresh.data()?.amount || 0), date: getDoualaDateKey(),
@@ -2792,11 +2792,11 @@ async function handleFapshiWebhook(request) {
       }
     } else if (isFailedPaymentStatus(providerStatus)) {
       const timestampField = providerStatus === 'CANCELLED' ? 'cancelledAt' : providerStatus === 'EXPIRED' ? 'expiredAt' : 'failedAt';
-      if (depDoc.exists) {
+      if (depDoc.exists && !isTerminalPaymentStatus(depDoc.data()?.status)) {
         await depositRef.set({ status: providerStatus, providerStatus: rawProviderStatus || providerStatus, [timestampField]: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-      } else if (goalDirectDoc.exists) {
+      } else if (goalDirectDoc.exists && !isTerminalPaymentStatus(goalDirectDoc.data()?.status)) {
         await goalDirectRef.set({ status: providerStatus, providerStatus: rawProviderStatus || providerStatus, [timestampField]: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-      } else if (cotisationDoc.exists) {
+      } else if (cotisationDoc.exists && !isTerminalPaymentStatus(cotisationDoc.data()?.status)) {
         await releaseCotisationPayment(transId, providerStatus);
       }
     } else if (depDoc.exists && providerStatus !== 'UNKNOWN') {
