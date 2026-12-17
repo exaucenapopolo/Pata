@@ -65,6 +65,7 @@ export function normalizePaymentStatus(value) {
 export function readProviderPaymentStatus(payload) {
   if (typeof payload === 'string' || typeof payload === 'number') return normalizePaymentStatus(payload);
   const candidates = [
+    payload?.event,
     payload?.status,
     payload?.payment_status,
     payload?.paymentStatus,
@@ -79,7 +80,6 @@ export function readProviderPaymentStatus(payload) {
     payload?.data?.data?.attributes?.status,
     payload?.data?.attributes?.status,
     payload?.attributes?.status,
-    payload?.event,
   ];
   for (const candidate of candidates) {
     if (candidate === undefined || candidate === null || String(candidate).trim() === '') continue;
