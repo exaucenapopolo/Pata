@@ -63,7 +63,11 @@ test('les prestataires sont choisis automatiquement selon le pays', () => {
 test('les statuts sont normalisés sans créditer les paiements en attente', () => {
   assert.equal(normalizeSasPayStatus('SUCCESS'), 'CONFIRMED');
   assert.equal(normalizeSasPayStatus('pending'), 'PENDING');
-  assert.equal(normalizeSasPayStatus('cancelled'), 'FAILED');
+  assert.equal(normalizeSasPayStatus('cancelled'), 'CANCELLED');
+  assert.equal(normalizeSasPayStatus('expired'), 'EXPIRED');
+  assert.equal(normalizeSasPayStatus('FALEID'), 'FAILED');
+  assert.equal(normalizeSasPayStatus('in progress'), 'PROCESSING');
+  assert.equal(normalizeSasPayStatus('vendor_unknown'), 'UNKNOWN');
 });
 
 test('la signature webhook est vérifiée sur timestamp + corps brut avec fenêtre de cinq minutes', () => {
