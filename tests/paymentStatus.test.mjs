@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isFailedPaymentStatus,
+  isPaymentClaimableStatus,
   isTerminalPaymentStatus,
+  resolvePaymentStatus,
   normalizePaymentStatus,
   readProviderPaymentStatus,
 } from '../src/lib/payments/paymentStatus.mjs';
@@ -54,4 +56,17 @@ test('identifie les états finaux pour arrêter les vérifications répétées',
   assert.equal(isFailedPaymentStatus('CANCELLED'), true);
   assert.equal(isFailedPaymentStatus('EXPIRED'), true);
   assert.equal(isFailedPaymentStatus('CONFIRMED'), false);
+});
+
+
+test('les anciennes transactions encore pending passent en rapprochement manuel sans devenir échouées', () => {
+  const now = Date.now();
+  const oldDate = new Date(now - 25 * 60 * 60 * 1000);
+  const recentDate = new Date(now - 2 * 60 * 60 * 1000);
+  assert.equal(resolvePaymentStatus('pending', recentDate, now), 'PENDING');
+  assert.equal(resolvePaymentStatus('processing', oldDate, now), 'RECONCILIATION_REQUIRED');
+  assert.equal(resolvePaymentStatus('OTP_REQUIRED', oldDate, now), 'RECONCILIATION_REQUIRED');
+  assert.equal(resolvePaymentStatus('successful', oldDate, now), 'CONFIRMED');
+  assert.equal(isPaymentClaimableStatus('RECONCILIATION_REQUIRED'), true);
+  assert.equal(isPaymentClaimableStatus('CONFIRMED'), false);
 });
