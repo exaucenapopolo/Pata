@@ -1468,13 +1468,29 @@ async function createSasPayPayment(request, options) {
     });
     const data = unwrapSasPayPayload(providerResponse.data) || {};
     if (!providerResponse.ok || !data.id) {
-      await localRef.set({ status: providerResponse.status >= 500 || providerResponse.status === 429 ? 'PENDING' : 'FAILED',
-        providerMessage: String(data.message || 'Le prestataire n’a pas accepté le paiement.').slice(0, 350),
-        providerCode: String(data.code || '').slice(0, 80), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-      if (providerResponse.status >= 500 || providerResponse.status === 429) {
-        return { success: true, reference, status: 'PENDING', amountXAF: requestedNetXAF, grossAmount: quote.chargedAmount, currency: selectedCurrency, checkoutUrl: null };
+      const rawStatus = data.status || data.payment_status || data.state || null;
+      const providerStatus = readProviderPaymentStatus(data);
+      const transient = providerResponse.status >= 500 || providerResponse.status === 429;
+      const terminalStatus = isFailedPaymentStatus(providerStatus)
+        ? providerStatus
+        : !providerResponse.ok && !transient ? 'FAILED' : 'UNKNOWN';
+      await localRef.set({
+        status: isFailedPaymentStatus(terminalStatus) ? 'PENDING' : terminalStatus,
+        providerStatus: rawStatus,
+        providerMessage: String(data.message || 'Le prestataire n’a pas fourni de référence exploitable.').slice(0, 350),
+        providerCode: String(data.code || '').slice(0, 80),
+        providerResponse: JSON.stringify(data).slice(0, 1800),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      if (isFailedPaymentStatus(terminalStatus)) {
+        await markSasPayPaymentFailed(reference, data.message || 'Le prestataire n’a pas accepté le paiement.', terminalStatus);
+        return { success: true, reference, status: terminalStatus, amountXAF: requestedNetXAF, grossAmount: quote.chargedAmount, currency: selectedCurrency, checkoutUrl: null };
       }
-      throw new Error(data.message || 'Le paiement n’a pas été accepté.');
+      return {
+        success: true, reference, status: terminalStatus,
+        amountXAF: requestedNetXAF, grossAmount: quote.chargedAmount,
+        currency: selectedCurrency, checkoutUrl: data.checkout_url || null,
+      };
     }
     const rawSasPayStatus = data.status || data.payment_status || data.state || '';
     const status = data.otp_required === true || normalizePaymentStatus(rawSasPayStatus) === 'OTP_REQUIRED'
