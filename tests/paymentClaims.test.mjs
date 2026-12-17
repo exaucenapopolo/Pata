@@ -55,3 +55,15 @@ test('les pièces jointes support valident les URL Cloudinary et limitent le for
   assert.match(policy, /res\.cloudinary\.com/);
   assert.match(policy, /pata\/support/);
 });
+
+
+test('un webhook Fapshi tardif ne réactive pas une transaction déjà définitive', () => {
+  assert.match(api, /\(!depDoc\.exists \|\| isTerminalPaymentStatus\(depDoc\.data\(\)\?\.status\)\)/);
+  assert.match(api, /if \(!fresh\.exists \|\| isTerminalPaymentStatus\(fresh\.data\(\)\?\.status\)\) return;/);
+});
+
+test('SasPay exige la vérification distante avant de créditer une réponse de création réussie', () => {
+  assert.match(api, /status: status === 'CONFIRMED' \|\| isFailedPaymentStatus\(status\) \? 'PENDING' : status/);
+  assert.match(api, /callSasPayApi\('\/payments\/' \+ encodeURIComponent\(String\(data\.id\)\) \+ '\/verify\/'\)/);
+  assert.match(api, /const applied = await applySasPayPayment\(reference, verified\)/);
+});
