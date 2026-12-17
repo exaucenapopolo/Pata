@@ -14,7 +14,7 @@ import { AssistantShortcut } from '@/components/ai/AssistantShortcut';
 import { usePersistentPageState } from '@/hooks/usePersistentPageState';
 import { PaymentMethodFields, continueUnifiedPayment, getUnifiedPaymentStatus, getPaymentQuote } from '@/components/payments/PaymentMethodFields';
 import { CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET } from '@/lib/profile/cloudinaryAvatar.mjs';
-import { isFailedPaymentStatus, normalizePaymentStatus } from '@/lib/payments/paymentStatus.mjs';
+import { isPaymentClaimableStatus, normalizePaymentStatus } from '@/lib/payments/paymentStatus.mjs';
 
 const QUICK_AMOUNTS = [500, 1000, 2000, 5000, 10000, 25000];
 
@@ -374,12 +374,12 @@ export default function WalletPage() {
                     <span className={`flex items-center gap-1 text-xs font-medium ${color}`}>
                       <Icon size={14} /> {label}
                     </span>
-                    {['PENDING', 'PROCESSING', 'OTP_REQUIRED', 'UNKNOWN'].includes(normalizePaymentStatus(d.status)) && (
+                    {['PENDING', 'PROCESSING', 'OTP_REQUIRED', 'UNKNOWN', 'RECONCILIATION_REQUIRED'].includes(normalizePaymentStatus(d.status)) && (
                       <button type="button" onClick={() => verifyTransaction(d.id)} className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
                         Vérifier
                       </button>
                     )}
-                    {isFailedPaymentStatus(d.status) && (
+                    {isPaymentClaimableStatus(d.status) && (
                       <button type="button" onClick={() => openPaymentClaim(d)} className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">
                         Signaler
                       </button>
