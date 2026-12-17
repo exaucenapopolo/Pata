@@ -14812,6 +14812,14 @@ async function handleSupportSend(request) {
       if (!isPaymentClaimableStatus(canonicalStatus)) {
         return errorResponse('Seuls les paiements échoués, annulés, expirés ou en vérification peuvent faire l’objet de ce signalement.', 409);
       }
+      if (canonicalStatus === 'RECONCILIATION_REQUIRED' && normalizePaymentStatus(deposit.status) !== canonicalStatus) {
+        await adminDb.collection('deposits').doc(reference).set({
+          status: canonicalStatus,
+          providerStatus: deposit.providerStatus || deposit.status || null,
+          reconciliationRequiredAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+      }
       paymentClaimData = {
         reference,
         amount: Math.max(0, Number(deposit.amount) || 0),
