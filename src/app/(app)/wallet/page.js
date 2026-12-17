@@ -422,6 +422,7 @@ export default function WalletPage() {
                 }} className="mt-2 block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-emerald-800"/>
                 {claimFiles.length > 0 && <div className="mt-2 space-y-1.5">{claimFiles.map((file, index) => <div key={index} className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-xs"><ImagePlus size={14} className="shrink-0 text-emerald-700"/><span className="min-w-0 flex-1 truncate">{file.name}</span><span className="shrink-0 text-slate-400">{(file.size / 1024 / 1024).toFixed(1)} Mo</span><button type="button" onClick={() => setClaimFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))} disabled={claimLoading} aria-label="Retirer cette capture" className="rounded p-1 text-slate-400 hover:bg-slate-100"><X size={14}/></button></div>)}</div>}
                 <p className="mt-1.5 text-[10px] leading-4 text-slate-500">Deux images maximum, 8 Mo par image. Les fichiers seront envoyés de manière sécurisée sur Cloudinary.</p>
+                <p className="mt-2 text-[10px] text-slate-500">Tu peux également joindre notre support au <a href="tel:+14236752034" className="font-semibold text-emerald-800 underline">+1 (423) 675-2034</a>.</p>
               </div>
               {claimError && <p role="alert" className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700">{claimError}</p>}
               <div className="flex gap-2 pt-1">
