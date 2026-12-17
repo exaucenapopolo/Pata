@@ -1476,18 +1476,62 @@ async function createSasPayPayment(request, options) {
       }
       throw new Error(data.message || 'Le paiement n’a pas été accepté.');
     }
-    const rawSasPayStatus = String(data.status || '').toUpperCase();
-    const status = data.otp_required === true || rawSasPayStatus === 'OTP_REQUIRED'
-      ? 'OTP_REQUIRED' : normalizeSasPayStatus(data.status);
+    const rawSasPayStatus = data.status || data.payment_status || data.state || '';
+    const status = data.otp_required === true || normalizePaymentStatus(rawSasPayStatus) === 'OTP_REQUIRED'
+      ? 'OTP_REQUIRED' : readProviderPaymentStatus(data);
+    // Never save a provider's initial "success" as final until the dedicated
+    // verify endpoint has confirmed the exact provider transaction.
     await localRef.set({
-      status, providerTransactionId: String(data.id),
+      status: status === 'CONFIRMED' || isFailedPaymentStatus(status) ? 'PENDING' : status,
+      providerStatus: rawSasPayStatus || null,
+      providerTransactionId: String(data.id),
       checkoutUrl: String(data.checkout_url || ''),
       instructions: String(data.instructions || ''),
       providerResponse: JSON.stringify(data).slice(0, 1800),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
+
+    if (isFailedPaymentStatus(status)) {
+      await markSasPayPaymentFailed(reference, data.message || 'Le prestataire a arrêté le paiement.', status);
+      return {
+        success: true, reference, transId: reference, status,
+        amountXAF: requestedNetXAF, grossAmount: quote.chargedAmount,
+        providerFee: quote.providerFee, currency: selectedCurrency,
+        countryName: country.name, checkoutUrl: data.checkout_url || null,
+        instructions: data.instructions || null,
+      };
+    }
+
+    if (status === 'CONFIRMED') {
+      const checked = await callSasPayApi('/payments/' + encodeURIComponent(String(data.id)) + '/verify/');
+      if (checked.ok) {
+        const verified = unwrapSasPayPayload(checked.data) || {};
+        const verifiedStatus = readProviderPaymentStatus(verified);
+        if (verifiedStatus === 'CONFIRMED') {
+          const applied = await applySasPayPayment(reference, verified);
+          return {
+            success: true, reference, transId: reference, status: applied.status,
+            amountXAF: requestedNetXAF, grossAmount: quote.chargedAmount,
+            providerFee: quote.providerFee, currency: selectedCurrency,
+            countryName: country.name, checkoutUrl: data.checkout_url || null,
+            instructions: data.instructions || null,
+          };
+        }
+        if (isFailedPaymentStatus(verifiedStatus)) {
+          await markSasPayPaymentFailed(reference, verified.message || 'Le prestataire a arrêté le paiement.', verifiedStatus);
+          return {
+            success: true, reference, transId: reference, status: verifiedStatus,
+            amountXAF: requestedNetXAF, grossAmount: quote.chargedAmount,
+            providerFee: quote.providerFee, currency: selectedCurrency,
+            countryName: country.name, checkoutUrl: data.checkout_url || null,
+            instructions: data.instructions || null,
+          };
+        }
+      }
+    }
+
     return {
-      success: true, reference, transId: reference, status,
+      success: true, reference, transId: reference, status: status === 'CONFIRMED' ? 'PENDING' : status,
       amountXAF: requestedNetXAF, grossAmount: quote.chargedAmount,
       providerFee: quote.providerFee, currency: selectedCurrency,
       countryName: country.name, checkoutUrl: data.checkout_url || null,
