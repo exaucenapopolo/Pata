@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, CheckCheck, ChevronDown, LifeBuoy, Loader2, MailPlus, MessageSquarePlus, RefreshCw, Search, Send, UserRound, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronDown, LifeBuoy, Loader2, MailPlus, MessageSquarePlus, RefreshCw, Search, Send, UserRound, X, XCircle } from 'lucide-react';
 import { SupportThread } from '@/components/support/SupportThread';
 import { SUPPORT_AGENTS, getSupportAgent } from '@/lib/support/agents.mjs';
 
@@ -31,6 +31,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
   const [assignedAgentId, setAssignedAgentId] = useState(SUPPORT_AGENTS[0].id);
   const [assignmentLoading, setAssignmentLoading] = useState(false);
   const [statusLoading, setStatusLoading] = useState(false);
+  const [paymentClaimReply, setPaymentClaimReply] = useState('');
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -119,7 +120,8 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
     const statusMatches = filter === 'all'
       || (filter === 'open' && item.status !== 'closed')
       || (filter === 'waiting' && item.status !== 'closed' && (item.unreadForAdmin === true || item.lastMessageSender === 'user'))
-      || (filter === 'replied' && item.status !== 'closed' && item.lastMessageSender === 'admin' && item.unreadForAdmin !== true);
+      || (filter === 'replied' && item.status !== 'closed' && item.lastMessageSender === 'admin' && item.unreadForAdmin !== true)
+      || (filter === 'claims' && item.category === 'payment_claim');
     const query = search.trim().toLowerCase();
     const textMatches = !query || [item.userName, item.userEmail, item.lastMessagePreview].some((value) => String(value || '').toLowerCase().includes(query));
     return statusMatches && textMatches;
@@ -218,6 +220,36 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
     }
   };
 
+  const decidePaymentClaim = async (decision) => {
+    if (!selectedId || !selected || selected.category !== 'payment_claim' || statusLoading) return;
+    const message = paymentClaimReply.trim() || (decision === 'accepted'
+      ? 'Après vérification, ta réclamation de paiement a été acceptée par le support Pata. Consulte ton portefeuille et cette conversation pour suivre la suite.'
+      : 'Après vérification des informations disponibles, ta réclamation de paiement n’a pas pu être acceptée. Réponds à cette conversation pour toute précision supplémentaire.');
+    setStatusLoading(true);
+    setError('');
+    try {
+      await api('support/payment-claim/decision', 'POST', { conversationId: selectedId, decision, message });
+      onConversationUpdated({
+        ...selected,
+        status: 'closed',
+        paymentClaim: {
+          ...selected.paymentClaim,
+          status: decision,
+          decisionMessage: message,
+          decidedAt: new Date().toISOString(),
+        },
+        lastMessagePreview: message.slice(0, 160),
+        lastMessageSender: 'admin',
+        unreadForUser: true,
+      });
+      setPaymentClaimReply('');
+    } catch (decisionError) {
+      setError(decisionError.message || 'Impossible de traiter cette réclamation.');
+    } finally {
+      setStatusLoading(false);
+    }
+  };
+
   const requestStaffAccess = async (event) => {
     event.preventDefault();
     const email = inviteEmail.trim().toLowerCase();
@@ -291,7 +323,31 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</p>}
 
       {selectedId ? (
-        <div className="min-h-0 flex-1 overflow-hidden bg-white">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+          {selected?.category === 'payment_claim' && (
+            <section className="shrink-0 border-b border-emerald-100 bg-[#f6faf7] p-3 sm:p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold text-emerald-900">Réclamation de paiement</span>
+                    <span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (selected.paymentClaim?.status === 'accepted' ? 'bg-emerald-100 text-emerald-800' : selected.paymentClaim?.status === 'rejected' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800')}>{selected.paymentClaim?.status === 'accepted' ? 'Acceptée' : selected.paymentClaim?.status === 'rejected' ? 'Refusée' : 'À traiter'}</span>
+                  </div>
+                  <p className="mt-2 break-all text-xs font-semibold text-slate-800">{selected.paymentClaim?.provider || 'Prestataire'} · {selected.paymentClaim?.amount?.toLocaleString('fr-FR') || '—'} {selected.paymentClaim?.currency || 'XAF'}</p>
+                  <p className="mt-1 break-all text-[10px] text-slate-500">Référence : {selected.paymentClaim?.reference || '—'} · Statut reçu : {selected.paymentClaim?.providerStatus || selected.paymentClaim?.canonicalStatus || '—'}</p>
+                </div>
+                {selected.paymentClaim?.status === 'pending' && (
+                  <div className="w-full min-w-0 space-y-2 sm:max-w-md">
+                    <textarea value={paymentClaimReply} onChange={(event) => setPaymentClaimReply(event.target.value)} rows={2} maxLength={1000} placeholder="Message ou explication à envoyer au client (facultatif)…" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-[#0b5c46]"/>
+                    <div className="flex gap-2">
+                      <button type="button" onClick={() => void decidePaymentClaim('accepted')} disabled={statusLoading} className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0b684c] px-3 text-[11px] font-semibold text-white disabled:opacity-50">{statusLoading ? <Loader2 size={14} className="animate-spin"/> : <CheckCircle2 size={14}/>} Accepter</button>
+                      <button type="button" onClick={() => void decidePaymentClaim('rejected')} disabled={statusLoading} className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 text-[11px] font-semibold text-rose-700 disabled:opacity-50"><XCircle size={14}/> Refuser</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+          <div className="min-h-0 flex-1 overflow-hidden">
           <SupportThread
             key={selectedId}
             user={user}
@@ -312,6 +368,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
               </>
             )}
           />
+          </div>
         </div>
       ) : composeOpen ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
@@ -357,7 +414,7 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
         <aside className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-100 p-3">
             <div className="relative"><Search size={15} className="absolute left-3 top-2.5 text-slate-400"/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un client…" aria-label="Rechercher une conversation" className="h-9 w-full rounded-lg border border-slate-200 pl-9 pr-3 text-xs outline-none focus:border-[#0b5c46]"/></div>
-            <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">{[['open','Ouvertes'],['waiting','À traiter'],['replied','Répondues'],['all','Toutes']].map(([id, label]) => <button key={id} type="button" onClick={() => setFilter(id)} aria-pressed={filter === id} className={'rounded-lg px-1.5 py-2 text-[10px] font-semibold ' + (filter === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>{label}</button>)}</div>
+            <div className="mt-2 grid grid-cols-5 gap-1 rounded-xl bg-slate-100 p-1">{[['open','Ouvertes'],['waiting','À traiter'],['replied','Répondues'],['claims','Réclamations'],['all','Toutes']].map(([id, label]) => <button key={id} type="button" onClick={() => setFilter(id)} aria-pressed={filter === id} className={'rounded-lg px-1.5 py-2 text-[10px] font-semibold ' + (filter === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>{label}</button>)}</div>
             <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500"><span>{visible.length} conversation(s)</span><span>{awaitingReply} à traiter · {replied} répondues</span></div>
           </div>
           <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
@@ -365,7 +422,8 @@ export function AdminSupportInbox({ api, user = null, embedded = false, onExit =
             {visible.map((item) => (
               <button key={item.id} type="button" onClick={() => choose(item)} aria-current={selectedId === item.id ? 'true' : undefined} className={'w-full rounded-xl border p-3 text-left transition ' + (selectedId === item.id ? 'border-[#b9d9c5] bg-[#eff7f1]' : 'border-transparent hover:bg-slate-50')}>
                 <span className="flex items-start justify-between gap-2"><span className="flex min-w-0 items-center gap-2">{item.userPhotoURL ? <img src={item.userPhotoURL} alt={item.userName || 'Photo du client'} loading="lazy" referrerPolicy="no-referrer" className="h-9 w-9 shrink-0 rounded-full object-cover"/> : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#edf4ef] text-xs font-bold text-[#0b5c46]">{String(item.userName || 'U').trim().slice(0,1).toUpperCase()}</span>}<span className="min-w-0"><span className="block truncate text-xs font-bold text-slate-900">{item.userName || 'Utilisateur Pata'}</span><span className="mt-0.5 block truncate text-[10px] text-slate-500">{item.userEmail || item.userId}</span></span></span>{item.unreadForAdmin && <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-[#0b8f61]" aria-label="Nouveau message"/>}</span>
-                <p className="mt-2 line-clamp-2 text-[11px] leading-4 text-slate-600">{item.lastMessageSender === 'admin' ? 'Vous : ' : ''}{item.lastMessagePreview || 'Nouvelle demande'}</p>
+                {item.category === 'payment_claim' && <span className="mt-2 inline-flex rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-bold text-emerald-800">Réclamation paiement · {item.paymentClaim?.status === 'accepted' ? 'Acceptée' : item.paymentClaim?.status === 'rejected' ? 'Refusée' : 'À traiter'}</span>}
+                <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-slate-600">{item.lastMessageSender === 'admin' ? 'Vous : ' : ''}{item.lastMessagePreview || 'Nouvelle demande'}</p>
                 <div className="mt-2 flex items-center justify-between gap-2"><span className="text-[9px] text-slate-400">{dateLabel(item.lastMessageAt || item.updatedAt)}</span><span className={'rounded-full px-2 py-0.5 text-[9px] font-semibold ' + (item.status === 'closed' ? 'bg-slate-100 text-slate-500' : item.unreadForAdmin ? 'bg-amber-50 text-amber-800' : item.lastMessageSender === 'admin' ? 'bg-[#eef7f0] text-[#0b684c]' : 'bg-blue-50 text-blue-700')}>{item.status === 'closed' ? 'Clôturée' : item.unreadForAdmin ? 'Nouveau' : item.lastMessageSender === 'admin' ? 'Répondu' : 'En attente'}</span></div>
               </button>
             ))}
