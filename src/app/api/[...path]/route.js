@@ -1974,21 +1974,22 @@ async function createAshtechPayment(request, options) {
         message: 'La réponse du prestataire est en cours de vérification.' };
     }
     if (!result.ok && !needsOtp) {
-      await markAshtechPaymentFailed(reference, responseData.message || responseData.error || 'Paiement refusé.');
-      return { success: true, reference, status: 'FAILED', amountXAF: numericAmountXAF,
+      const terminalStatus = isFailedPaymentStatus(providerStatus) ? providerStatus : 'FAILED';
+      await markAshtechPaymentFailed(reference, responseData.message || responseData.error || 'Paiement refusé.', terminalStatus);
+      return { success: true, reference, status: terminalStatus, amountXAF: numericAmountXAF,
         requestedAmount, currency: selectedCurrency, countryName: country.name };
     }
     if (needsOtp && !providerReference) {
       await markAshtechPaymentFailed(reference, 'Référence de reprise OTP absente.');
       throw new Error('La validation supplémentaire ne peut pas être reprise pour cette transaction.');
     }
-    if (providerStatus === 'FAILED') {
-      await markAshtechPaymentFailed(reference, responseData.message || 'Paiement refusé.');
-      return { success: true, reference, status: 'FAILED', amountXAF: numericAmountXAF,
+    if (isFailedPaymentStatus(providerStatus)) {
+      await markAshtechPaymentFailed(reference, responseData.message || 'Paiement arrêté par le prestataire.', providerStatus);
+      return { success: true, reference, status: providerStatus, amountXAF: numericAmountXAF,
         requestedAmount, currency: selectedCurrency, countryName: country.name };
     }
 
-    const initialStatus = needsOtp ? 'OTP_REQUIRED' : 'PENDING';
+    const initialStatus = needsOtp ? 'OTP_REQUIRED' : (providerStatus === 'UNKNOWN' ? 'UNKNOWN' : providerStatus);
     const savedStatus = await updateAshtechPaymentUnlessFinal(reference, {
       status: initialStatus,
       providerReference: providerReference || reference,
@@ -2200,7 +2201,7 @@ async function handleAshtechPaymentOtp(request) {
       });
       const otpData = unwrapSasPayPayload(otpResponse.data) || {};
       if (!otpResponse.ok) return errorResponse(otpData.message || 'Le code de validation n’a pas été accepté.', 400);
-      const status = normalizeSasPayStatus(otpData.status);
+      const status = readProviderPaymentStatus(otpData);
       if (status === 'CONFIRMED') {
         const checked = await callSasPayApi('/payments/' + encodeURIComponent(sasPayment.providerTransactionId) + '/verify/');
         if (!checked.ok) return NextResponse.json({ success: true, reference, status: 'PENDING' });
@@ -2208,8 +2209,11 @@ async function handleAshtechPaymentOtp(request) {
         const applied = await applySasPayPayment(reference, verified);
         return NextResponse.json({ success: true, reference, status: applied.status });
       }
-      await sasPayRef.set({ status: status === 'FAILED' ? 'FAILED' : 'PENDING', updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-      if (status === 'FAILED') await markSasPayPaymentFailed(reference, otpData.message || 'Paiement refusé.');
+      if (isFailedPaymentStatus(status)) {
+        await markSasPayPaymentFailed(reference, otpData.message || 'Paiement arrêté par le prestataire.', status);
+      } else {
+        await sasPayRef.set({ status, providerStatus: otpData.status || otpData.payment_status || null, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
       return NextResponse.json({ success: true, reference, status });
     }
     const paymentRef = adminDb.collection('ashtechPayTransactions').doc(reference);
@@ -2237,20 +2241,20 @@ async function handleAshtechPaymentOtp(request) {
     }
     if (!result.ok && String(data.error || '').toLowerCase() !== 'otp_required') {
       const providerStatus = ashtechPaymentStatus(data.status || data.payment_status);
-      if (providerStatus === 'FAILED') {
-        await markAshtechPaymentFailed(reference, data.message || 'Paiement refusé.');
-        return NextResponse.json({ success: true, reference, status: 'FAILED' });
+      if (isFailedPaymentStatus(providerStatus)) {
+        await markAshtechPaymentFailed(reference, data.message || 'Paiement arrêté par le prestataire.', providerStatus);
+        return NextResponse.json({ success: true, reference, status: providerStatus });
       }
       return errorResponse(data.message || 'Code de validation refusé.', 400);
     }
     const providerId = String(data.transaction_id || data.id || payment.providerTransactionId || '').trim();
     const status = ashtechPaymentStatus(data.status || data.payment_status);
-    if (status === 'FAILED') {
-      await markAshtechPaymentFailed(reference, data.message || 'Paiement refusé.');
-      return NextResponse.json({ success: true, reference, status: 'FAILED' });
+    if (isFailedPaymentStatus(status)) {
+      await markAshtechPaymentFailed(reference, data.message || 'Paiement arrêté par le prestataire.', status);
+      return NextResponse.json({ success: true, reference, status });
     }
     const savedStatus = await updateAshtechPaymentUnlessFinal(reference, {
-      status: status === 'OTP_REQUIRED' ? 'OTP_REQUIRED' : 'PENDING',
+      status: status === 'OTP_REQUIRED' ? 'OTP_REQUIRED' : status,
       providerTransactionId: providerId || null,
       providerReference: data.reference || payment.providerReference || reference,
       ussdCode: data.ussd_code || payment.ussdCode || null,
@@ -2370,16 +2374,22 @@ async function handleAshtechPaymentWebhook(request) {
     if (!paymentSnap) return NextResponse.json({ received: true, ignored: true });
     const paymentReference = paymentSnap.id;
     const current = paymentSnap.data() || {};
-    if (event === 'payment.failed') {
-      await markAshtechPaymentFailed(paymentReference, body.message || 'Paiement refusé.');
-      return NextResponse.json({ received: true });
+    if (['payment.failed', 'payment.cancelled', 'payment.canceled', 'payment.expired'].includes(event)) {
+      const terminalStatus = event.includes('cancel') ? 'CANCELLED' : event.includes('expir') ? 'EXPIRED' : 'FAILED';
+      await markAshtechPaymentFailed(paymentReference, body.message || 'Paiement arrêté par le prestataire.', terminalStatus);
+      return NextResponse.json({ received: true, status: terminalStatus });
     }
     if (event !== 'payment.completed' || !transactionId) return NextResponse.json({ received: true, ignored: true });
     if (current.providerTransactionId && current.providerTransactionId !== transactionId) return NextResponse.json({ received: false }, { status: 409 });
     const result = await callAshtechPaymentApi('/v1/transaction/' + encodeURIComponent(transactionId));
     if (!result.ok) return NextResponse.json({ received: true, deferred: true });
     const providerData = normalizeAshtechPayload(result.data);
-    if (ashtechPaymentStatus(providerData.status || providerData.payment_status) !== 'CONFIRMED') return NextResponse.json({ received: true, deferred: true });
+    const providerStatus = readProviderPaymentStatus(providerData);
+    if (isFailedPaymentStatus(providerStatus)) {
+      await markAshtechPaymentFailed(paymentReference, providerData.message || 'Paiement arrêté par le prestataire.', providerStatus);
+      return NextResponse.json({ received: true, status: providerStatus });
+    }
+    if (providerStatus !== 'CONFIRMED') return NextResponse.json({ received: true, deferred: true, status: providerStatus });
     await applyAshtechPayment(paymentReference, { ...providerData, transaction_id: transactionId });
     return NextResponse.json({ received: true, status: 'CONFIRMED' });
   } catch (error) {
@@ -2409,14 +2419,14 @@ async function authorizePublicBusinessAshtech(body){
 async function handlePublicBusinessAshtechStatus(request){
  try{
   const body=await request.json().catch(()=>({})),{reference,payment}=await authorizePublicBusinessAshtech(body);
-  if(['CONFIRMED','FAILED'].includes(payment.status))return NextResponse.json({success:true,reference,status:payment.status});
+  if(isTerminalPaymentStatus(payment.status))return NextResponse.json({success:true,reference,status:normalizePaymentStatus(payment.status)});
   if(!payment.providerTransactionId)return NextResponse.json({success:true,reference,status:payment.status||'PENDING',ussdCode:payment.ussdCode||null,waveUrl:payment.waveUrl||null});
   const result=await callAshtechPaymentApi('/v1/transaction/'+encodeURIComponent(payment.providerTransactionId));
   if(!result.ok)return NextResponse.json({success:true,reference,status:'PENDING'});
   const data=normalizeAshtechPayload(result.data),status=ashtechPaymentStatus(data.status||data.payment_status);
   if(status==='CONFIRMED'){const applied=await applyAshtechPayment(reference,{...data,transaction_id:payment.providerTransactionId});return NextResponse.json({success:true,reference,status:applied.status||'CONFIRMED'});}
-  if(status==='FAILED'){await markAshtechPaymentFailed(reference,data.message||'Paiement refusé.');return NextResponse.json({success:true,reference,status:'FAILED'});}
-  return NextResponse.json({success:true,reference,status:'PENDING',ussdCode:payment.ussdCode||null,waveUrl:payment.waveUrl||null});
+  if(isFailedPaymentStatus(status)){await markAshtechPaymentFailed(reference,data.message||'Paiement arrêté par le prestataire.',status);return NextResponse.json({success:true,reference,status});}
+  return NextResponse.json({success:true,reference,status,ussdCode:payment.ussdCode||null,waveUrl:payment.waveUrl||null});
  }catch(error){return errorResponse(error.message||'Impossible de vérifier le paiement.',403);}
 }
 async function handlePublicBusinessAshtechOtp(request){
@@ -2428,10 +2438,10 @@ async function handlePublicBusinessAshtechOtp(request){
   const result=await callAshtechPaymentApi('/v1/collect','POST',{user_id:payment.merchantUserId||config.merchantUserId,amount:payment.requestedAmount,currency:payment.requestedCurrency,phone:payment.phone,operator:payment.operator,country_code:payment.countryCode,otp,reference:payment.providerReference||reference,notify_url:getPataAppUrl(request)+'/api/payments/webhook?token='+encodeURIComponent(String(process.env.ASHTECH_WEBHOOK_SECRET||''))});
   const data=normalizeAshtechPayload(result.data),status=ashtechPaymentStatus(data.status||data.payment_status);
   if(!result.ok&&result.status>=500){await ref.set({status:'PENDING',providerMessage:String(data.message||'Validation à vérifier.').slice(0,300),updatedAt:FieldValue.serverTimestamp()},{merge:true});return NextResponse.json({success:true,reference,status:'PENDING'});}
-  if(status==='FAILED'){await markAshtechPaymentFailed(reference,data.message||'Paiement refusé.');return NextResponse.json({success:true,reference,status:'FAILED'});}
-  if(!result.ok&&status!=='OTP_REQUIRED'&&status!=='CONFIRMED')return errorResponse(data.message||'Code de validation refusé.',400);
+  if(isFailedPaymentStatus(status)){await markAshtechPaymentFailed(reference,data.message||'Paiement arrêté par le prestataire.',status);return NextResponse.json({success:true,reference,status});}
+  if(!result.ok&&status!=='OTP_REQUIRED'&&status!=='CONFIRMED'&&status!=='UNKNOWN')return errorResponse(data.message||'Code de validation refusé.',400);
   const providerId=String(data.transaction_id||data.id||payment.providerTransactionId||'').trim();
-  await ref.set({status:status==='OTP_REQUIRED'?'OTP_REQUIRED':'PENDING',providerTransactionId:providerId||null,providerReference:data.reference||payment.providerReference||reference,ussdCode:data.ussd_code||payment.ussdCode||null,waveUrl:data.wave_url||payment.waveUrl||null,providerResponse:JSON.stringify(data).slice(0,1800),updatedAt:FieldValue.serverTimestamp()},{merge:true});
+  await ref.set({status:status==='OTP_REQUIRED'?'OTP_REQUIRED':status,providerStatus:data.status||data.payment_status||null,providerTransactionId:providerId||null,providerReference:data.reference||payment.providerReference||reference,ussdCode:data.ussd_code||payment.ussdCode||null,waveUrl:data.wave_url||payment.waveUrl||null,providerResponse:JSON.stringify(data).slice(0,1800),updatedAt:FieldValue.serverTimestamp()},{merge:true});
   if(status==='CONFIRMED'&&providerId){
    const verification=await callAshtechPaymentApi('/v1/transaction/'+encodeURIComponent(providerId));
    if(verification.ok){const verified=normalizeAshtechPayload(verification.data);if(ashtechPaymentStatus(verified.status||verified.payment_status)==='CONFIRMED'){const applied=await applyAshtechPayment(reference,{...verified,transaction_id:providerId});return NextResponse.json({success:true,reference,status:applied.status||'CONFIRMED'});}}
