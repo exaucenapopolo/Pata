@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Banknote, Plus, RefreshCw, CheckCircle2, Clock, XCircle, AlertCircle, AlertTriangle, ShieldCheck, RotateCcw, Ban, ImagePlus, X, Loader2 } from 'lucide-react';
 import { Card, CardTitle } from '@/components/ui/Card';
@@ -81,6 +82,7 @@ export default function WalletPage() {
   const [claimLoading, setClaimLoading] = useState(false);
   const [claimError, setClaimError] = useState('');
   const [claimNotice, setClaimNotice] = useState('');
+  const [paymentClaimMessages, setPaymentClaimMessages] = useState([]);
 
   const pollRef = useRef(null);
 
@@ -103,6 +105,32 @@ export default function WalletPage() {
       }
     };
     loadWalletTransactions();
+    return () => { active = false; };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) { setPaymentClaimMessages([]); return undefined; }
+    let active = true;
+    const loadPaymentClaimMessages = async () => {
+      try {
+        const token = await user.getIdToken();
+        const response = await fetch('/api/support/conversations?limit=50', {
+          headers: { Authorization: 'Bearer ' + token },
+          cache: 'no-store',
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) return;
+        const decisions = (result.conversations || [])
+          .filter((conversation) => conversation.category === 'payment_claim'
+            && ['accepted', 'rejected'].includes(conversation.paymentClaim?.status)
+            && String(conversation.paymentClaim?.decisionMessage || '').trim())
+          .sort((a, b) => Date.parse(b.paymentClaim?.decidedAt || b.updatedAt || 0) - Date.parse(a.paymentClaim?.decidedAt || a.updatedAt || 0));
+        if (active) setPaymentClaimMessages(decisions);
+      } catch (loadError) {
+        if (active) console.warn('[PATA WALLET PAYMENT CLAIM MESSAGES]', loadError?.message || loadError);
+      }
+    };
+    void loadPaymentClaimMessages();
     return () => { active = false; };
   }, [user]);
 
@@ -337,6 +365,31 @@ export default function WalletPage() {
       )}
 
       {claimNotice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-800">{claimNotice}</p>}
+      {paymentClaimMessages.length > 0 && (
+        <Card>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <CardTitle>Messages du support</CardTitle>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">{paymentClaimMessages.length}</span>
+          </div>
+          <div className="space-y-3">
+            {paymentClaimMessages.map((conversation) => {
+              const claim = conversation.paymentClaim || {};
+              const accepted = claim.status === 'accepted';
+              return (
+                <article key={conversation.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (accepted ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800')}>{accepted ? 'Réclamation acceptée' : 'Réclamation refusée'}</span>
+                    <span className="text-[10px] text-slate-400">{claim.decidedAt ? formatDate(new Date(claim.decidedAt)) : ''}</span>
+                  </div>
+                  <p className="mt-2 text-[11px] text-slate-500">Transaction {claim.reference || '—'} · {formatCurrency(claim.amount || 0)}</p>
+                  <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-slate-700">{claim.decisionMessage}</p>
+                  <Link href={'/support?conversation=' + encodeURIComponent(conversation.id)} className="mt-3 inline-flex text-xs font-semibold text-emerald-800 underline">Voir toute la conversation</Link>
+                </article>
+              );
+            })}
+          </div>
+        </Card>
+      )}
       <Card>
         <div className="mb-3 flex items-center justify-between">
           <CardTitle>Historique</CardTitle>
